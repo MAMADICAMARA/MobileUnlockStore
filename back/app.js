@@ -15,19 +15,18 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const providerRoutes = require('./routes/providerRoutes');
 const webhookRoutes  = require('./routes/webhookRoutes');
+const providerFeedbackRoutes = require('./routes/providerFeedbackRoutes');
+const faqRoutes              = require('./routes/faqRoutes');
 
 const app = express();
 
 // ─── CORS ────────────────────────────────────────────────────────────────────
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173')
+  .split(',').map(o => o.trim()).filter(Boolean);
+
 app.use(cors({
   origin: (origin, callback) => {
-    const allowedOrigins = [
-      'https://mobile-unlock-store.vercel.app',
-      'https://mobileunlockstore-frontend.onrender.com',
-      'http://localhost:5173',
-      'http://localhost:5174',
-    ];
-    if (!origin || allowedOrigins.includes(origin)) {
+    if (!origin || ALLOWED_ORIGINS.includes(origin)) {
       callback(null, true);
     } else {
       callback(new Error(`CORS bloqué pour: ${origin}`));
@@ -39,7 +38,7 @@ app.use(cors({
 }));
 
 // ─── Preflight OPTIONS ───────────────────────────────────────────────────────
-app.options('*', cors());
+app.options('*', cors({ origin: ALLOWED_ORIGINS, credentials: true }));
 
 // ─── Parsers ─────────────────────────────────────────────────────────────────
 // `verify` conserve le corps brut (req.rawBody) — requis pour vérifier la
@@ -52,17 +51,11 @@ app.use(express.urlencoded({ extended: true }));
 // ✅ Toujours ajouter les headers CORS même sur les réponses 429 — factorisé
 // car réutilisé par les deux limiteurs ci-dessous.
 const rateLimitHandler = (message) => (req, res) => {
-  const allowedOrigins = [
-    'https://mobile-unlock-store.vercel.app',
-    'https://mobileunlockstore-frontend.onrender.com',
-    'http://localhost:5173',
-    'http://localhost:5174',
-  ];
   const origin = req.headers.origin;
-  if (origin && allowedOrigins.includes(origin)) {
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
     res.setHeader('Access-Control-Allow-Origin', origin);
   } else {
-    res.setHeader('Access-Control-Allow-Origin', 'https://mobile-unlock-store.vercel.app');
+    res.setHeader('Access-Control-Allow-Origin', ALLOWED_ORIGINS[0] || '*');
   }
   res.setHeader('Access-Control-Allow-Credentials', 'true');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
@@ -126,6 +119,12 @@ app.use('/api/payments',      paymentRoutes);
 app.use('/api',               providerRoutes);
 // Webhooks fournisseurs — PUBLIC, sécurisé par signature HMAC (pas de JWT)
 app.use('/api/webhook',       webhookRoutes);
+// Callbacks fournisseurs API (Dhru, UnlockRapide, REST générique) — PUBLIC, auth dans l'adaptateur
+app.use('/api/provider-feedback', providerFeedbackRoutes);
+app.use('/api/faq',               faqRoutes);
+
+const activityRoutes = require('./routes/activityRoutes');
+app.use('/api/activity',          activityRoutes);
 
 // ─── Fichiers statiques (uploads) ────────────────────────────────────────────
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -142,6 +141,10 @@ app.use((req, res) => {
 
 // ─── Gestionnaire d'erreurs global ───────────────────────────────────────────
 app.use((err, req, res, next) => {
+  // F12 fix : corps JSON invalide — body-parser émet un 400 sans status
+  if (err.type === 'entity.parse.failed') {
+    return res.status(400).json({ success: false, message: 'Corps de requête JSON invalide.' });
+  }
   console.error('❌ Erreur globale:', err.message);
   res.status(err.status || 500).json({
     status:  'error',
