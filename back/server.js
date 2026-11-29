@@ -25,18 +25,21 @@ app.use(helmet());
 // ─── CORS global ─────────────────────────────────────────────────────────────
 app.use(cors({
   origin: [
-    'https://mobile-unlock-store.vercel.app',
-    'https://mobileunlockstore-frontend.onrender.com',
-    'http://localhost:5173',
-    'http://localhost:5174',
+    "https://gsmfacile.com",
+      "https://www.gsmfacile.com",
+      "https://mobile-unlock-store.vercel.app",
+      "https://mobileunlockstore-frontend.onrender.com",
+      "http://localhost:5173",
+      "http://localhost:5174",
   ],
   credentials: true,
-  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 }));
 
 // ─── Parsers ──────────────────────────────────────────────────────────────────
-app.use(express.json({ limit: '10mb' }));
-app.use(express.urlencoded({ extended: true }));
+// F12 fix : parsers retirés d'ici — définis UNIQUEMENT dans app.js avec l'option
+// `verify` qui capture req.rawBody (requis pour Stripe et Binance Pay).
+// Un double express.json() consommait le stream avant que rawBody soit capturé.
 
 // ─── Routes (montage de app.js) ───────────────────────────────────────────────
 const appRoutes = require('./app');
@@ -59,11 +62,15 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 
-  // ─── Services automatiques fournisseurs (polling + retry) ──────────────────
+  // ─── Services automatiques fournisseurs (polling + retry — anciens services) ─
   const { startPolling }      = require('./services/pollingService');
   const { startRetryService } = require('./services/retryService');
   startPolling();
   startRetryService();
+
+  // ─── Nouveau moteur fournisseur (Dhru / UnlockRapide / REST générique) ──────
+  const { startProviderWorker } = require('./services/providerEngine');
+  startProviderWorker({ intervalMs: 10_000 });
 
   // ─── Providers de paiement connus (pré-créés, inactifs par défaut) ─────────
   const { seedPaymentProviders } = require('./controllers/paymentProviderController');
