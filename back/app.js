@@ -15,8 +15,6 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const providerRoutes = require('./routes/providerRoutes');
 const webhookRoutes  = require('./routes/webhookRoutes');
-const providerFeedbackRoutes = require('./routes/providerFeedbackRoutes');
-const faqRoutes              = require('./routes/faqRoutes');
 
 const app = express();
 
@@ -119,12 +117,6 @@ app.use('/api/payments',      paymentRoutes);
 app.use('/api',               providerRoutes);
 // Webhooks fournisseurs — PUBLIC, sécurisé par signature HMAC (pas de JWT)
 app.use('/api/webhook',       webhookRoutes);
-// Callbacks fournisseurs API (Dhru, UnlockRapide, REST générique) — PUBLIC, auth dans l'adaptateur
-app.use('/api/provider-feedback', providerFeedbackRoutes);
-app.use('/api/faq',               faqRoutes);
-
-const activityRoutes = require('./routes/activityRoutes');
-app.use('/api/activity',          activityRoutes);
 
 // ─── Fichiers statiques (uploads) ────────────────────────────────────────────
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
