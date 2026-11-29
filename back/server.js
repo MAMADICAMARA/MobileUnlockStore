@@ -23,15 +23,11 @@ app.use(helmet());
 // distincts qui épuisait le quota en partageant login+register sur un seul seau).
 
 // ─── CORS global ─────────────────────────────────────────────────────────────
+const ALLOWED_ORIGINS_SRV = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173')
+  .split(',').map(o => o.trim()).filter(Boolean);
+
 app.use(cors({
-  origin: [
-    "https://gsmfacile.com",
-      "https://www.gsmfacile.com",
-      "https://mobile-unlock-store.vercel.app",
-      "https://mobileunlockstore-frontend.onrender.com",
-      "http://localhost:5173",
-      "http://localhost:5174",
-  ],
+  origin: ALLOWED_ORIGINS_SRV,
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 }));
