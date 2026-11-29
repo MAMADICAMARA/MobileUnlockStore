@@ -37,6 +37,7 @@ exports.handleWebhook = async (req, res) => {
       internalRef: result.internalRef,
       providerStatus: result.status,
       rawResponse: result.raw,
+      providerId: provider._id,
     });
 
     // Toujours répondre rapidement — format d'accusé spécifique pour Binance Pay.

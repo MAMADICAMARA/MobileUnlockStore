@@ -128,12 +128,6 @@ router.post('/', protect, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Ce service n\'est pas disponible actuellement.' });
     }
 
-    // Récupérer l'utilisateur
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ success: false, message: 'Utilisateur non trouvé' });
-    }
-
     // ✅ Calcul du montant final — toujours recalculé côté serveur (sécurité)
     let finalAmount = service.price;
     let finalQty    = 1;
@@ -142,19 +136,18 @@ router.post('/', protect, async (req, res) => {
       finalAmount = service.price * finalQty;
     }
 
-    // Vérifier le solde
-    const currentBalance = typeof user.balance === 'number' && !isNaN(user.balance)
-      ? user.balance : 0;
-    if (currentBalance < finalAmount) {
+    // Débit atomique : vérifie le solde ET déduit en une seule opération MongoDB
+    // → impossible pour deux commandes simultanées de débiter le même solde deux fois
+    const user = await User.findOneAndUpdate(
+      { _id: userId, balance: { $gte: finalAmount } },
+      { $inc: { balance: -finalAmount } },
+      { new: true }
+    );
+    if (!user) {
+      const exists = await User.exists({ _id: userId });
+      if (!exists) return res.status(404).json({ success: false, message: 'Utilisateur non trouvé' });
       return res.status(400).json({ success: false, message: 'Solde insuffisant' });
     }
-
-    // Corriger le rôle avant save
-    fixUserRole(user);
-
-    // Déduire le solde
-    user.balance = currentBalance - finalAmount;
-    await user.save();
 
     // ✅ Créer la commande SANS userSubmittedDataMetadata
     // Ce champ cause un CastError car fieldsRequired est stocké en string JSON en base
@@ -174,11 +167,9 @@ router.post('/', protect, async (req, res) => {
         status:   'En cours',
       });
     } catch (orderError) {
-      // ✅ COMPENSATION : Order.create() a échoué → restaurer le solde
+      // COMPENSATION : Order.create() a échoué → restaurer le solde atomiquement
       console.error('[ORDER] Compensation — solde restauré. Erreur:', orderError.message);
-      user.balance = currentBalance;
-      fixUserRole(user);
-      await user.save();
+      await User.findByIdAndUpdate(userId, { $inc: { balance: finalAmount } });
       return res.status(500).json({ success: false, message: 'Erreur lors de la création de la commande.' });
     }
 

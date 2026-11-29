@@ -67,7 +67,7 @@ const notifyAllAdmins = async (title, message, type = 'info') => {
  *
  * @returns {'credited'|'already_processed'|'not_found'}
  */
-const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse }) => {
+const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse, providerId }) => {
   const session = await mongoose.startSession();
   let outcome = 'not_found';
   let transaction = null;
@@ -76,6 +76,13 @@ const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse }) =>
     await session.withTransaction(async () => {
       transaction = await PaymentTransaction.findOne({ internalRef }).session(session);
       if (!transaction) { outcome = 'not_found'; return; }
+
+      if (providerId && transaction.providerId &&
+          transaction.providerId.toString() !== providerId.toString()) {
+        console.warn(`[SECURITY] confirmAndCredit: provider mismatch pour ${internalRef}`);
+        outcome = 'provider_mismatch';
+        return;
+      }
 
       if (transaction.credited || transaction.status !== 'pending') {
         outcome = 'already_processed';
