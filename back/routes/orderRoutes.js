@@ -345,6 +345,12 @@ router.post('/', protect, async (req, res) => {
       }
     }
 
+    // Vérifier que le service est actif
+    if (service.isActive === false) {
+      return res.status(400).json({ success: false, message: 'Ce service n\'est pas disponible actuellement.' });
+    }
+
+    // ✅ Calcul du montant final — toujours recalculé côté serveur (sécurité)
     let finalQty = 1;
     let finalAmount = service.price;
     if (resolvedQty !== undefined && resolvedQty !== null && String(resolvedQty) !== '') {
@@ -392,7 +398,8 @@ router.post('/', protect, async (req, res) => {
     }
     if (fieldErrors.length) return res.status(400).json({ success: false, message: 'Données invalides', errors: fieldErrors });
 
-    // Débit atomique au niveau document (fonctionne sans replica set)
+    // Débit atomique : vérifie le solde ET déduit en une seule opération MongoDB
+    // → impossible pour deux commandes simultanées de débiter le même solde deux fois
     const user = await User.findOneAndUpdate(
       { _id: userId, balance: { $gte: finalAmount } },
       { $inc: { balance: -finalAmount } },
@@ -418,12 +425,13 @@ router.post('/', protect, async (req, res) => {
         ...(idempotencyKey ? { idempotencyKey } : {}),
       });
     } catch (createErr) {
+      // COMPENSATION : Order.create() a échoué → restaurer le solde atomiquement
       await User.findByIdAndUpdate(userId, { $inc: { balance: finalAmount } }).catch(() => {});
       if (createErr.name === 'ValidationError') {
         const msgs = Object.values(createErr.errors || {}).map(e => e.message).join('; ');
         return res.status(400).json({ success: false, message: msgs || createErr.message });
       }
-      console.error('[ORDER] Create error:', createErr.message);
+      console.error('[ORDER] Compensation — solde restauré. Erreur:', createErr.message);
       return res.status(500).json({ success: false, message: 'Erreur lors de la création de la commande.' });
     }
 

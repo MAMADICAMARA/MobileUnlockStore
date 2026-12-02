@@ -2,7 +2,6 @@
 const express = require('express');
 const router = express.Router();
 const {
-  addPayment, getMyPayments,
   getAllProviders, getSettings, initiatePayment, verifyPaymentStatus, getMyTransactions,
 } = require('../controllers/paymentController');
 const {
@@ -11,14 +10,6 @@ const {
 } = require('../controllers/paymentProviderController');
 const { handleWebhook } = require('../controllers/paymentWebhookController');
 const { protect, admin } = require('../middleware/authMiddleware');
-
-// @route   POST /api/payments
-// @desc    Ajouter un paiement (ancien flux — ADMIN UNIQUEMENT, F01 fix)
-router.post('/', protect, admin, addPayment);
-
-// @route   GET /api/payments/my-payments
-// @desc    Lister les paiements de l'utilisateur (ancien flux — conservé tel quel)
-router.get('/my-payments', protect, getMyPayments);
 
 // ─── Paramètres généraux (interrupteur global + frais) ─────────────────────
 router.get('/settings', getSettings); // public — le client doit savoir si l'auto-paiement est actif
