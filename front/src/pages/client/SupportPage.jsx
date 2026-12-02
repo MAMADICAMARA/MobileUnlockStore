@@ -1,5 +1,6 @@
 // src/pages/client/SupportPage.jsx
 import { useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import supportService from '../../services/supportService';
 
@@ -7,6 +8,7 @@ import supportService from '../../services/supportService';
  * Page permettant à un client de soumettre un nouveau ticket de support.
  */
 const SupportPage = () => {
+  const { t } = useTranslation();
   const navigate = useNavigate();
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
@@ -21,21 +23,21 @@ const SupportPage = () => {
     try {
       await supportService.createTicket({ subject, message });
       setLoading(false);
-      setFeedback('Votre ticket a été envoyé avec succès !');
+      setFeedback(t('tickets.success'));
       setTimeout(() => navigate('/client/tickets'), 2000); // Rediriger vers la liste des tickets
     } catch (error) {
       setLoading(false);
-      setFeedback('Erreur lors de l\'envoi du ticket.');
+      setFeedback(t('tickets.error'));
     }
   };
 
   return (
     <div>
-      <h1 className="text-3xl text-blue-700 font-bold mb-6">Contacter le Support</h1>
+      <h1 className="text-3xl text-blue-700 font-bold mb-6">{t('nav.support')}</h1>
       <div className="bg-white p-8 rounded-lg shadow-md max-w-2xl mx-auto">
         <form onSubmit={handleSubmit} className="space-y-6">
           <div>
-            <label htmlFor="subject" className="block text-sm font-medium text-gray-700">Sujet</label>
+            <label htmlFor="subject" className="block text-sm font-medium text-gray-700">{t('tickets.subject')}</label>
             <input
               type="text"
               id="subject"
@@ -46,7 +48,7 @@ const SupportPage = () => {
             />
           </div>
           <div>
-            <label htmlFor="message" className="block text-sm font-medium text-gray-700">Message</label>
+            <label htmlFor="message" className="block text-sm font-medium text-gray-700">{t('tickets.message')}</label>
             <textarea
               id="message"
               rows="6"
@@ -62,7 +64,7 @@ const SupportPage = () => {
               disabled={loading}
               className="w-full bg-blue-600 text-white py-2 px-4 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
             >
-              {loading ? 'Envoi en cours...' : 'Envoyer le ticket'}
+              {loading ? t('tickets.submitting') : t('tickets.submit')}
             </button>
           </div>
           {feedback && <p className="text-green-600 text-center mt-4">{feedback}</p>}

@@ -6,6 +6,8 @@ const {
   register,
   login,
   getProfile,
+  updateProfile,
+  changePassword,
   setup2FA,
   enable2FA,
   disable2FA,
@@ -17,7 +19,9 @@ router.post('/register', register);
 router.post('/login',    login);
 
 // ─── Profil ───────────────────────────────────────────────────────────────────
-router.get('/profile', protect, getProfile);
+router.get('/profile',          protect, getProfile);
+router.put('/profile',          protect, updateProfile);
+router.put('/change-password',  protect, changePassword);
 
 // ─── 2FA TOTP ─────────────────────────────────────────────────────────────────
 router.post('/2fa/setup',   protect, setup2FA);

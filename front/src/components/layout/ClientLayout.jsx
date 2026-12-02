@@ -1,367 +1,482 @@
 // src/components/layout/ClientLayout.jsx
-import { useState, useEffect } from 'react';
-import { Outlet, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { useState, useEffect, useRef } from 'react';
+import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  Cpu, Smartphone, CreditCard, Layers, ChevronDown,
+  ShoppingBag, Key, Ticket, User, LayoutDashboard,
+  Wallet, LogOut, Menu, X, Home, Moon, Sun, Check,
+} from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import useAuth from '../../hooks/useAuth';
+import { useCurrency } from '../../hooks/useCurrency';
 import NotificationBell from '../NotificationBell';
 import WhatsAppButton from '../WhatsAppButton';
 
-import {
-  Menu, X, Home, LayoutDashboard, Briefcase,
-  ShoppingBag, History, Key, Ticket, Headphones,
-  Wallet, User, LogOut, ChevronRight, ChevronDown,
-  Sun, Moon, Shield, Smartphone, Server, Globe,
-  Award, Package, Bell
-} from 'lucide-react';
+/* ─── Données nav (définies dans le composant pour i18n) ─────────── */
 
-// ─── Structure du menu en sections ───────────────────────────────────────────
+/* ─── Styles ────────────────────────────────────────────────────── */
 
-const buildNav = (role, isEmployee) => [
-  
-  // ── Section principale ──
-  {
-    section: null,
-    items: [
-      { to: '/', icon: Home, label: 'Accueil' },
-      { to: `/${role}/dashboard`, icon: LayoutDashboard, label: 'Tableau de bord' },
-      ...(isEmployee ? [{ to: '/employee/works', icon: Briefcase, label: 'Mes Travaux' }] : []),
-    ],
-  },
-  // {
-  //   section: null,
-  //   items: [
-  //     { to: `/${role}/dashboard`, icon: LayoutDashboard, label: 'Tableau de bord' },
-  //     ...(isEmployee ? [{ to: '/employee/works', icon: Briefcase, label: 'Mes Travaux' }] : []),
-  //   ],
-  // },
+const pillBase =
+  'inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-[13px] font-medium transition-all duration-200 whitespace-nowrap';
+const pillIdle   = 'text-slate-400 hover:bg-white/8 hover:text-white';
+const pillActive =
+  'bg-gradient-to-r from-cyan-500/20 to-violet-500/20 text-cyan-300 ring-1 ring-cyan-500/40 shadow-[0_0_20px_-4px_rgba(34,211,238,0.6)]';
 
-  // ── Commander ──
-  {
-    section: 'COMMANDER',
-    items: [
-      { to: `/${role}/services/IMEI`,    icon: Smartphone, label: 'Service IMEI' },
-      { to: `/${role}/services/Server`,  icon: Server,     label: 'Service Serveur' },
-      { to: `/${role}/services/Rental`,  icon: Globe,      label: 'Service Location' },
-      { to: `/${role}/services/Credit`,  icon: Key,        label: 'Service Crédit' },
-    ],
-  },
+const panelCls =
+  'absolute left-0 top-full z-50 mt-2 w-52 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur-xl p-1.5 shadow-xl shadow-black/40';
+const panelItem =
+  'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white';
 
-  // ── Historique des commandes ──
-  // ✅ FIX : Les valeurs de category dans l'URL correspondent exactement
-  //          aux categoryTabs de OrderHistoryPage.jsx
-  {
-    section: 'HISTORIQUE',
-    items: [
-      { to: `/${role}/orders`,                      icon: ShoppingBag, label: 'Toutes les commandes' },
-      { to: `/${role}/orders?category=imei`,        icon: Smartphone,  label: 'Commandes IMEI' },
-      { to: `/${role}/orders?category=serveur`,     icon: Server,      label: 'Commandes Serveur' },
-      { to: `/${role}/orders?category=remote`,      icon: Globe,       label: 'Commandes Location' },
-      { to: `/${role}/orders?category=credit`,       icon: Key,         label: 'Commandes Crédit' },
-    ],
-  },
+const iconBtn =
+  'grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:bg-white/10 hover:text-white';
 
-  // ── Produits ──
-  {
-    section: 'PRODUITS',
-    items: [
-      { to: `/${role}/licenses`, icon: Award, label: 'Mes Licences' },
-    ],
-  },
-
-  // ── Mon compte ──
-  {
-    section: 'MON COMPTE',
-    items: [
-      ...(!isEmployee ? [{ to: '/client/add-funds', icon: Wallet, label: 'Ajouter des fonds' }] : []),
-      { to: `/${role}/tickets`,  icon: Ticket,     label: 'Mes Tickets' },
-      { to: `/${role}/support`,  icon: Headphones, label: 'Support' },
-      { to: `/${role}/profile`,  icon: User,        label: 'Mon Profil' },
-    ],
-  },
-];
-
-// ─── Composant NavItem ────────────────────────────────────────────────────────
-// ✅ FIX : isActive basé sur pathname + search pour distinguer
-//          /orders de /orders?category=imei etc.
-
-const NavItem = ({ to, icon: Icon, label, darkMode, onClick }) => {
-  const location = useLocation();
-
-  const checkIsActive = () => {
-    const [toPath, toSearch] = to.split('?');
-    const currentPath = location.pathname;
-    const currentSearch = location.search;
-
-    // Lien "Toutes les commandes" : actif seulement si pas de ?category=
-    if (!toSearch) {
-      return currentPath === toPath && !currentSearch.includes('category=');
-    }
-
-    // Liens avec catégorie : actif si pathname + search correspondent
-    const toParams = new URLSearchParams(toSearch);
-    const currentParams = new URLSearchParams(currentSearch);
-    return (
-      currentPath === toPath &&
-      toParams.get('category') === currentParams.get('category')
-    );
-  };
-
-  const isActive = checkIsActive();
-
-  return (
-    <NavLink
-      to={to}
-      onClick={onClick}
-      className={() =>
-        `flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all duration-200 group ${
-          isActive
-            ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20'
-            : darkMode
-              ? 'text-slate-300 hover:bg-white/8 hover:text-white'
-              : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-        }`
-      }
-    >
-      <Icon className={`w-4 h-4 flex-shrink-0 ${
-        isActive
-          ? 'text-white'
-          : darkMode
-            ? 'text-slate-400 group-hover:text-white'
-            : 'text-slate-400 group-hover:text-slate-700'
-      }`} />
-      <span className="flex-1 truncate">{label}</span>
-      {isActive && <ChevronRight className="w-3.5 h-3.5 text-white/60 flex-shrink-0" />}
-    </NavLink>
-  );
-};
-
-// ─── Sidebar content ──────────────────────────────────────────────────────────
-
-const SidebarContent = ({ darkMode, role, isEmployee, user, logout, closeSidebar }) => {
-  const nav = buildNav(role, isEmployee);
-
-  return (
-    <div className="flex flex-col h-full">
-
-      {/* Logo */}
-      <div className={`px-4 py-5 border-b ${darkMode ? 'border-white/8' : 'border-slate-100'}`}>
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-lg flex-shrink-0">
-            <Shield className="w-5 h-5 text-white" />
-          </div>
-          <div className="min-w-0">
-            <p className={`text-sm font-bold truncate ${darkMode ? 'text-white' : 'text-slate-900'}`}>
-              {isEmployee ? 'Espace Employé' : 'MobileUnlockStore'}
-            </p>
-            <p className={`text-xs truncate ${darkMode ? 'text-slate-400' : 'text-slate-500'}`}>
-              {user?.email || 'Bienvenue'}
-            </p>
-          </div>
-        </div>
-      </div>
-
-      {/* Navigation avec sections */}
-      <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
-        {nav.map((group, gi) => (
-          <div key={gi} className={gi > 0 ? 'mt-4' : ''}>
-            {/* Titre de section */}
-            {group.section && (
-              <p className={`px-3 py-1.5 text-[10px] font-bold uppercase tracking-widest mb-1 ${
-                darkMode ? 'text-slate-500' : 'text-slate-400'
-              }`}>
-                {group.section}
-              </p>
-            )}
-            {/* Items */}
-            <div className="space-y-0.5">
-              {group.items.map(item => (
-                <NavItem
-                  key={item.to}
-                  {...item}
-                  darkMode={darkMode}
-                  onClick={closeSidebar}
-                />
-              ))}
-            </div>
-          </div>
-        ))}
-      </nav>
-
-      {/* Footer */}
-      <div className={`px-3 py-4 border-t ${darkMode ? 'border-white/8' : 'border-slate-100'} space-y-2`}>
-        {/* Statut */}
-        <div className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs ${
-          darkMode ? 'bg-emerald-500/10 text-emerald-400' : 'bg-emerald-50 text-emerald-600'
-        }`}>
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
-          <span className="truncate">{isEmployee ? 'Mode employé actif' : 'Compte client actif'}</span>
-        </div>
-
-        {/* Déconnexion */}
-        <button
-          onClick={logout}
-          className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors ${
-            darkMode
-              ? 'text-red-400 hover:bg-red-500/10'
-              : 'text-red-500 hover:bg-red-50'
-          }`}
-        >
-          <LogOut className="w-4 h-4 flex-shrink-0" />
-          Se déconnecter
-        </button>
-
-        <p className={`text-center text-[10px] ${darkMode ? 'text-slate-700' : 'text-slate-300'}`}>
-          © 2025 MobileUnlockStore
-        </p>
-      </div>
-    </div>
-  );
-};
-
-// ─── Layout principal ─────────────────────────────────────────────────────────
+/* ─── ClientLayout ──────────────────────────────────────────────── */
 
 const ClientLayout = () => {
+  const { t, i18n } = useTranslation();
+  const lang = i18n.language?.slice(0, 2) || 'fr';
+  const LANGUAGES = [{ code: 'fr', label: 'FR' }, { code: 'en', label: 'EN' }];
   const { user, logout } = useAuth();
+  const { formatBalance, currency } = useCurrency();
   const location = useLocation();
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [darkMode, setDarkMode]       = useState(false);
-  const [scrolled, setScrolled]       = useState(false);
+  const navigate = useNavigate();
 
-  const role       = user?.role === 'utilisateur-employer' ? 'employee' : 'client';
-  const isEmployee = user?.role === 'utilisateur-employer';
+  const [mobileOpen, setMobileOpen]   = useState(false);
+  const [openMenu, setOpenMenu]       = useState(null);  // desktop dropdowns
+  const [mobileGroup, setMobileGroup] = useState(null);  // accordion mobile
+  const [dark, setDark] = useState(() => {
+    try { return localStorage.getItem('theme') === 'dark'; } catch { return false; }
+  });
+  const wrapRef   = useRef(null);
+  const scrollRef = useRef(0);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 10);
-    window.addEventListener('scroll', onScroll);
-    return () => window.removeEventListener('scroll', onScroll);
+    document.documentElement.classList.toggle('dark', dark);
+    try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch { /* ignore */ }
+  }, [dark]);
+
+  const isEmployee = user?.role === 'utilisateur-employer';
+
+  /* Fermer menus au changement de route */
+  useEffect(() => {
+    setOpenMenu(null);
+    setMobileGroup(null);
+    setMobileOpen(false);
+  }, [location.pathname, location.search]);
+
+  /* Clic extérieur + Échap */
+  useEffect(() => {
+    const onDown = (e) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpenMenu(null);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { setOpenMenu(null); setMobileOpen(false); }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
   }, []);
 
-  useEffect(() => { setSidebarOpen(false); }, [location]);
+  /* iOS scroll-lock */
+  useEffect(() => {
+    if (mobileOpen) {
+      scrollRef.current = window.scrollY;
+      document.body.style.cssText = `position:fixed;top:-${scrollRef.current}px;width:100%`;
+    } else {
+      document.body.style.cssText = '';
+      window.scrollTo(0, scrollRef.current);
+    }
+    return () => { document.body.style.cssText = ''; };
+  }, [mobileOpen]);
 
-  // Titre de la page courante (prend en compte le ?category= dans l'URL)
-  const allItems = buildNav(role, isEmployee).flatMap(g => g.items);
-  const currentLabel = allItems.find(i => {
-    const [iPath, iSearch] = i.to.split('?');
-    if (iPath !== location.pathname) return false;
-    if (!iSearch) return !location.search.includes('category=');
-    const iParams = new URLSearchParams(iSearch);
-    const lParams = new URLSearchParams(location.search);
-    return iParams.get('category') === lParams.get('category');
-  })?.label || 'Tableau de bord';
+  const CATEGORIES = [
+    { key: 'imei',   label: t('nav.serviceImei'),   icon: Smartphone },
+    { key: 'server', label: t('nav.serviceServer'),  icon: CreditCard },
+    { key: 'rental', label: t('nav.serviceRental'),  icon: Layers     },
+    { key: 'credit', label: t('nav.serviceCredit'),  icon: CreditCard },
+  ];
+
+  const COMPTE_LINKS = [
+    { to: '/client/dashboard', icon: LayoutDashboard, label: t('nav.dashboard') },
+    { to: '/client/orders',    icon: ShoppingBag,     label: t('nav.myOrders')  },
+    { to: '/client/licenses',  icon: Key,             label: t('nav.licenses')  },
+    { to: '/client/tickets',   icon: Ticket,          label: t('nav.myTickets') },
+    { to: '/client/profile',   icon: User,            label: t('nav.myProfile') },
+  ];
+
+  const handleLogout = () => { setMobileOpen(false); logout(); navigate('/'); };
+  const toggle = (name) => setOpenMenu((cur) => (cur === name ? null : name));
+  const isActive = (path) => location.pathname === path || location.pathname.startsWith(path + '/');
+  const initials = (user?.name || user?.email || 'U').charAt(0).toUpperCase();
+  const displayName = user?.name || user?.email?.split('@')[0] || t('nav.myAccount');
 
   return (
-    <div className={`flex min-h-screen overflow-x-hidden ${darkMode ? 'bg-slate-900' : 'bg-slate-50'}`}>
+    <div className="min-h-screen bg-slate-950 flex flex-col">
 
-      {/* ── Sidebar desktop ── */}
-      <aside className={`hidden lg:flex flex-col w-60 xl:w-64 flex-shrink-0 sticky top-0 h-screen border-r ${
-        darkMode ? 'bg-slate-900 border-white/8' : 'bg-white border-slate-200'
-      }`}>
-        <SidebarContent
-          darkMode={darkMode} role={role} isEmployee={isEmployee}
-          user={user} logout={logout} closeSidebar={() => {}}
-        />
-      </aside>
+      {/* ══════════════════════════════════════════
+          HEADER TOP
+      ══════════════════════════════════════════ */}
+      <header className="sticky top-0 z-50 w-full px-3 pt-3 pb-3">
+        <div
+          ref={wrapRef}
+          className={`relative mx-auto flex w-full max-w-[1600px] items-center justify-between gap-2 rounded-2xl border px-3 py-2 shadow-lg backdrop-blur-xl transition-colors duration-500 ${dark ? 'bg-black/[0.92] border-white/[0.045] shadow-black/60' : 'bg-slate-950/80 border-white/10 shadow-black/40'}`}
+        >
+          {/* Ligne lumineuse bas */}
+          <span className="pointer-events-none absolute inset-x-10 -bottom-px h-px bg-gradient-to-r from-transparent via-cyan-400/70 to-transparent" />
 
-      {/* ── Sidebar mobile (drawer) ── */}
-      <>
-        {sidebarOpen && (
-          <div
-            className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm lg:hidden"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-        <aside className={`fixed inset-y-0 left-0 z-50 w-72 flex flex-col transform transition-transform duration-300 ease-out lg:hidden border-r ${
-          darkMode ? 'bg-slate-900 border-white/8' : 'bg-white border-slate-200'
-        } ${sidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
-          <button
-            onClick={() => setSidebarOpen(false)}
-            className={`absolute top-4 right-4 p-1.5 rounded-lg z-10 ${
-              darkMode ? 'text-slate-400 hover:bg-white/10' : 'text-slate-400 hover:bg-slate-100'
-            }`}
-          >
-            <X className="w-5 h-5" />
-          </button>
-          <SidebarContent
-            darkMode={darkMode} role={role} isEmployee={isEmployee}
-            user={user} logout={logout} closeSidebar={() => setSidebarOpen(false)}
-          />
-        </aside>
-      </>
+          {/* Logo */}
+          <Link to="/" className="flex shrink-0 items-center gap-2.5" aria-label={t('nav.home')}>
+            <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 via-blue-500 to-violet-600 text-white shadow-[0_0_20px_-2px_rgba(56,189,248,0.7)]">
+              <Cpu className="h-5 w-5" />
+            </span>
+            <span className="hidden text-lg font-bold tracking-tight text-white sm:block">
+              MobileUnlock<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">Store</span>
+            </span>
+          </Link>
 
-      {/* ── Zone principale ── */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-x-hidden">
+          {/* ── Nav desktop ── */}
+          <nav className="hidden min-w-0 items-center gap-1 xl:flex" aria-label="Navigation client">
 
-        {/* Header */}
-        <header className={`sticky top-0 z-30 transition-all duration-200 border-b ${
-          darkMode
-            ? scrolled ? 'bg-slate-900/95 border-white/8' : 'bg-slate-900/80 border-transparent'
-            : scrolled ? 'bg-white/95 border-slate-200'  : 'bg-white/80 border-transparent'
-        } backdrop-blur-xl`}>
-          <div className="flex items-center gap-3 px-4 sm:px-6 h-14">
-
-            {/* Burger mobile */}
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className={`lg:hidden p-2 rounded-lg transition-colors flex-shrink-0 ${
-                darkMode ? 'text-white hover:bg-white/10' : 'text-slate-600 hover:bg-slate-100'
-              }`}
+            {/* Accueil */}
+            <Link
+              to="/"
+              className={`${pillBase} ${location.pathname === '/' ? pillActive : pillIdle}`}
             >
-              <Menu className="w-5 h-5" />
+              <Home className="h-4 w-4 flex-shrink-0 text-cyan-500" />
+              <span className="hidden xl:inline">{t('nav.home')}</span>
+            </Link>
+
+            {/* Commander (dropdown) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => toggle('commander')}
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'commander'}
+                className={`${pillBase} ${openMenu === 'commander' ? pillActive : pillIdle}`}
+              >
+                <ShoppingBag className="h-4 w-4 text-cyan-500 flex-shrink-0" />
+                {t('nav.orderBtn')}
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${openMenu === 'commander' ? 'rotate-180' : ''}`} />
+              </button>
+              {openMenu === 'commander' && (
+                <div className={panelCls} role="menu">
+                  {CATEGORIES.map(({ key, label, icon: Icon }) => (
+                    <Link
+                      key={key}
+                      to={`/services?category=${key}`}
+                      role="menuitem"
+                      className={panelItem}
+                      onClick={() => setOpenMenu(null)}
+                    >
+                      <Icon className="h-4 w-4 text-cyan-500" />
+                      {label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Liens directs */}
+            {COMPTE_LINKS.slice(1).map(({ to, label, icon: Icon }) => (
+              <Link
+                key={to}
+                to={to}
+                className={`${pillBase} ${isActive(to) ? pillActive : pillIdle}`}
+              >
+                <Icon className="h-4 w-4 flex-shrink-0 text-cyan-500" />
+                <span className="hidden xl:inline">{label}</span>
+              </Link>
+            ))}
+          </nav>
+
+          {/* ── Droite desktop ── */}
+          <div className="hidden items-center gap-2 xl:flex">
+
+            {/* Solde */}
+            <div className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-3">
+              <Wallet className="h-4 w-4 text-orange-400 flex-shrink-0" />
+              <span className="text-[13px] font-bold text-white">{formatBalance(user?.balance ?? 0)}</span>
+            </div>
+
+            <NotificationBell />
+
+            {/* Langue */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => toggle('lang')}
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'lang'}
+                className="flex h-9 items-center gap-1.5 rounded-xl border border-white/10 bg-white/5 px-2.5 text-[12px] font-semibold uppercase text-slate-200 hover:bg-white/10 transition-colors"
+              >
+                {lang}
+                <ChevronDown className={`h-3 w-3 transition-transform ${openMenu === 'lang' ? 'rotate-180' : ''}`} />
+              </button>
+              {openMenu === 'lang' && (
+                <div className="absolute right-0 top-full z-50 mt-2 w-36 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur-xl p-1.5 shadow-xl" role="menu">
+                  {LANGUAGES.map(({ code, label }) => (
+                    <button
+                      key={code}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => { i18n.changeLanguage(code); setOpenMenu(null); }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <span className="flex-1 text-left">{code === 'fr' ? 'Français' : 'English'}</span>
+                      {lang === code && <Check className="h-3.5 w-3.5 text-cyan-500" />}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Thème */}
+            <button
+              type="button"
+              onClick={() => setDark((d) => !d)}
+              className={iconBtn}
+              aria-label={dark ? t('nav.lightMode') : t('nav.darkMode')}
+              title={dark ? t('nav.lightMode') : t('nav.darkMode')}
+            >
+              {dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
             </button>
 
-            {/* Titre */}
-            <h1 className={`text-base font-semibold flex-1 truncate ${darkMode ? 'text-white' : 'text-slate-800'}`}>
-              {currentLabel}
-            </h1>
-
-            {/* Actions */}
-            <div className="flex items-center gap-1.5 flex-shrink-0">
-
-              {/* Dark mode */}
+            {/* User dropdown */}
+            <div className="relative">
               <button
-                onClick={() => setDarkMode(!darkMode)}
-                className={`p-2 rounded-lg transition-colors ${
-                  darkMode ? 'text-yellow-400 hover:bg-white/10' : 'text-slate-500 hover:bg-slate-100'
-                }`}
+                type="button"
+                onClick={() => toggle('user')}
+                aria-haspopup="menu"
+                aria-expanded={openMenu === 'user'}
+                className="flex h-9 items-center gap-2 rounded-xl border border-white/10 bg-white/5 pl-1.5 pr-2.5 transition-colors hover:bg-white/10"
               >
-                {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+                <span className="grid h-6 w-6 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 via-blue-500 to-violet-600 text-[11px] font-bold text-white flex-shrink-0">
+                  {initials}
+                </span>
+                <span className="max-w-[90px] truncate text-[13px] font-medium text-slate-200 hidden lg:block">
+                  {displayName}
+                </span>
+                <ChevronDown className={`h-3.5 w-3.5 text-slate-400 flex-shrink-0 transition-transform ${openMenu === 'user' ? 'rotate-180' : ''}`} />
               </button>
-
-              {/* Notifications */}
-              <NotificationBell />
-
-              {/* Avatar */}
-              <div className="flex items-center gap-2 ml-1">
-                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center shadow-sm flex-shrink-0">
-                  <span className="text-xs font-bold text-white">
-                    {(user?.name || user?.email || 'U').charAt(0).toUpperCase()}
-                  </span>
+              {openMenu === 'user' && (
+                <div className="absolute right-0 top-full z-50 mt-2 w-52 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur-xl p-1.5 shadow-xl shadow-black/40" role="menu">
+                  <Link to="/client/dashboard" role="menuitem" className={panelItem} onClick={() => setOpenMenu(null)}>
+                    <LayoutDashboard className="h-4 w-4 text-cyan-500" />
+                    {t('nav.dashboard')}
+                  </Link>
+                  {!isEmployee && (
+                    <Link to="/client/add-funds" role="menuitem" className={panelItem} onClick={() => setOpenMenu(null)}>
+                      <Wallet className="h-4 w-4 text-orange-400" />
+                      {t('nav.addFundsLong')}
+                    </Link>
+                  )}
+                  <div className="my-1 h-px bg-white/10" />
+                  <button type="button" role="menuitem" onClick={handleLogout} className={`${panelItem} text-red-400 hover:text-red-300`}>
+                    <LogOut className="h-4 w-4" />
+                    {t('nav.logout')}
+                  </button>
                 </div>
-                <div className="hidden sm:block min-w-0">
-                  <p className={`text-xs font-semibold truncate max-w-[100px] ${darkMode ? 'text-white' : 'text-slate-800'}`}>
-                    {user?.name || user?.email?.split('@')[0] || 'Utilisateur'}
-                  </p>
-                  <p className={`text-[10px] ${darkMode ? 'text-slate-400' : 'text-slate-400'}`}>
-                    {isEmployee ? 'Employé' : 'Client'}
+              )}
+            </div>
+          </div>
+
+          {/* ── Hamburger mobile ── */}
+          <div className="flex items-center gap-2 xl:hidden">
+            <NotificationBell />
+            <button
+              type="button"
+              onClick={() => setDark((d) => !d)}
+              className={iconBtn}
+              aria-label={dark ? t('nav.lightMode') : t('nav.darkMode')}
+            >
+              {dark ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}
+            </button>
+            <button type="button" onClick={() => setMobileOpen(true)} className={iconBtn} aria-label={t('nav.openMenu')}>
+              <Menu className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* ── Contenu ── */}
+      <main className="flex-1">
+        <Outlet />
+      </main>
+
+      {/* ══════════════════════════════════════════
+          DRAWER MOBILE
+      ══════════════════════════════════════════ */}
+      {mobileOpen && (
+        <div className="fixed inset-0 z-[60] flex justify-end bg-black/50 backdrop-blur-sm xl:hidden">
+          <div className="flex-1" onClick={() => setMobileOpen(false)} />
+          <nav
+            className="relative flex h-full w-72 max-w-[85vw] flex-col overflow-y-auto border-l border-white/10 bg-slate-950 shadow-2xl shadow-black/60"
+            style={{ overscrollBehavior: 'contain' }}
+          >
+            {/* En-tête avatar */}
+            <div className="flex items-center justify-between p-4 pb-3">
+              <div className="flex items-center gap-3">
+                <div className="grid h-10 w-10 flex-shrink-0 place-items-center rounded-xl bg-gradient-to-br from-cyan-400 via-blue-500 to-violet-600 text-sm font-bold text-white">
+                  {initials}
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-bold text-white">{displayName}</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">
+                    {isEmployee ? t('nav.employee') : t('nav.client')}
                   </p>
                 </div>
               </div>
+              <button type="button" onClick={() => setMobileOpen(false)} className={iconBtn} aria-label={t('common.close')}>
+                <X className="h-5 w-5" />
+              </button>
             </div>
-          </div>
-        </header>
 
-        {/* Contenu */}
-        <main className="flex-1 overflow-x-hidden">
-          <div className="max-w-6xl mx-auto p-4 sm:p-6">
-            <Outlet />
-          </div>
-        </main>
+            {/* Bloc solde */}
+            <div className="mx-4 mb-3 rounded-xl border border-white/10 bg-white/5 p-3">
+              <p className="mb-1.5 text-[10px] font-bold uppercase tracking-widest text-slate-500">{t('nav.balanceLabel')}</p>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Wallet className="h-5 w-5 flex-shrink-0 text-orange-400" />
+                  <span className="text-xl font-black text-white">{formatBalance(user?.balance ?? 0)}</span>
+                </div>
+                {(user?.balance ?? 0) < 1000 && (
+                  <span className="rounded-full bg-red-500/15 px-2 py-0.5 text-[10px] font-semibold text-red-400">
+                    {t('nav.lowBalance')}
+                  </span>
+                )}
+              </div>
+            </div>
 
-      </div>
+            {/* Lien Accueil */}
+            <div className="px-4 pb-2">
+              <Link
+                to="/"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <Home className="h-4 w-4 text-cyan-500" />
+                {t('nav.home')}
+              </Link>
+            </div>
+
+            <div className="mx-4 my-1 h-px bg-white/10" />
+
+            {/* Groupe Commander */}
+            <div className="px-4 pb-1">
+              <button
+                type="button"
+                onClick={() => setMobileGroup(g => g === 'commander' ? null : 'commander')}
+                className="flex w-full items-center justify-between py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors"
+              >
+                {t('nav.orderBtn')}
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${mobileGroup === 'commander' ? 'rotate-180' : ''}`} />
+              </button>
+              {mobileGroup === 'commander' && (
+                <div className="space-y-0.5 pb-1">
+                  {CATEGORIES.map(({ key, label, icon: Icon }) => (
+                    <Link
+                      key={key}
+                      to={`/services?category=${key}`}
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <Icon className="h-4 w-4 text-cyan-500" />
+                      {label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mx-4 my-1 h-px bg-white/10" />
+
+            {/* Groupe Mon compte */}
+            <div className="px-4 pb-1">
+              <button
+                type="button"
+                onClick={() => setMobileGroup(g => g === 'compte' ? null : 'compte')}
+                className="flex w-full items-center justify-between py-2 text-[10px] font-bold uppercase tracking-widest text-slate-500 hover:text-slate-300 transition-colors"
+              >
+                {t('nav.myAccount')}
+                <ChevronDown className={`h-3.5 w-3.5 transition-transform ${mobileGroup === 'compte' ? 'rotate-180' : ''}`} />
+              </button>
+              {mobileGroup === 'compte' && (
+                <div className="space-y-0.5 pb-1">
+                  {COMPTE_LINKS.map(({ to, icon: Icon, label }) => (
+                    <Link
+                      key={to}
+                      to={to}
+                      onClick={() => setMobileOpen(false)}
+                      className={`flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm transition-colors hover:bg-white/10 hover:text-white ${
+                        isActive(to) ? 'bg-cyan-500/10 text-cyan-300' : 'text-slate-200'
+                      }`}
+                    >
+                      <Icon className={`h-4 w-4 ${isActive(to) ? 'text-cyan-400' : 'text-slate-400'}`} />
+                      {label}
+                    </Link>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="mx-4 my-1 h-px bg-white/10" />
+
+            {/* CTA Ajouter du solde */}
+            {!isEmployee && (
+              <div className="px-4 pb-3 pt-1">
+                <Link
+                  to="/client/add-funds"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center justify-between rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 p-3 font-semibold text-white shadow-lg transition-opacity hover:opacity-90"
+                >
+                  <div className="flex items-center gap-2">
+                    <Wallet className="h-5 w-5" />
+                    {t('nav.addFundsLong')}
+                  </div>
+                  <span className="rounded-lg bg-white/20 px-2 py-0.5 text-xs font-bold">{currency}</span>
+                </Link>
+              </div>
+            )}
+
+            {/* Footer déconnexion + langue */}
+            <div className="mt-auto border-t border-white/10 px-4 py-4 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="flex items-center gap-2 text-sm font-semibold text-red-400 transition-colors hover:text-red-300"
+              >
+                <LogOut className="h-4 w-4" />
+                {t('nav.logout')}
+              </button>
+              <div className="flex items-center gap-1.5">
+                {LANGUAGES.map(({ code, label }) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => { i18n.changeLanguage(code); }}
+                    className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold uppercase transition-colors ${
+                      lang === code
+                        ? 'border-cyan-500/60 bg-cyan-500/10 text-cyan-300'
+                        : 'border-white/10 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {label}
+                    {lang === code && <Check className="h-3 w-3" />}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </nav>
+        </div>
+      )}
+
       <WhatsAppButton />
-    
     </div>
   );
 };
 
 export default ClientLayout;
-

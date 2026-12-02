@@ -1,0 +1,1294 @@
+SOLUTIONS D’ADAPTABILITÉ — UNLOCKRAPIDE ET DHRU/FUSION PRO
+PROJET : MobileUnlockStore
+DATE : 20 novembre 2026
+STATUT : Proposition technique en lecture seule
+
+══════════════════════════════════════════════════════════════════════════════
+1. OBJECTIF
+══════════════════════════════════════════════════════════════════════════════
+
+Ce document propose une architecture permettant d’intégrer les deux familles d’API suivantes :
+
+1. UnlockRapide
+   - API Classic : form-urlencoded, XML, actions, REFERENCEID, status numérique;
+   - API Pro : Bearer, JSON, order_uuid, reference_id, polling/callback.
+
+2. Dhru / Fusion Pro Reseller API
+   - Bearer Token;
+   - JSON;
+   - GET /account;
+   - GET /products;
+   - POST /order;
+   - GET /order;
+   - POST /order_query;
+   - polling ou callback;
+   - reference_id;
+   - order_uuid.
+
+La solution recommandée consiste à ajouter une couche d’adaptation fournisseur dédiée derrière une interface commune. Le moteur actuel ne doit pas être supprimé immédiatement. Il doit devenir une façade appelant un adaptateur selon integrationType.
+
+══════════════════════════════════════════════════════════════════════════════
+2. ARCHITECTURE RECOMMANDÉE
+══════════════════════════════════════════════════════════════════════════════
+
+Flux recommandé :
+
+Commande locale
+    -> Normalisation interne
+    -> ProviderFactory
+    -> Adaptateur UnlockRapide Classic, UnlockRapide Pro ou Dhru
+    -> Appel API fournisseur
+    -> Normalisation du résultat
+    -> Mise à jour locale
+    -> Notification / Livraison / Remboursement
+
+Le code métier ne doit pas connaître les détails suivants :
+
+- XML UnlockRapide;
+- Base64 UnlockRapide;
+- tableaux Dhru;
+- order_uuid;
+- response nested data;
+- status numériques fournisseurs;
+- callback replay;
+- limites HTTP fournisseurs.
+
+Le code métier doit uniquement manipuler des objets normalisés :
+
+- pending;
+- processing;
+- terminal_success;
+- terminal_rejected;
+- unknown;
+- unavailable;
+- terminal_error.
+
+══════════════════════════════════════════════════════════════════════════════
+3. INTERFACE INTERNE COMMUNE
+══════════════════════════════════════════════════════════════════════════════
+
+Chaque adaptateur fournisseur doit pouvoir implémenter :
+
+getAccount()
+getCatalog()
+getProduct(providerProductCode)
+validateOrder(order, providerLink)
+createOrder(order, providerLink)
+getOrderStatus(order)
+getOrderStatuses(orders)
+handleFeedback(payload)
+reconcileOrder(order)
+
+Cette interface permet d’isoler les contrats réels derrière une API locale stable.
+
+Structure proposée :
+
+back/services/providers/index.js
+back/services/providers/dhruFusionPro.js
+back/services/providers/unlockrapideClassic.js
+back/services/providers/unlockrapidePro.js
+back/services/providers/providerAdapterBase.js
+back/services/providerCatalogService.js
+back/services/providerPollingService.js
+back/services/providerFeedbackService.js
+
+L’ordre recommandé est :
+
+1. Dhru/Fusion Pro
+2. UnlockRapide API Pro
+3. UnlockRapide API Classic
+
+Cette progression permet de valider progressivement JSON/Bearer avant d’ajouter XML/form-urlencoded.
+
+══════════════════════════════════════════════════════════════════════════════
+4. CONTRAT DE COMMANDE INTERNE
+══════════════════════════════════════════════════════════════════════════════
+
+Avant appel fournisseur, créer un objet normalisé :
+
+{
+  providerReference: "...",
+  providerProductCode: "...",
+  providerProductUuid: "...",
+  userFields: {},
+  quantity: 1,
+  workflow: "polling",
+  feedbackUrl: "https://...",
+  providerOrderId: null,
+  providerStatus: null,
+  providerCost: null,
+  providerCurrency: null
+}
+
+Les champs sont indépendants du fournisseur.
+
+providerReference :
+- référence unique persistée;
+- utilisée avec CLIENT_REFERENCE pour UnlockRapide;
+- utilisée avec reference_id pour Dhru;
+- utilisée pour UnlockRapide Pro si applicable.
+
+providerProductCode :
+- SERVICEID pour UnlockRapide;
+- product_id numérique pour Dhru;
+- peut être remplacé par providerProductUuid lorsque applicable.
+
+userFields :
+- champs dynamiques validés;
+- IMEI, serial, email, username, compte distant, etc.
+
+quantity :
+- nombre entier positif;
+- validé contre les limites du fournisseur.
+
+══════════════════════════════════════════════════════════════════════════════
+5. ADAPTATEUR DHRU / FUSION PRO
+══════════════════════════════════════════════════════════════════════════════
+
+5.1 Configuration
+
+apiConfig.integrationType = dhru_fusion_pro
+apiConfig.baseUrl = https://WORKSPACE-DOMAIN/api/reseller/v1
+apiConfig.authType = bearer
+apiConfig.apiKey = API token généré dans API Access
+
+Le token est appelé API token, pas API key. Il doit rester serveur.
+
+5.2 Headers
+
+Authorization: Bearer API_TOKEN
+Accept: application/json
+Content-Type: application/json
+
+Ne jamais inclure le token dans une URL.
+
+5.3 Account
+
+Appel :
+
+GET /account
+
+Informations à extraire :
+
+- solde;
+- devise;
+- capabilities.order_status;
+- version;
+- mode;
+- path;
+- lookup;
+- max_items;
+- max_body_bytes;
+- max_response_bytes;
+- unavailable_state.
+
+Le résultat doit être mis en cache. Ne pas appeler /account avant chaque poll.
+
+La discovery doit être liée à la baseUrl active. Après changement de baseUrl, elle doit être refaite.
+
+5.4 Catalogue
+
+Appels :
+
+GET /products
+GET /products?product_id=...
+
+Pour chaque produit, conserver :
+
+- product_id;
+- product_uuid;
+- nom;
+- catégorie;
+- fields;
+- limites quantity;
+- devise ou prix lorsque fourni;
+- disponibilité lorsqu’elle existe;
+- date de synchronisation.
+
+ProviderService.providerServiceCode peut contenir product_id ou product_uuid.
+
+Il est recommandé de conserver un seul style d’identifiant dans chaque requête multi-produits.
+
+5.5 Payload POST /order
+
+Format attendu :
+
+[
+  {
+    "product_id": 123,
+    "fields": [
+      {
+        "IMEI": "490154203237518",
+        "reference_id": "merchant-order-1001",
+        "Quantity": 1
+      }
+    ]
+  }
+]
+
+Règles :
+
+- reference_id obligatoire;
+- 1 à 50 caractères ASCII;
+- lettres, chiffres et tirets seulement;
+- une référence unique par commande prévue;
+- persister la référence avant le POST;
+- Quantity entier positif;
+- Quantity dans les limites du produit;
+- fields construit depuis le schéma du produit;
+- feedback_url facultatif;
+- feedback_mode explicite optionnel.
+
+5.6 Workflow
+
+Sans header X-Dhru-Feedback-Mode :
+
+- toutes les commandes ont feedback_url → callback;
+- aucune commande n’a feedback_url → polling si capability ready;
+- mélange callback/polling → HTTP 400; il faut splitter les commandes.
+
+Avec callback :
+
+X-Dhru-Feedback-Mode: callback
+
+Chaque commande doit fournir feedback_url HTTPS valide.
+
+Avec polling :
+
+X-Dhru-Feedback-Mode: polling
+
+Capability order_status doit être confirmée.
+
+Les callbacks ne doivent pas être envoyées pour les commandes explicitement placées en polling.
+
+5.7 Réponse placement
+
+Structure normale :
+
+data[0][0].order_uuid
+data[0][0].amount
+data[0][0].currency_code
+data[0][0].reference_id
+
+L’adaptateur doit extraire :
+
+- order_uuid;
+- amount;
+- currency_code;
+- reference_id;
+- note si présente.
+
+Vérifier également :
+
+- HTTP status;
+- JSON status;
+- JSON code;
+- contenu data;
+- amount;
+- order_uuid.
+
+Le succès HTTP ou JSON status=success signifie une commande soumise. Cela ne signifie pas que la livraison est complète.
+
+5.8 Timeout placement
+
+Une timeout ou une réponse invalide signifie une issue inconnue.
+
+Action obligatoire :
+
+- ne pas relancer POST /order automatiquement;
+- conserver reference_id;
+- conserver workflow;
+- conserver callback URL;
+- marquer providerState=unknown;
+- rechercher l’UUID ou utiliser l’acknowledgement reference si disponible;
+- alerter l’administrateur;
+- consulter l’historique avant toute nouvelle commande.
+
+reference_id n’est pas une garantie d’idempotence automatique absolue.
+
+5.9 Suivi direct
+
+GET /order?order_uuid=ORDER_UUID
+
+Statuts retournés :
+
+- new;
+- pre-checking;
+- accepted;
+- in-process;
+- pending;
+- verify;
+- success;
+- rejected.
+
+Replay status est du texte clair.
+
+Mapping interne :
+
+new -> pending
+pre-checking -> pending
+accepted -> processing
+in-process -> processing
+pending -> processing
+verify -> processing
+success -> terminal_success
+rejected -> terminal_rejected
+
+5.10 Suivi bulk
+
+POST /order_query
+
+Payload :
+
+{
+  "schema": 1,
+  "lookup": "order_uuid",
+  "ids": ["UUID1", "UUID2"]
+}
+
+Limites :
+
+- 1000 IDs distincts;
+- 256 KiB de requête;
+- 8 MiB de réponse;
+- réduire les lots si nécessaire;
+- respecter HTTP 413;
+- respecter HTTP 429;
+- respecter HTTP 503;
+- respecter Retry-After.
+
+Un item found contient replay en texte clair.
+
+Un item unavailable contient un état unavailable. Cet état n’est pas un rejet.
+
+5.11 Gestion unavailable
+
+Unavailable ne prouve pas :
+
+- que la commande n’existe pas;
+- que la commande n’a pas été acceptée;
+- que la commande est rejetée;
+- qu’un remboursement est autorisé;
+- qu’une nouvelle commande peut être envoyée.
+
+Action :
+
+- conserver l’état unavailable;
+- appliquer backoff;
+- continuer le suivi;
+- alerter après plusieurs occurrences;
+- ne jamais repasser la commande automatiquement;
+- utiliser reconciliation manuelle si la période terminale est dépassée.
+
+5.12 Callback
+
+Le callback Dhru contient :
+
+{
+  "reference_id": "...",
+  "order_id": "...",
+  "status": "success",
+  "replay": "BASE64"
+}
+
+La documentation ne fournit pas de signature cryptographique générale.
+
+Action recommandée :
+
+- recevoir le callback;
+- valider reference_id/order_id/status;
+- retrouver la commande locale;
+- revalider via GET /order avec le Bearer token;
+- comparer providerOrderUuid;
+- vérifier replay;
+- décoder replay du callback comme texte non fiable;
+- enregistrer un événement idempotent;
+- répondre HTTP 200 rapidement;
+- livrer uniquement status authentifié = success.
+
+Ne jamais considérer replay seul comme preuve terminale.
+
+5.13 Rétention
+
+Success/rejected peuvent avoir une rétention de projection de sept jours après le statut terminal.
+
+Polling ne prolonge pas cette rétention.
+
+Unavailable après expiration ne doit pas déclencher automatiquement remboursement ou placement.
+
+5.14 Rate limit
+
+Budget status annoncé :
+
+- 60 requêtes/60 secondes par client/emplacement;
+- plusieurs tokens peuvent partager le budget.
+
+Le worker doit :
+
+- utiliser bulk lorsqu’il y a plusieurs commandes;
+- stocker Retry-After;
+- arrêter les boucles HTTP 429;
+- ne pas faire tourner les commandes success/rejected;
+- respecter 413/503;
+- prévoir une file locale.
+
+══════════════════════════════════════════════════════════════════════════════
+6. ADAPTATEUR UNLOCKRAPIDE API PRO
+══════════════════════════════════════════════════════════════════════════════
+
+6.1 Configuration
+
+apiConfig.integrationType = unlockrapide_pro
+apiConfig.baseUrl = https://WORKSPACE-DOMAIN/api/reseller/v1
+apiConfig.authType = bearer
+apiConfig.apiKey = token API Pro
+
+6.2 Endpoints
+
+GET /account
+GET /products
+POST /order
+GET /order?order_uuid=...
+POST /order_query
+
+6.3 Payload
+
+Réutiliser le modèle JSON proche de Dhru :
+
+[
+  {
+    "product_id": 123,
+    "fields": [
+      {
+        "IMEI": "490154203237518",
+        "reference_id": "order-1001"
+      }
+    ]
+  }
+]
+
+Les noms exacts de champs proviennent de /products.
+
+6.4 Suivi
+
+Extraire order_uuid.
+
+Lire le statut final depuis la réponse API.
+
+Si available, utiliser polling direct ou bulk selon capability.
+
+Si callback disponible :
+
+- fournir feedback_url HTTPS;
+- vérifier le callback;
+- revalider via API.
+
+6.5 Statuts
+
+Mapper les statuts API vers les statuts locaux normalisés.
+
+Le terminal success livre le résultat.
+
+Le terminal rejected déclenche un rejet puis éventuellement un remboursement unique.
+
+Unavailable reste non terminal.
+
+6.6 Compatibilité réutilisable
+
+Le code Dhru peut partager :
+
+- Bearer headers;
+- account parser;
+- product parser;
+- JSON placement builder;
+- reference id validator;
+- bulk order query;
+- retry handler;
+- state normalizer;
+- refund state machine.
+
+Les différences doivent rester dans des méthodes d’adaptateur distinctes.
+
+══════════════════════════════════════════════════════════════════════════════
+7. ADAPTATEUR UNLOCKRAPIDE API CLASSIC
+══════════════════════════════════════════════════════════════════════════════
+
+7.1 Configuration
+
+apiConfig.integrationType = unlockrapide_classic
+apiConfig.baseUrl = https://unlockrapide.com/api
+apiConfig.authType = api_key
+
+Identifiants :
+
+- username;
+- apiaccesskey;
+- optionnel header X-Api-Username;
+- optionnel header X-Api-Key.
+
+Le modèle actuel ne contient qu’un apiKey. Il faut ajouter apiConfig.username.
+
+7.2 Format de requête
+
+Content-Type: application/x-www-form-urlencoded
+
+Ajout nécessaire :
+
+- action;
+- parameters;
+- username;
+- apiaccesskey;
+- include_unavailable.
+
+7.3 Compte
+
+action=accountinfo
+
+Extraire :
+
+- credit;
+- creditraw;
+- currency;
+- mail.
+
+7.4 Catalogue
+
+action=imeiservicelist
+include_unavailable=1
+
+Extraire :
+
+- LIST;
+- SERVICEID;
+- SERVICENAME;
+- AVAILABLE;
+- CREDIT;
+- CURRENCY;
+- TIME;
+- INFO;
+- QNT;
+- MINQNT;
+- MAXQNT;
+- CUSTOM;
+- Requires.Custom.
+
+7.5 Champs dynamiques
+
+Pour chaque Requires.Custom :
+
+- fieldname;
+- fieldtype;
+- description;
+- fieldoptions;
+- regex;
+- adminonly;
+- required.
+
+Construire une structure interne :
+
+{
+  name,
+  label,
+  type,
+  required,
+  options,
+  regex,
+  adminOnly,
+  value
+}
+
+CUSTOM.allow indique si un champ principal existe.
+
+CUSTOM.customname donne le nom métier du champ principal.
+
+La valeur principale part dans <IMEI>, même si le catalogue appelle ce champ SN, Serial Number ou autre.
+
+7.6 CUSTOMFIELD
+
+Les autres champs partent dans un objet JSON encodé en Base64 :
+
+{
+  "Email": "client@exemple.com",
+  "Username": "jean"
+}
+
+Exemple XML :
+
+<PARAMETERS>
+  <ID>123</ID>
+  <IMEI>356000000000000</IMEI>
+  <CUSTOMFIELD>BASE64</CUSTOMFIELD>
+  <CLIENT_REFERENCE>MUS-ORDER-1-A1</CLIENT_REFERENCE>
+  <QNT>1</QNT>
+</PARAMETERS>
+
+Échapper toutes les données XML : & < > " '.
+
+Ne jamais accepter un champ fournisseur non déclaré.
+
+7.7 Commande
+
+action=placeimeiorder
+parameters=XML_URL_ENCODED
+
+Réponse :
+
+SUCCESS[0].REFERENCEID
+SUCCESS[0].ORDERID
+
+L’adaptateur doit enregistrer REFERENCEID dans providerOrderId.
+
+Le statut HTTP 200 ne suffit pas : vérifier SUCCESS ou ERROR.
+
+7.8 Idempotence Classic
+
+Ajouter <CLIENT_REFERENCE>.
+
+Format recommandé :
+
+MUS-ORDERID-A1
+
+Références :
+
+- une seule par tentative prévue;
+- persistée avant appel;
+- stable après redémarrage;
+- unique par vente;
+- ajouter attempt seulement pour une nouvelle commande prévue.
+
+Sans réponse, ne pas rappeler automatiquement. Reconciler l’appel fournisseur.
+
+7.9 Suivi Classic
+
+action=getimeiorder
+
+XML :
+
+<PARAMETERS><ID>REFERENCEID</ID></PARAMETERS>
+
+Statuts :
+
+0 -> pending
+1 -> processing
+3 -> terminal_rejected
+4 -> terminal_success
+
+CODE est le résultat final uniquement pour STATUS 4.
+
+Éviter toute vérification après 3 ou 4.
+
+Cadence proposée :
+
+- 15 secondes après la première commande;
+- 15 à 30 secondes tant que 0 ou 1;
+- arrêter sur 3 ou 4.
+
+7.10 Remboursement Classic
+
+STATUS 3 signifie rejet/remboursement automatique selon la documentation.
+
+Action :
+
+- passer Rejeté puis Remboursé selon règle locale;
+- empêcher double remboursement;
+- vérifier providerReferenceId;
+- journaliser refundReason;
+- notifier client et administrateur.
+
+══════════════════════════════════════════════════════════════════════════════
+8. ADAPTATEUR DE CHAMP UNIVERSEL
+══════════════════════════════════════════════════════════════════════════════
+
+Chaque champ fournisseur sera normalisé sous forme :
+
+{
+  name: "IMEI",
+  label: "IMEI",
+  type: "text",
+  required: true,
+  options: [],
+  regex: "",
+  minLength: null,
+  maxLength: null,
+  adminOnly: false,
+  defaultValue: ""
+}
+
+Depuis cette structure :
+
+- Dhru construit fields[];
+- UnlockRapide Pro construit fields[];
+- UnlockRapide Classic construit l’objet CUSTOMFIELD ou <IMEI>;
+- l’interface génère automatiquement les champs requis.
+
+Types supportés :
+
+- text;
+- textarea;
+- email;
+- number;
+- quantity;
+- dropdown;
+- checkbox;
+- hidden;
+- password;
+- date si le fournisseur le permet.
+
+Validation locale :
+
+- required;
+- regex;
+- minLength/maxLength;
+- allowed options;
+- quantity limits;
+- trimming sécurisé;
+- rejet des champs inconnus.
+
+══════════════════════════════════════════════════════════════════════════════
+9. ADAPTATEUR DE STATUT UNIVERSEL
+══════════════════════════════════════════════════════════════════════════════
+
+Enums internes proposés :
+
+pending
+processing
+terminal_success
+terminal_rejected
+unknown
+unavailable
+terminal_error
+
+Mapping mobile :
+
+pending -> En attente
+processing -> En cours
+terminal_success -> Terminé
+terminal_rejected -> Rejeté puis Remboursé
+unknown -> En cours avec erreur fournisseur visible
+unavailable -> En cours avec backoff
+terminal_error -> Rejeté ou Échoué selon le type d’erreur
+
+Règles :
+
+- unavailable n’est jamais terminal;
+- unknown n’est jamais rejeté automatiquement;
+- timeout n’est jamais échec définitif;
+- success seul livre les biens;
+- rejected confirmé peut déclencher remboursement;
+- chaque transition terminale doit être atomique.
+
+══════════════════════════════════════════════════════════════════════════════
+10. ADAPTATEUR DE CATALOGUE UNIVERSEL
+══════════════════════════════════════════════════════════════════════════════
+
+Créer le modèle ProviderCatalogItem :
+
+providerId
+externalProductId
+externalProductUuid
+name
+category
+groupName
+credit
+currency
+available
+quantityEnabled
+minQuantity
+maxQuantity
+fieldsSchema
+rawSchemaHash
+lastSyncedAt
+removedAt
+
+Le catalogue ne remplace pas ProviderService. Il fournit les données pour faciliter les associations.
+
+Fonctionnalités :
+
+- recherche produit;
+- mapping automatique;
+- synchronisation toutes les 60 secondes;
+- désactivation en cas de AVAILABLE=0;
+- désactivation en cas de produit absent;
+- conservation historique;
+- alerte si prix ou devise change;
+- conversion locale avec marge configurable.
+
+Ne jamais supprimer automatiquement un produit retiré pendant qu’une commande est encore en cours.
+
+══════════════════════════════════════════════════════════════════════════════
+11. ADAPTATEUR DE PRIX ET DE MARGE
+══════════════════════════════════════════════════════════════════════════════
+
+Pour chaque catalogue synchronisé, conserver :
+
+- externalCost;
+- externalCurrency;
+- localCurrency;
+- exchangeRate;
+- marginPercent;
+- marginFixed;
+- localSalePrice;
+- quantity;
+- lastSyncedAt.
+
+Avant placement :
+
+- vérifier que le prix local couvre le coût fournisseur;
+- alerter si marge négative;
+- empêcher placement si le solde fournisseur est insuffisant;
+- effectuer le calcul avec quantité;
+- conserver coût et devise sur la commande.
+
+Dhru peut fournir amount après placement, mais cela ne remplace pas la prévision de coût.
+
+UnlockRapide retourne CREDIT dans sa devise. Une synchronisation de devise est nécessaire.
+
+══════════════════════════════════════════════════════════════════════════════
+12. ADAPTATEUR D’IDEMPOTENCE
+══════════════════════════════════════════════════════════════════════════════
+
+Champs recommandés sur Order :
+
+providerReferenceId
+providerOrderUuid
+providerOrderId
+providerProductId
+providerProductUuid
+providerWorkflow
+providerFeedbackUrl
+providerRequestStatus
+providerRequestSentAt
+providerRequestPayloadHash
+providerAmount
+providerCurrency
+providerReplay
+providerState
+providerTerminalStatusAt
+providerLastPolledAt
+
+Avant tout placement :
+
+1. générer la référence;
+2. calculer le hash du payload;
+3. enregistrer providerRequestStatus=prepared;
+4. enregistrer providerReferenceId;
+5. envoyer une seule fois;
+6. enregistrer sent ou unknown;
+7. enregistrer providerOrderId si réponse reçue;
+8. commencer polling/callback.
+
+Après timeout :
+
+- ne pas appeler à nouveau POST /order;
+- conserver la référence;
+- effectuer reconciliation;
+- alerter admin;
+- vérifier l’acceptation via le fournisseur/historique;
+- fournir une action manuelle Retry uniquement après constat qu’aucune commande n’a été acceptée.
+
+══════════════════════════════════════════════════════════════════════════════
+13. ADAPTATEUR DE POLLING
+══════════════════════════════════════════════════════════════════════════════
+
+Dhru :
+
+- direct GET pour une commande;
+- bulk POST pour plusieurs commandes;
+- vérifier capability une fois;
+- groupes max 1000 IDs;
+- réduire les lots si réponse trop grande;
+- backoff sur unavailable;
+- HTTP 429 respect Retry-After;
+- HTTP 503 respect retry timing;
+- HTTP 413 réduire batch;
+- stop success/rejected;
+- budget 60/60 secondes.
+
+UnlockRapide Classic :
+
+- polling toutes les 15-30 secondes;
+- stop status 3/4;
+- 15 secondes pour la première vérification;
+- max 120 requêtes/minute.
+
+UnlockRapide Pro :
+
+- polling direct ou bulk selon capability;
+- respect reference/order_uuid;
+- arrêt terminal.
+
+La boucle globale ne doit pas lancer simultanément trop de commandes. Les workers doivent utiliser une file et un budget local.
+
+══════════════════════════════════════════════════════════════════════════════
+14. ADAPTATEUR CALLBACK
+══════════════════════════════════════════════════════════════════════════════
+
+Le callback est optionnel pour la première phase.
+
+Route proposée :
+
+POST /api/provider-feedback/:providerSlug
+
+Traitement :
+
+1. trouver Provider par slug;
+2. vérifier que le fournisseur supporte callback;
+3. lire le JSON;
+4. trouver commande locale;
+5. valider providerOrderUuid/reference_id;
+6. revalider auprès du fournisseur;
+7. enregistrer l’événement;
+8. résoudre le statut;
+9. retourner HTTP 200 rapidement.
+
+Dhru n’expose pas de signature générale de callback dans la documentation fournie. L’intégration doit donc revalider le statut via API Bearer.
+
+UnlockRapide peut avoir des mécanismes propres selon le workspace ou l’API. Ils doivent être isolés dans un adaptateur spécifique.
+
+Le callback ne doit pas déclencher directement refund/livraison sans revalidation.
+
+══════════════════════════════════════════════════════════════════════════════
+15. ADAPTATEUR D’ERREURS
+══════════════════════════════════════════════════════════════════════════════
+
+Tous les appels doivent vérifier :
+
+- HTTP status;
+- JSON status;
+- JSON code;
+- résultat item;
+- état unavailable;
+- Retry-After;
+- message fournisseur;
+- timeout réseau;
+- HTTP 413;
+- HTTP 429;
+- HTTP 503;
+- HTTP 401/402;
+- HTTP 400.
+
+Classification :
+
+400 -> invalid request local ou remote
+401/402 -> authentication problem
+413 -> payload/batch too large
+429 -> rate limited
+503 -> temporarily unavailable
+timeout paid placement -> unknown paid outcome
+read-only timeout -> retry read
+
+Ne jamais retry un paid placement automatiquement après timeout ou réponse perdue.
+
+Le retry read est autorisé selon backoff et Retry-After.
+
+══════════════════════════════════════════════════════════════════════════════
+16. ADAPTATEUR DE RÉSILIENCE
+══════════════════════════════════════════════════════════════════════════════
+
+Mesures recommandées :
+
+- circuit breaker par fournisseur;
+- arrêt temporaire après plusieurs erreurs 401/402;
+- pause après HTTP 429;
+- pause après HTTP 503;
+- budget local par compte;
+- file de polling;
+- file de catalogue;
+- budget par minute;
+- journaux horodatés;
+- alerte admin;
+- fournisseur backup uniquement après erreur technique confirmée.
+
+Ne pas basculer automatiquement vers un fournisseur backup si l’état de la commande est unknown ou si elle peut déjà avoir été acceptée.
+
+══════════════════════════════════════════════════════════════════════════════
+17. PROPOSITION DE MODÈLES MONGODB
+══════════════════════════════════════════════════════════════════════════════
+
+17.1 Provider
+
+Ajouter :
+
+integrationType
+username
+secondaryKey
+catalogEndpoint
+balanceEndpoint
+feedbackUrl
+currency
+providerCapabilities
+
+17.2 ProviderCatalogItem
+
+Voir section 10.
+
+17.3 Order
+
+Voir section 12.
+
+17.4 ProviderRequestLog
+
+providerId
+orderId
+providerReferenceId
+providerOrderUuid
+requestType
+httpMethod
+httpStatus
+providerStatusCode
+providerState
+retryAfter
+sentAt
+responseAt
+errorCode
+payloadHash
+
+Ne pas enregistrer les tokens API, les codes secrets, les champs sensibles ou les payloads entiers.
+
+17.5 ProviderEvent
+
+providerId
+orderId
+eventType
+eventStatus
+payloadHash
+receivedAt
+validatedAt
+isDuplicate
+
+Ces événements permettent une gestion idempotente des callbacks et pollings.
+
+══════════════════════════════════════════════════════════════════════════════
+18. MODIFICATIONS INTERFACE ADMINISTRATEUR
+══════════════════════════════════════════════════════════════════════════════
+
+Ajouter :
+
+- choix du type d’intégration;
+- champ username UnlockRapide;
+- champ Bearer token;
+- test /account;
+- synchronisation /products;
+- affichage du solde;
+- affichage currency;
+- affichage capabilities;
+- affichage polling ready;
+- mapping produit-product_id/product_uuid;
+- aperçu fieldsSchema;
+- quantité min/max;
+- mode polling/callback;
+- URL callback;
+- commandes unknown/unavailable;
+- action reconciliation;
+- retry read-only;
+- refund manuel protégé;
+- historique API masqué.
+
+Ne pas afficher :
+
+- token complet;
+- API key;
+- apiaccesskey;
+- champs sensibles du client.
+
+══════════════════════════════════════════════════════════════════════════════
+19. PLAN D’IMPLÉMENTATION PROPOSÉ
+══════════════════════════════════════════════════════════════════════════════
+
+PHASE 1 — Contrat commun
+
+- ajout integrationType;
+- Factory adaptateur;
+- normalisateur statut;
+- champs reference/order uuid;
+- logs sécurisés;
+- gestion retry read-only.
+
+PHASE 2 — Dhru account/catalogue
+
+- /account;
+- cache capability;
+- /products;
+- catalogue ProviderCatalogItem;
+- test connection.
+
+PHASE 3 — Dhru placement
+
+- reference_id generator;
+- payload array;
+- fields dynamic;
+- quantity validation;
+- workflow polling/callback;
+- order_uuid extraction;
+- timeout unknown handling.
+
+PHASE 4 — Dhru polling
+
+- direct status;
+- bulk status;
+- rate limit;
+- unavailable;
+- terminal state;
+- delivery/rejected/refund.
+
+PHASE 5 — UnlockRapide API Pro
+
+- account;
+- products;
+- order;
+- status;
+- bulk;
+- reference.
+
+PHASE 6 — UnlockRapide Classic
+
+- accountinfo;
+- catalogue;
+- XML builder;
+- CUSTOMFIELD;
+- Base64;
+- CLIENT_REFERENCE;
+- status 0/1/3/4;
+- polling 15-30 secondes.
+
+PHASE 7 — Callback et reconciliation
+
+- callback routes;
+- API revalidation;
+- replay validation;
+- event idempotency;
+- unknown reconciliation;
+- admin alert.
+
+PHASE 8 — Production
+
+- tests loopback;
+- tests unitaires;
+- test réel faible coût;
+- monitoring;
+- sauvegarde;
+- activation progressive;
+- documentation opérationnelle.
+
+══════════════════════════════════════════════════════════════════════════════
+20. TESTS UNITAIRES
+══════════════════════════════════════════════════════════════════════════════
+
+Dhru :
+
+- Bearer header;
+- account capability parse;
+- product field parsing;
+- reference_id validator;
+- quantity limits;
+- array payload builder;
+- order_uuid extraction;
+- direct status parse;
+- bulk status parse;
+- unavailable handling;
+- success/rejected mapping;
+- callback replay base64;
+- status replay plain text;
+- HTTP 429/503/413;
+- Retry-After;
+- timeout placement unknown.
+
+UnlockRapide Pro :
+
+- Bearer;
+- account;
+- products;
+- order JSON;
+- order_uuid;
+- status;
+- query bulk;
+- callback.
+
+UnlockRapide Classic :
+
+- XML échappé;
+- Base64 UTF-8;
+- requires.custom;
+- required validation;
+- dropdown options;
+- regex;
+- quantity min/max;
+- SUCCESS parse;
+- ERROR parse;
+- REFERENCEID parse;
+- STATUS parse;
+- CODE parse;
+- CLIENT_REFERENCE.
+
+Tests communs :
+
+- double callback;
+- double polling;
+- double refund;
+- timeout paid order;
+- server restart;
+- same reference repeated;
+- terminal status stop;
+- unavailable no refund;
+- unknown no purchase;
+- payment state transition atomic.
+
+══════════════════════════════════════════════════════════════════════════════
+21. RISQUES ET MESURES
+══════════════════════════════════════════════════════════════════════════════
+
+Risque : double débit.
+Mesure : reference stable, unknown state, no paid retry.
+
+Risque : faux succès.
+Mesure : API revalidation, status success terminal.
+
+Risque : faux rejet.
+Mesure : rejected confirmé, unavailable non terminal.
+
+Risque : double remboursement.
+Mesure : transition atomique, event idempotent.
+
+Risque : fuite token.
+Mesure : chiffrement, logs masqués, aucune URL frontend.
+
+Risque : callback falsifié.
+Mesure : lookup local, revalidation Bearer.
+
+Risque : polling excessif.
+Mesure : capability cache, bulk, 429 backoff.
+
+Risque : catalogue obsolète.
+Mesure : sync 60 secondes, horodatage, désactivation.
+
+Risque : IP bloquée.
+Mesure : alert, IP serveur stable, procédure réinitialisation.
+
+Risque : rétention expirée.
+Mesure : reconciliation admin uniquement.
+
+Risque : champ fournisseur inconnu.
+Mesure : catalogue fields, validation locale, rejeter champ indéclaré.
+
+══════════════════════════════════════════════════════════════════════════════
+22. RECOMMANDATION FINALE
+══════════════════════════════════════════════════════════════════════════════
+
+La solution la plus sûre est d’utiliser un adaptateur fournisseur dédié par API, derrière une interface commune.
+
+Ne pas essayer de forcer Dhru et les deux modes UnlockRapide dans les champs génériques actuels.
+
+Ordre recommandé :
+
+1. Refactorer le moteur vers une interface commune;
+2. Ajouter les champs reference/order_uuid/workflow;
+3. Implémenter Dhru comme premier adaptateur complet;
+4. Implémenter UnlockRapide Pro en réutilisant l’architecture JSON;
+5. Implémenter UnlockRapide Classic en dernier;
+6. Ajouter callback après stabilisation du polling;
+7. Ajouter reconciliation administrateur;
+8. Activer progressivement chaque fournisseur.
+
+Cette approche permet l’intégration des deux APIs sans refonte totale du site, tout en sécurisant les commandes payantes, les statuts, les remboursements et les doublons.
+
+FIN DU DOCUMENT

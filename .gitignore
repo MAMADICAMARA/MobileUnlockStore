@@ -8,6 +8,9 @@ node_modules/
 back/.env
 front/.env
 
+# Rapports de failles — décrivent des failles exploitables, ne jamais publier (dépôt public)
+FAILLES_A_TRAITER.txt
+
 # Logs
 logs
 *.log
@@ -30,3 +33,4 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+documentations/dhru/reseller-api

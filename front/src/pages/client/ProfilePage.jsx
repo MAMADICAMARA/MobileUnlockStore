@@ -4,37 +4,39 @@ import { useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../hooks/useAuth';
 import {
   User, Mail, CreditCard, Calendar, Shield, Edit3,
-  Save, X, Eye, EyeOff, CheckCircle, AlertCircle, Lock
+  Save, X, Eye, EyeOff, CheckCircle, AlertCircle, Lock, Phone, Globe
 } from 'lucide-react';
 import api from '../../services/api';
 import TwoFactorSection from '../../components/TwoFactorSection';
+import CountrySelector from '../../components/ui/CountrySelector';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../../hooks/useCurrency';
 
 // ─── Utils ────────────────────────────────────────────────────────────────────
 const fmtDate = (d) => d
   ? new Intl.DateTimeFormat('fr-FR', { day: '2-digit', month: 'long', year: 'numeric' }).format(new Date(d))
   : '—';
 
-const fmtCurrency = (n) =>
-  `${new Intl.NumberFormat('fr-FR').format(n || 0)} FG`;
-
 // ─── Page Profil ──────────────────────────────────────────────────────────────
 const ProfilePage = () => {
   const { user, login, token } = useAuth();
   const [searchParams] = useSearchParams();
+  const { t, i18n } = useTranslation();
+  const { formatBalance } = useCurrency();
 
   // ✅ Permet d'arriver directement sur l'onglet Sécurité via ?tab=security
-  // (ex: lien "Activer le 2FA" depuis la page de recharge de fonds)
   const [activeTab, setActiveTab]   = useState(searchParams.get('tab') === 'security' ? 'security' : 'profile');
   const [editing, setEditing]       = useState(false);
   const [loading, setLoading]       = useState(false);
   const [message, setMessage]       = useState({ type: '', text: '' });
   const [twoFaUser, setTwoFaUser]   = useState(null);
-  // ✅ Profil complet depuis l'API (createdAt, etc. absents du JWT)
   const [profile, setProfile]       = useState(null);
 
   const [formData, setFormData] = useState({
-    name:    user?.name    || '',
-    email:   user?.email   || '',
+    name:     user?.name    || '',
+    phone:    user?.phone   || '',
+    country:  user?.country || '',
+    language: i18n.language?.slice(0, 2) || 'fr',
   });
 
   const [passwordData, setPasswordData] = useState({
@@ -49,7 +51,7 @@ const ProfilePage = () => {
 
   useEffect(() => {
     if (user) {
-      setFormData({ name: user.name || '', email: user.email || '' });
+      setFormData(p => ({ ...p, name: user.name || '', phone: user.phone || '', country: user.country || '' }));
       setTwoFaUser(user);
     }
   }, [user]);
@@ -61,7 +63,7 @@ const ProfilePage = () => {
         const res = await api.get('/api/auth/profile');
         setProfile(res.data.user);
         setTwoFaUser(res.data.user);
-        setFormData({ name: res.data.user.name || '', email: res.data.user.email || '' });
+        setFormData(p => ({ ...p, name: res.data.user.name || '', phone: res.data.user.phone || '', country: res.data.user.country || '' }));
       } catch (err) {
         console.error('Erreur chargement profil:', err);
       }
@@ -81,10 +83,11 @@ const ProfilePage = () => {
     setLoading(true);
     try {
       const res = await api.put('/api/auth/profile', {
-        name:  formData.name.trim(),
-        email: formData.email.trim(),
+        name:     formData.name.trim(),
+        phone:    formData.phone,
+        country:  formData.country,
+        language: formData.language,
       });
-      // Mettre à jour le contexte auth
       login({ ...res.data.user, token });
       showMsg('success', 'Profil mis à jour avec succès.');
       setEditing(false);
@@ -140,12 +143,13 @@ const ProfilePage = () => {
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-bold truncate">{user?.name || '—'}</h1>
             <p className="text-blue-100 text-sm truncate">{user?.email || '—'}</p>
-            <div className="flex items-center gap-2 mt-1.5">
+            <div className="flex items-center gap-2 mt-2 flex-wrap">
               <span className="px-2.5 py-0.5 bg-white/20 rounded-full text-xs font-semibold capitalize">
                 {user?.role || 'client'}
               </span>
-              <span className="px-2.5 py-0.5 bg-white/20 rounded-full text-xs font-semibold">
-                {fmtCurrency(user?.balance)}
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-emerald-500/25 border border-emerald-400/40 rounded-full text-sm font-bold text-emerald-100">
+                <CreditCard className="w-3.5 h-3.5" />
+                {formatBalance(user?.balance ?? 0)}
               </span>
             </div>
           </div>
@@ -191,16 +195,27 @@ const ProfilePage = () => {
           <div className="bg-white dark:bg-slate-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100 dark:border-gray-700">
               <h2 className="text-sm font-bold text-gray-900 dark:text-white">Informations personnelles</h2>
+              {!editing && (
+                <button
+                  onClick={() => setEditing(true)}
+                  className="flex items-center gap-1.5 text-xs font-semibold text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 transition-colors"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  {t('common.edit', 'Modifier')}
+                </button>
+              )}
             </div>
 
             <div className="p-5">
               {!editing ? (
                 <div className="space-y-4">
                   {[
-                    { icon: User,       label: 'Nom complet',   value: profile?.name    || user?.name },
-                    { icon: Mail,       label: 'Email',         value: profile?.email   || user?.email },
-                    { icon: CreditCard, label: 'Solde',         value: fmtCurrency(profile?.balance ?? user?.balance) },
-                    { icon: Calendar,   label: 'Membre depuis', value: fmtDate(profile?.createdAt) },
+                    { icon: User,       label: t('auth.fullName', 'Nom complet'),  value: profile?.name    || user?.name },
+                    { icon: Mail,       label: 'Email',                            value: profile?.email   || user?.email },
+                    { icon: Phone,      label: t('auth.phone',   'Téléphone'),     value: profile?.phone   || user?.phone || '—' },
+                    { icon: Globe,      label: t('auth.country', 'Pays'),          value: profile?.country || user?.country || '—' },
+                    { icon: CreditCard, label: t('nav.balanceLabel', 'Solde'),     value: formatBalance(profile?.balance ?? user?.balance ?? 0) },
+                    { icon: Calendar,   label: 'Membre depuis',                    value: fmtDate(profile?.createdAt) },
                   ].map(({ icon: Icon, label, value }) => (
                     <div key={label} className="flex items-center gap-3 p-3 bg-gray-50 dark:bg-slate-700/50 rounded-xl">
                       <div className="w-8 h-8 bg-blue-100 dark:bg-blue-900/30 rounded-lg flex items-center justify-center flex-shrink-0">
@@ -222,17 +237,44 @@ const ProfilePage = () => {
                       className="w-full px-4 py-2.5 bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white text-sm" />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">Email</label>
-                    <input type="email" value={formData.email}
-                      onChange={e => setFormData(p => ({ ...p, email: e.target.value }))}
+                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">
+                      Email
+                      <span className="ml-2 text-[10px] font-normal text-slate-500 dark:text-slate-500 inline-flex items-center gap-0.5">
+                        <Lock className="w-2.5 h-2.5" /> {t('common.emailLocked', 'non modifiable')}
+                      </span>
+                    </label>
+                    <div className="w-full px-4 py-2.5 bg-gray-100 dark:bg-slate-700/50 border border-gray-200 dark:border-gray-700 rounded-xl text-gray-500 dark:text-slate-400 text-sm select-none cursor-not-allowed">
+                      {profile?.email || user?.email}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">{t('auth.phone', 'Téléphone (optionnel)')}</label>
+                    <input type="tel" value={formData.phone}
+                      onChange={e => setFormData(p => ({ ...p, phone: e.target.value }))}
+                      placeholder="+224 ..."
                       className="w-full px-4 py-2.5 bg-gray-50 dark:bg-slate-700 border border-gray-200 dark:border-gray-600 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">{t('auth.country', 'Pays')}</label>
+                    <CountrySelector value={formData.country} onChange={v => setFormData(p => ({ ...p, country: v }))} lang={formData.language} />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1.5">{t('auth.language', 'Langue')}</label>
+                    <div className="flex gap-2">
+                      {['fr', 'en'].map(l => (
+                        <button key={l} type="button" onClick={() => { i18n.changeLanguage(l); setFormData(p => ({ ...p, language: l })); }}
+                          className={`flex-1 py-2 rounded-xl text-xs font-medium border transition-colors ${formData.language === l ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-300 dark:border-blue-700 text-blue-600 dark:text-blue-400' : 'bg-gray-50 dark:bg-slate-700 border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400'}`}>
+                          {l === 'fr' ? '🇫🇷 Français' : '🇬🇧 English'}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                   <div className="flex gap-2">
                     <button type="submit" disabled={loading}
                       className="flex-1 py-2.5 bg-blue-600 text-white rounded-xl text-sm font-semibold hover:bg-blue-700 disabled:opacity-50 transition-colors flex items-center justify-center gap-2">
                       {loading ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" /> : <><Save className="w-4 h-4" /> Enregistrer</>}
                     </button>
-                    <button type="button" onClick={() => { setEditing(false); setFormData({ name: user?.name || '', email: user?.email || '' }); }}
+                    <button type="button" onClick={() => { setEditing(false); setFormData({ name: user?.name || '', phone: user?.phone || '', country: user?.country || '', language: i18n.language?.slice(0, 2) || 'fr' }); }}
                       className="px-4 py-2.5 border border-gray-200 dark:border-gray-600 text-gray-500 rounded-xl text-sm hover:bg-gray-50 dark:hover:bg-slate-700 transition-colors">
                       <X className="w-4 h-4" />
                     </button>

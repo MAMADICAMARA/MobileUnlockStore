@@ -86,15 +86,23 @@ const checkStatus = async ({ transaction, apiKeys }) => {
 
 // ─── Vérifier un webhook entrant ────────────────────────────────────────────
 const verifyWebhook = ({ rawBody, headers, apiKeys }) => {
+  // F16 fix : refuser si la clé secrète n'est pas configurée
+  if (!apiKeys.key2) return { valid: false, error: 'Clé secrète Binance Pay non configurée.' };
+
   const timestamp = headers['binancepay-timestamp'];
   const nonce      = headers['binancepay-nonce'];
   const signature  = headers['binancepay-signature'];
   if (!timestamp || !nonce || !signature || !rawBody) return { valid: false };
 
-  const expected = sign(timestamp, nonce, rawBody, apiKeys.key2);
+  // F16 fix : corps brut en string UTF-8 pour le HMAC ; normalisation casse pour la comparaison
+  const bodyStr  = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody);
+  const expected = sign(timestamp, nonce, bodyStr, apiKeys.key2);
   let valid = false;
   try {
-    valid = crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+    valid = crypto.timingSafeEqual(
+      Buffer.from(expected.toUpperCase()),
+      Buffer.from(String(signature).toUpperCase())
+    );
   } catch {
     valid = false;
   }

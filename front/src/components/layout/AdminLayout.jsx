@@ -1,6 +1,7 @@
 // src/components/layout/AdminLayout.jsx
 import { useState, useEffect } from 'react';
 import { Outlet, NavLink, useLocation } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import useAuth from '../../hooks/useAuth';
 import NotificationBell from '../NotificationBell';
 import {
@@ -73,6 +74,8 @@ const ThemeToggle = ({ theme, onToggle }) => (
 const AdminLayout = () => {
   const { user, logout } = useAuth();
   const { theme, toggleTheme } = useTheme();
+  const { i18n } = useTranslation();
+  const lang = i18n.language?.slice(0, 2) || 'fr';
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const location = useLocation();
 
@@ -128,14 +131,14 @@ const AdminLayout = () => {
   return (
     // ⚠️ FIX: min-w-0 sur le conteneur flex racine pour éviter que le contenu
     // (tableaux larges, etc.) ne force un débordement horizontal de toute la page.
-    <div className="flex min-h-screen w-full min-w-0 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
+    <div className="flex h-screen overflow-hidden w-full min-w-0 bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 dark:from-slate-950 dark:via-slate-900 dark:to-slate-950">
       {/* SIDEBAR */}
       <aside
         className={`
           fixed inset-y-0 left-0 z-50 w-72 bg-slate-900/95 backdrop-blur-xl border-r border-white/10 shadow-2xl p-6 flex flex-col
           transform transition-transform duration-500 ease-out
           ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}
-          md:static md:translate-x-0 md:w-72 md:flex-shrink-0
+          md:static md:translate-x-0 md:w-72 md:flex-shrink-0 md:h-full md:overflow-y-auto
         `}
       >
         {/* Éléments décoratifs (contenus, ne débordent jamais grâce à overflow-hidden) */}
@@ -257,6 +260,22 @@ const AdminLayout = () => {
 
             {/* Actions header */}
             <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+              {/* Sélecteur de langue */}
+              {['fr', 'en'].map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => i18n.changeLanguage(code)}
+                  className={`hidden sm:flex h-8 items-center rounded-lg border px-2.5 text-[11px] font-bold uppercase transition-colors ${
+                    lang === code
+                      ? 'border-blue-500/60 bg-blue-500/10 text-blue-300'
+                      : 'border-white/10 bg-white/5 text-gray-400 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  {code}
+                </button>
+              ))}
+
               {/* ✅ Toggle dark/sun, juste à côté de la cloche */}
               <ThemeToggle theme={theme} onToggle={toggleTheme} />
 

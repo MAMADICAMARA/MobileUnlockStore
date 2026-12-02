@@ -1,5 +1,6 @@
 // src/pages/client/AddFundsPage.jsx
 import { useState, useEffect, useMemo } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { CreditCard, Banknote, History, MessageCircle, Shield, CheckCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
@@ -10,6 +11,7 @@ const MIN_AMOUNT = 100000;
 const formatFG = (n) => new Intl.NumberFormat('fr-FR').format(n || 0);
 
 const AddFundsPage = () => {
+  const { t } = useTranslation();
   const { user } = useAuth();
   const navigate = useNavigate();
   const [amount, setAmount] = useState(MIN_AMOUNT);
@@ -102,11 +104,11 @@ const AddFundsPage = () => {
         <div className="text-center mb-6 sm:mb-10">
           <h1 className="text-2xl sm:text-4xl font-bold mb-2">
             <span className="bg-gradient-to-r from-blue-600 to-purple-600 text-transparent bg-clip-text">
-              Ajouter des Fonds
+              {t('addFunds.title')}
             </span>
           </h1>
           <p className="text-sm sm:text-lg text-gray-500 dark:text-gray-400">
-            Rechargez votre compte pour accéder à nos services
+            {t('addFunds.subtitle')}
           </p>
         </div>
 
@@ -118,7 +120,7 @@ const AddFundsPage = () => {
             {/* Carte solde */}
             <div className="overflow-hidden rounded-xl sm:rounded-2xl shadow sm:shadow-lg bg-gradient-to-br from-blue-500 to-purple-600 p-5 sm:p-6 text-white">
               <div className="flex items-center justify-between mb-4">
-                <h2 className="text-base sm:text-lg font-semibold">Solde actuel</h2>
+                <h2 className="text-base sm:text-lg font-semibold">{t('nav.balanceLabel')}</h2>
                 <CreditCard className="w-6 h-6 text-blue-100" />
               </div>
               <div className="flex items-baseline gap-1 mb-1">
@@ -170,7 +172,7 @@ const AddFundsPage = () => {
           {/* ── Colonne droite : formulaire ── */}
           <div className="overflow-hidden rounded-xl sm:rounded-2xl shadow sm:shadow-lg bg-white dark:bg-slate-800 p-4 sm:p-6">
             <h2 className="text-lg sm:text-2xl font-bold text-gray-900 dark:text-white mb-5">
-              Montant et méthode
+              {t('addFunds.amountLabel')} / {t('addFunds.methodLabel')}
             </h2>
 
             <form onSubmit={handleSubmit} className="space-y-5">
@@ -399,7 +401,7 @@ export default AddFundsPage;
 //             {/* Carte solde — sans cadre blanc autour sur mobile */}
 //             <div className="overflow-hidden rounded-xl sm:rounded-2xl shadow sm:shadow-lg bg-gradient-to-br from-blue-500 to-purple-600 p-5 sm:p-6 text-white">
 //               <div className="flex items-center justify-between mb-4">
-//                 <h2 className="text-base sm:text-lg font-semibold">Solde actuel</h2>
+//                 <h2 className="text-base sm:text-lg font-semibold">{t('nav.balanceLabel')}</h2>
 //                 <CreditCard className="w-6 h-6 text-blue-100" />
 //               </div>
 //               <div className="flex items-baseline gap-1 mb-1">

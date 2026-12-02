@@ -1,0 +1,1829 @@
+CONCEPTION PROFESSIONNELLE — INTERFACE DE CONFIGURATION DES API FOURNISSEURS
+PROJET : MobileUnlockStore
+DATE : 20 novembre 2026
+STATUT : Spécification UX/UI et architecture administrateur
+PERSPECTIVE : Conception d’un système fournisseur destiné à être exploité plusieurs années
+
+══════════════════════════════════════════════════════════════════════════════
+1. PRINCIPE DIRECTEUR
+══════════════════════════════════════════════════════════════════════════════
+
+Un fournisseur API n’est pas une simple intégration technique. Il représente un canal économique capable :
+
+- de vendre des prestations;
+- de débiter un wallet fournisseur;
+- de recevoir des données personnelles;
+- d’émettre des codes de déblocage;
+- d’affecter le solde client;
+- de déclencher des notifications;
+- de produire des remboursements;
+- d’envoyer des callbacks externes.
+
+Une interface de configuration incorrecte peut donc entraîner :
+
+- une surcharge du fournisseur;
+- des commandes payantes involontaires;
+- des doublons;
+- des remboursements faux;
+- des codes livrés en avance;
+- une fuite de clé API;
+- des produits mal associés;
+- une facturation fournisseur sans marge;
+- des commandes bloquées sans supervision.
+
+L’objectif de l’interface n’est donc pas seulement de permettre la configuration. Il doit être de rendre les erreurs difficiles, visibles et récupérables.
+
+La règle fondamentale doit être :
+
+"Aucun administrateur ne devrait pouvoir placer une commande payante avant d’avoir compris le fournisseur, son solde, sa capacité, ses champs et son mode de suivi."
+
+══════════════════════════════════════════════════════════════════════════════
+2. DIAGNOSTIC DE L’INTERFACE EXISTANTE
+══════════════════════════════════════════════════════════════════════════════
+
+L’interface actuelle possède déjà les éléments utiles :
+
+- onglets généraux;
+- URL de base;
+- type d’authentification;
+- clé API;
+- format HTTP;
+- endpoint commande;
+- endpoint suivi;
+- mode de suivi;
+- polling interval;
+- mapping des champs;
+- mapping des statuts;
+- retries;
+- fournisseurs principaux et secours.
+
+Cette base est correcte pour une version v1 générique. Elle devient insuffisante pour une plateforme multi-API professionnelle.
+
+Pourquoi :
+
+- les champs sont trop techniques;
+- aucune capability n’est découverte;
+- aucun catalogue fournisseur n’est visible;
+- aucun état du solde n’est présenté;
+- aucun statut du mode polling n’est confirmé;
+- les statuts sont entièrement libres;
+- les mappings critiques peuvent être mal configurés;
+- le test de connexion ne correspond pas aux APIs réelles;
+- aucune séparation entre configuration et mapping produit n’est proposée;
+- aucune prévisualisation du corps de commande n’est disponible;
+- aucune indication de risque n’est donnée avant activation;
+- aucune reconnaissance du workflow callback/polling n’existe;
+- aucune reconciliation des commandes unknown n’est prévue;
+- aucune gestion des limites 429/503/413 n’est visible;
+- aucun historique des appels ni aucune santé fournisseur n’est proposé.
+
+Une interface professionnelle doit transformer ces aspects techniques en décisions administratives compréhensibles.
+
+══════════════════════════════════════════════════════════════════════════════
+3. OBJECTIFS UX
+══════════════════════════════════════════════════════════════════════════════
+
+3.1 Prévenir les erreurs
+
+L’interface doit empêcher les configurations dangereuses :
+
+- polling activé sans capability;
+- callback activé sans HTTPS;
+- placement activé sans field mapping;
+- service associé à un produit inexistant;
+- quantité hors limites;
+- marge négative;
+- fournisseur en pause avec commandes encore actives;
+- changement de baseUrl sans nouvelle discovery;
+- retry placement après timeout;
+- statut success mal associé;
+- unavailable configuré comme rejet.
+
+3.2 Réduire la charge cognitive
+
+L’administrateur ne doit pas mémoriser :
+
+- l’enveloppe JSON;
+- l’action XML;
+- le code `REFERENCEID`;
+- l’`order_uuid`;
+- `CUSTOMFIELD`;
+- les statuts numériques;
+- les capacités internes;
+- les limites API.
+
+L’administrateur choisit un profil fournisseur. Le backend traduit sa décision dans le protocole adapté.
+
+3.3 Exposer l’état réel
+
+Chaque page doit répondre rapidement :
+
+- le fournisseur est-il joignable ?
+- l’authentification fonctionne-t-elle ?
+- quel est le solde ?
+- quelle devise est utilisée ?
+- le polling est-il autorisé ?
+- combien de produits sont disponibles ?
+- quels services sont mal associés ?
+- combien de commandes sont unknown/unavailable ?
+- la dernière synchronisation a-t-elle réussi ?
+- le fournisseur est-il proche d’un seuil critique ?
+
+3.4 Permettre la reprise
+
+Toute anomalie doit offrir une action :
+
+- tester;
+- synchroniser;
+- consulter le produit;
+- lire le statut;
+- lancer une reconciliation;
+- attendre;
+- suspendre;
+- basculer en manuel;
+- rembourser manuellement;
+- désactiver un service.
+
+3.5 Conserver une trace
+
+L’interface ne doit pas montrer uniquement un message "connexion réussie" ou "échec".
+
+Elle doit conserver :
+
+- l’heure;
+- l’action;
+- l’utilisateur administrateur;
+- la réponse normalisée;
+- l’erreur technique masquée;
+- l’état précédent;
+- l’état après modification;
+- les changements de configuration.
+
+══════════════════════════════════════════════════════════════════════════════
+4. STRUCTURE GÉNÉRALE DE L’INTERFACE
+══════════════════════════════════════════════════════════════════════════════
+
+Je propose une architecture en trois niveaux.
+
+Niveau 1 — Liste des fournisseurs
+
+Page principale : portefeuille des fournisseurs.
+
+Niveau 2 — Configuration fournisseur
+
+Page orientée décision, avec onglets.
+
+Niveau 3 — Catalogue et associations
+
+Page orientée mapping avec les services du site.
+
+Cette séparation est essentielle. Mélanger configuration API et association de centaines de services rendra la page principale lente, complexe et dangereuse.
+
+La liste doit répondre à la question : "Quel fournisseur va bien ?"
+
+La configuration doit répondre : "Comment fonctionne ce fournisseur ?"
+
+La page de catalogue doit répondre : "Quel produit fournisseur appartient à quel service local ?"
+
+══════════════════════════════════════════════════════════════════════════════
+5. PAGE PRINCIPALE — PORTEFEUILLE DES FOURNISSEURS
+══════════════════════════════════════════════════════════════════════════════
+
+Entête :
+
+Titre : Fournisseurs API
+Sous-titre : Gérez les sources automatiques d’exécution des commandes.
+Bouton principal : Ajouter un fournisseur
+Bouton secondaire : Scanner le catalogue
+Bouton événement : Voir les anomalies
+
+Indicateurs globaux :
+
+- fournisseurs actifs;
+- commandes en cours;
+- commandes nécessitant reconciliation;
+- fournisseurs indisponibles;
+- solde total normalisé ou séparé par devise;
+- produits indisponibles;
+- derniers incidents.
+
+Ne pas additionner les soldes en devises différentes. Afficher par devise ou fournir uniquement les soldes individuels.
+
+Cartes fournisseur :
+
+Chaque carte doit contenir :
+
+- nom;
+- logo;
+- type d’intégration;
+- badge Production/Sandbox;
+- badge Actif/Suspendu/Pause;
+- solde;
+- devise;
+- nombre de services associés;
+- nombre de produits disponibles;
+- statut polling/callback;
+- date de dernière synchronisation;
+- date du dernier placement;
+- dernier résultat.
+
+Exemple :
+
+Dhru Workspace Europe
+Type : Dhru/Fusion Pro
+Statut : Actif
+Solde : 75 USD
+Polling : Disponible
+Produits : 148 actifs
+Dernière sync : il y a 32 secondes
+Commandes unknown : 0
+
+Actions :
+
+- Ouvrir la configuration;
+- Synchroniser;
+- Tester en lecture seule;
+- Suspendre;
+- Voir les commandes;
+- Voir les produits.
+
+Une couleur ne suffit pas. Les états doivent comporter du texte :
+
+- Vert : opérationnel;
+- Orange : dégradé, délai élevé ou solde faible;
+- Rouge : erreur critique ou authentification invalidée;
+- Gris : fournisseur désactivé;
+- Violet : configuration non finalisée.
+
+══════════════════════════════════════════════════════════════════════════════
+6. BOUTON AJOUTER UN FOURNISSEUR
+══════════════════════════════════════════════════════════════════════════════
+
+Ne pas commencer par demander tous les champs techniques.
+
+Commencer par quatre choix visuels :
+
+1. Dhru/Fusion Pro
+2. UnlockRapide API Pro
+3. UnlockRapide Classic
+4. API compatible REST personnalisée
+
+Chaque carte présente :
+
+- l’adaptateur disponible;
+- les fonctionnalités prises en charge;
+- l’état recommandé;
+- les exigences techniques;
+- le workflow conseillé;
+- une durée estimée de configuration;
+- les risques connus.
+
+Exemple pour Dhru :
+
+Nom : Dhru/Fusion Pro
+Niveau : Adaptateur natif
+Authentification : Bearer Token
+Catalogue : Automatique
+Suivi : Polling ou callback
+Préparation : 5 à 10 minutes
+Recommandation : polling pour une première mise en production
+
+Exemple pour UnlockRapide Classic :
+
+Nom : UnlockRapide API Classic
+Niveau : Adaptateur spécialisé
+Authentification : Username + API key
+Format : XML/Form-data
+Catalogue : Automatique
+Suivi : Polling
+Attention : commandes XML et champs dynamiques
+
+Après sélection, créer une configuration brouillon non active.
+
+Elle ne doit pas être enregistrée comme un fournisseur actif sans test complet.
+
+══════════════════════════════════════════════════════════════════════════════
+7. PAGE DE CONFIGURATION — ONGLET 1 IDENTITÉ
+══════════════════════════════════════════════════════════════════════════════
+
+Champs :
+
+- nom public;
+- slug technique;
+- description;
+- logo;
+- statut brouillon/actif/suspendu;
+- environnement;
+- priorité;
+- fournisseur principal/backup;
+- mode d’échec;
+- propriétaire administrateur.
+
+UX :
+
+- générer automatiquement le slug à partir du nom;
+- permettre son édition manuelle;
+- afficher les conflits avant sauvegarde;
+- masquer les détails techniques à ce stade.
+
+L’environnement doit être explicite :
+
+- Production : peut débiter le wallet réel;
+- Test/Sandbox : aucune commande payante réelle.
+
+Si aucun environnement officiel n’existe chez le fournisseur, ne pas ajouter une fake Sandbox. Afficher :
+
+- Aucun environnement test déclaré;
+- Un test réel nécessite une commande payante autorisée.
+
+══════════════════════════════════════════════════════════════════════════════
+8. PAGE DE CONFIGURATION — ONGLET CONNEXION
+══════════════════════════════════════════════════════════════════════════════
+
+Le formulaire change selon integrationType.
+
+Pour Dhru/Fusion Pro :
+
+- workspace domain;
+- API base URL complète;
+- Bearer API token;
+- timeout lecture;
+- timeout placement;
+- IP allowlist affichée;
+- URL de callback globale, si utilisée;
+- certificat HTTPS requis.
+
+Pour UnlockRapide API Pro :
+
+- workspace domain;
+- Bearer API token;
+- polling capability;
+- callback URL;
+- timeout.
+
+Pour UnlockRapide Classic :
+
+- username;
+- API key;
+- option header ou champs;
+- IP autorisée;
+- endpoint API;
+- action accountinfo.
+
+Bonnes pratiques UX :
+
+- afficher toujours « Détails masqués » après sauvegarde;
+- proposer Remplacer plutôt que modifier;
+- demander confirmation avant remplacement;
+- afficher uniquement les quatre derniers caractères si nécessaire;
+- jamais afficher le secret dans une URL;
+- ne jamais pré-remplir un formulaire avec un ancien secret;
+- proposer une copie externe seulement si nécessaire;
+- expliquer les impacts d’un changement de base URL.
+
+Bouton principal : « Tester la connexion en lecture seule »
+
+Boutons secondaires :
+
+- « Voir le résultat brut masqué »;
+- « Synchroniser le compte »;
+- « Synchroniser le catalogue »;
+- « Copier l’URL de callback ».
+
+Le test ne doit jamais placer une commande payante.
+
+══════════════════════════════════════════════════════════════════════════════
+9. TEST DE CONNEXION — MODAL
+══════════════════════════════════════════════════════════════════════════════
+
+Le modal doit afficher les étapes en temps réel :
+
+Étape 1 : Validation URL
+Étape 2 : Authentification Bearer/API key
+Étape 3 : Appel /account ou accountinfo
+Étape 4 : Lecture de la devise
+Étape 5 : Lecture du solde
+Étape 6 : Lecture des capabilities
+Étape 7 : Catalogue disponible
+Étape 8 : Estimation du niveau de configuration
+
+Résultat pour Dhru :
+
+✅ URL valide
+✅ Bearer token accepté
+✅ Workspace joint
+✅ Devise : USD
+✅ Solde : 75.00 USD
+✅ Polling disponible : ordre status v1
+✅ Limite : 1000 IDs
+✅ Catalogue accessible : 148 produits
+⚠️ Aucun callback HTTPS configuré
+✅ Configuration minimale prête
+
+Résultat pour UnlockRapide Classic :
+
+✅ URL valide
+✅ Username accepté
+✅ IP autorisée
+✅ API v6.1
+✅ Devise : USD
+✅ Solde : 75.00 USD
+✅ Catalogue accessible
+✅ 148 produits disponibles
+⚠️ Polling XML à configurer
+
+Un test réussi ne signifie pas que tous les produits sont associés correctement. Le workflow doit ensuite passer au catalogue.
+
+══════════════════════════════════════════════════════════════════════════════
+10. ONGLET — CAPABILITÉS
+══════════════════════════════════════════════════════════════════════════════
+
+Cette section doit afficher les capacités découvertes automatiquement pour chaque fournisseur.
+
+Exemple Dhru :
+
+- compte : disponible;
+- catalogue : disponible;
+- placement : disponible;
+- polling direct : disponible;
+- polling bulk : disponible;
+- nombre max : 1000;
+- body requête : 256 KiB;
+- body réponse : 8 MiB;
+- callback : disponible;
+- rate limit status : 60/60 secondes;
+- state unavailable : reconnu.
+
+Pour un profil sans capability connue :
+
+- ne pas activer polling automatiquement;
+- afficher « Capability non confirmée »;
+- permettre callback seulement si HTTPS est correctement configuré;
+- garder un mode manuel jusqu’à découverte.
+
+Pour UnlockRapide Classic :
+
+- accountinfo;
+- imeiservicelist;
+- include_unavailable;
+- placeimeiorder;
+- getimeiorder;
+- bulk support;
+- charge utile.
+
+Ces capacités doivent être en lecture seule. Elles ne doivent pas être inventées par l’administrateur.
+
+══════════════════════════════════════════════════════════════════════════════
+11. ONGLET — CATALOGUE
+══════════════════════════════════════════════════════════════════════════════
+
+L’interface doit permettre :
+
+- synchronisation manuelle;
+- recherche produit;
+- filtres catégorie/disponibilité;
+- affichage prix;
+- affichage devise;
+- champs dynamiques;
+- quantité minimum/max;
+- nombre de produits retirés;
+- date de sync;
+- historique des changements.
+
+La liste ne doit pas afficher toutes les données brutes API.
+
+Chaque produit doit avoir une fiche :
+
+Identifiant fournisseur
+Nom
+Catégorie
+Prix fournisseur
+Devise
+Statut
+Quantité autorisée
+Champs requis
+Dépendances
+Date de création locale
+Date de dernière sync
+
+Boutons :
+
+- Associer à un service;
+- Prévisualiser les champs;
+- Désactiver localement;
+- Voir l’historique;
+- Vérifier la marge;
+- Tester la validation locale.
+
+Le catalogue doit conserver les produits supprimés dans le fournisseur. Ne pas les supprimer automatiquement :
+
+- marquer Retiré;
+- conserver les mappings;
+- désactiver les nouvelles ventes;
+- maintenir les commandes existantes;
+- afficher une alerte si des commandes en cours utilisent ce produit.
+
+══════════════════════════════════════════════════════════════════════════════
+12. ÉCRAN — ASSOCIATION SERVICE ↔ PRODUIT
+══════════════════════════════════════════════════════════════════════════════
+
+Cet écran doit être séparé du formulaire fournisseur.
+
+Colonnes principales :
+
+- Service local;
+- Fournisseur;
+- Produit fournisseur;
+- Prix fournisseur;
+- Prix client;
+- Marge;
+- Disponibilité;
+- Champs requis;
+- Statut association;
+- Principal/Secours.
+
+UX recommandée :
+
+- recherche par nom local;
+- recherche par nom fournisseur;
+- filtre par catégorie;
+- filtre par produit non associé;
+- filtre par marge négative;
+- filtre par produit indisponible;
+- sélection principale;
+- sélection secours;
+- sauvegarde par lot;
+- sauvegarde automatique uniquement après confirmation;
+- indicateur « modifications non enregistrées ».
+
+Pour chaque ligne :
+
+- produit principal;
+- produit backup;
+- code/provider ID;
+- ordre de priorité;
+- statut actif;
+- alerte si le fournisseur est indisponible.
+
+Ne pas permettre de sélectionner comme backup un produit qui ne propose pas les mêmes champs ou qui n’est pas disponible.
+
+Avant sauvegarde :
+
+- vérifier que tous les champs requis sont mappés;
+- vérifier quantity;
+- vérifier disponibilité;
+- vérifier marge;
+- vérifier devise;
+- afficher les services bloqués.
+
+══════════════════════════════════════════════════════════════════════════════
+13. ÉCRAN — CHAMP DYNAMIQUE
+══════════════════════════════════════════════════════════════════════════════
+
+Il ne faut pas demander à l’administrateur de saisir chaque champ fournisseur à partir d’un simple champ texte.
+
+Chaque champ doit avoir une fiche :
+
+- nom fournisseur;
+- libellé fournisseur;
+- type;
+- obligatoire;
+- options;
+- regex;
+- longueur minimale;
+- longueur maximale;
+- valeur par défaut;
+- champ local associé;
+- masqué du client;
+- exigence administrative.
+
+Exemple Dhru :
+
+Champ fournisseur : IMEI
+Type : Texte
+Obligatoire : Oui
+Champ local : imei
+Validation : 14 à 18 chiffres
+
+Exemple UnlockRapide Classic :
+
+Champ fournisseur : Email
+Type : Texte
+Obligatoire : Oui
+Champ local : email
+Format : Email
+A joint à CUSTOMFIELD : Oui
+
+Exemple dropdown :
+
+Champ fournisseur : Country
+Options : FR, US, GB
+Champ local : country
+Valeur par défaut : FR
+
+La prévisualisation doit afficher :
+
+- le formulaire client réel;
+- les erreurs de validation;
+- les champs obligatoires;
+- le champ principal;
+- les champs secondaires;
+- l’objet envoyé au fournisseur.
+
+Ne montrer le payload JSON/XML qu’à l’administrateur autorisé à diagnostiquer les intégrations.
+
+Le payload affiché doit masquer les données personnelles réelles.
+
+══════════════════════════════════════════════════════════════════════════════
+14. ONGLET — WORKFLOW DE COMMANDE
+══════════════════════════════════════════════════════════════════════════════
+
+L’administrateur doit choisir explicitement :
+
+- polling;
+- callback;
+- polling avec validation callback;
+- traitement manuel;
+- mode automatique désactivé.
+
+Chaque option doit afficher ses contraintes.
+
+Polling :
+
+- aucune URL publique requise;
+- requiert capability sur certains fournisseurs;
+- utilise un worker;
+- respecte les quotas;
+- doit arrêter les statuts terminales.
+
+Callback :
+
+- URL HTTPS publique requise;
+- payload fournisseur reçu;
+- revalidation API recommandée;
+- persistance événementielle;
+- aucun trust de replay seul.
+
+Polling + callback :
+
+- callback rapide;
+- polling de sécurité;
+- double livraison protégée;
+- plus complexe mais plus résistant.
+
+Mode manuel :
+
+- aucune commande payante automatique;
+- admin peut passer une commande;
+- admin peut renseigner une livraison;
+- aucune espérance de synchronisation API.
+
+Le bouton « Activer l’automatisation » doit être une étape séparée.
+
+Il doit demander confirmation :
+
+"Ce fournisseur pourra recevoir des commandes payantes à partir des ventes validées sur le site."
+
+Autres confirmations :
+
+- « J’ai vérifié le solde »;
+- « J’ai vérifié les produits »;
+- « J’ai vérifié le mapping »;
+- « J’ai compris le timeout placement »;
+- « J’ai désactivé le retry payant ».
+
+Cette confirmation est une garde-fou, pas une modal décorative.
+
+══════════════════════════════════════════════════════════════════════════════
+15. ONGLET — POLLING
+══════════════════════════════════════════════════════════════════════════════
+
+Afficher les données réelles découvertes :
+
+- capability disponible;
+- version;
+- mode;
+- lookup;
+- max_items;
+- max_body_bytes;
+- max_response_bytes;
+- unavailable_state;
+- budget estimé;
+- intervalle recommandé;
+- prochaine vérification;
+- commandes surveillées.
+
+Ne pas permettre de saisir 1 milliseconde, 1000 ms ou une fréquence excessive.
+
+Pour Dhru :
+
+- bulk recommandé dès 2 commandes dues;
+- 1000 IDs maximum;
+- 60 requêtes/60 secondes;
+- Retry-After;
+- arrêt terminal;
+- backoff unavailable.
+
+Pour UnlockRapide Classic :
+
+- 15 secondes initiales;
+- 15 à 30 secondes ensuite;
+- arrêt status 3/4;
+- pas plus de 120 requêtes/minute.
+
+Un message clair doit expliquer la valeur :
+
+"Cette fréquence est limitée afin d’éviter 429, les commandes lentes ou l’épuisement du quota."
+
+Ne jamais laisser le champ être considéré comme une simple « valeur en minutes » si l’API utilise des secondes.
+
+══════════════════════════════════════════════════════════════════════════════
+16. ONGLET — CALLBACK
+══════════════════════════════════════════════════════════════════════════════
+
+Afficher :
+
+- URL callback;
+- HTTPS obligatoire;
+- statuts attendus;
+- revalidation API;
+- replay format;
+- visibilité publique;
+- santé du receiver;
+- dernier callback reçu;
+- nombre d’événements en double;
+- nombre d’événements rejetés.
+
+Dhru callback :
+
+- base64 replay;
+- reference_id;
+- order_id;
+- success/rejected;
+- aucune signature générale fournie;
+- revalidation obligatoire.
+
+Le bouton « Vérifier l’URL » ne doit pas faire appel au callback réel. Il peut tester :
+
+- HTTPS;
+- DNS;
+- disponibilité;
+- route 200;
+- taille de payload;
+- JSON parser;
+- secret absent dans l’URL.
+
+La sécurité doit être expliquée simplement :
+
+"Un callback seul ne suffit pas à confirmer la livraison. MobileUnlockStore doit vérifier l’UUID auprès du fournisseur avant de livrer un code."
+
+══════════════════════════════════════════════════════════════════════════════
+17. ONGLET — GESTION DES ERREURS
+══════════════════════════════════════════════════════════════════════════════
+
+Représenter les erreurs comme des états, pas comme du texte libre.
+
+Paramètres :
+
+- nombre de tentatives read;
+- nombre de tentatives placement;
+- délais;
+- remboursement automatique;
+- retry HTTP 429;
+- retry HTTP 503;
+- fallback backup;
+- reconciliation required;
+- alert admin;
+- commande unknown;
+- délai avant alerte;
+- seuil d’erreurs consécutives;
+- seuil solde minimum.
+
+Une bonne interface distingue :
+
+- erreur temporaire;
+- échec définitif;
+- rejet fournisseur;
+- timeout inconnu;
+- unavailable;
+- credential failure;
+- rate limit;
+- payload invalide;
+- callback invalide.
+
+Chaque erreur contient :
+
+- code utilisateur;
+- code technique;
+- action automatique;
+- action administrateur;
+- impact financier;
+- risque;
+- bouton de reconciliation.
+
+Ne jamais afficher « Réessayer » pour une commande payée si son état est unknown.
+
+Afficher plutôt :
+
+- « Vérifier l’acceptation »;
+- « Ouvrir l’historique fournisseur »;
+- « Reconciliation manuelle »;
+- « Suspendre ce service ».
+
+══════════════════════════════════════════════════════════════════════════════
+18. ONGLET — PRIX ET MARGE
+══════════════════════════════════════════════════════════════════════════════
+
+Cet onglet est souvent négligé mais essentiel.
+
+Afficher :
+
+- devise fournisseur;
+- devise locale;
+- taux de conversion;
+- coût fournisseur;
+- prix local;
+- marge brute;
+- marge nette estimée;
+- quantité;
+- coût total;
+- seuil d’alerte;
+- blocage si marge négative;
+- date du dernier prix.
+
+Exemple :
+
+Coût fournisseur : 1.25 USD
+Taux USD/GNF : 8700
+Coût local : 10875 GNF
+Prix de vente : 12000 GNF
+Marge : 1125 GNF
+Marge % : 10.34 %
+
+Actions :
+
+- alerte seulement;
+- bloquer nouvelle commande;
+- désactiver service;
+- informer admin.
+
+Ne jamais additionner USD et GNF dans une seule ligne. Toutes les devises doivent être clairement identifiées.
+
+══════════════════════════════════════════════════════════════════════════════
+19. ONGLET — SÉCURITÉ ET AUDIT
+══════════════════════════════════════════════════════════════════════════════
+
+Le dernier onglet doit montrer :
+
+- clé configurée;
+- clé masquée;
+- date de création;
+- date de remplacement;
+- administrateur ayant modifié;
+- IP autorisée;
+- dernière connexion;
+- nombre d’appels;
+- nombre d’erreurs;
+- liste des accès API récents;
+- commandes payantes créées;
+- callbacks reçus;
+- pollings effectués.
+
+Masquer :
+
+- Bearer token;
+- UnlockRapide API key;
+- username si sensible;
+- IMEI complets;
+- champ client complet;
+- feedback URL contenant credentials;
+- payload complet.
+
+Chaque modification sensible doit être auditée :
+
+- activation;
+- suspension;
+- remplacement secret;
+- changement base URL;
+- association catalogue;
+- modification marge;
+- modification backup;
+- remboursement;
+- activation automatisation.
+
+══════════════════════════════════════════════════════════════════════════════
+20. TABLEAU DE BORD OPÉRATIONNEL
+══════════════════════════════════════════════════════════════════════════════
+
+Une interface configuration seule est insuffisante. L’administrateur doit avoir une vue d’exploitation.
+
+Indicateurs :
+
+- commandes pending;
+- commandes processing;
+- commandes unknown;
+- commandes unavailable;
+- commandes success non livrées;
+- commandes rejected non remboursées;
+- commandes expires;
+- callbacks en double;
+- appels 429;
+- appels 503;
+- appels 413;
+- solde faible;
+- sync catalogue en retard;
+- polling en retard.
+
+Filtres :
+
+- fournisseur;
+- service;
+- statut;
+- âge;
+- devise;
+- montant;
+- client;
+- administrateur;
+- date.
+
+Chaque commande fournisseur doit avoir une page détail :
+
+- commande locale;
+- client masqué ou autorisé;
+- fournisseur;
+- produit;
+- champ IMEI masqué;
+- reference_id;
+- order_uuid;
+- montant fournisseur;
+- workflow;
+- replay;
+- statut brut;
+- statut local;
+- timeline;
+- appels API;
+- remboursement;
+- notification;
+- action reconciliation.
+
+══════════════════════════════════════════════════════════════════════════════
+21. UX DE RÉCUPERATION DES INCIDENTS
+══════════════════════════════════════════════════════════════════════════════
+
+Les erreurs doivent avoir une page dédiée, pas seulement une notification rouge.
+
+État unknown :
+
+- prévenir administrateur;
+- ne pas retry placement;
+- proposer statut API;
+- proposer lookup référence;
+- proposer historique;
+- permettre marquer accepted/rejected après preuve;
+- bloquer remboursement automatique;
+- produire audit trail.
+
+État unavailable :
+
+- ne pas signaler comme rejet;
+- afficher comme temporairement non consultable;
+- appliquer backoff;
+- permettre mode manuel;
+- conserver l’état.
+
+État rejected confirmé :
+
+- afficher preuve du statut;
+- permettre remboursement unique;
+- empêcher double remboursement;
+- notifier client;
+- enregistrer refund transaction.
+
+État success :
+
+- afficher replay;
+- vérifier delivery non déjà réalisé;
+- livrer une seule fois;
+- notifier client;
+- conserver code dans deliveryData;
+- marquer la commande terminale.
+
+══════════════════════════════════════════════════════════════════════════════
+22. PRINCIPES DESIGN
+══════════════════════════════════════════════════════════════════════════════
+
+22.1 Formulaire progressif
+
+Ne pas afficher toutes les options dès le début.
+
+Montrer uniquement :
+
+- les informations nécessaires à l’étape actuelle;
+- les erreurs liées à l’étape;
+- le chemin suivant;
+- les prérequis manquants.
+
+22.2 Systèmes de couleur
+
+Utiliser :
+
+- bleu pour action neutre;
+- vert pour opérationnel;
+- orange pour attention;
+- rouge pour danger/transaction;
+- gris pour désactivé;
+- violet pour brouillon ou configuration avancée.
+
+Les couleurs ne doivent jamais être les seules informations. Toujours inclure une phrase ou un badge.
+
+22.3 Actions destructives
+
+Pour :
+
+- suppression fournisseur;
+- désactivation globale;
+- remplacement secret;
+- activation automatisation;
+- remboursement;
+- bascule backup;
+- retrait catalogue;
+
+Utiliser une confirmation explicite avec :
+
+- impact;
+- nombre de commandes concernées;
+- montant concerné;
+- possibilité d’annulation;
+- saisie du nom pour les actions critiques.
+
+22.4 Forme des champs
+
+Les adresses, identifiants et montants doivent être faciles à lire.
+
+URL : texte mono, large.
+Token : password masqué.
+IDs : texte mono.
+Prix : nombre formaté.
+Quantité : stepper.
+Timeout : nombre avec unité.
+Bouton activation : switch avec libellé explicite.
+
+22.5 Responsive
+
+Desktop : navigation par onglets.
+Tablet : tableau compact.
+Mobile : cartes, accordéons et actions secondaires dans menu.
+
+Les écrans de configuration doivent rester utilisables en mobile pour l’activation, la suspension et l’urgence, mais les mappings complexes doivent être optimisés pour desktop.
+
+22.6 Accessibilité
+
+Chaque champ doit avoir :
+
+- label visible;
+- help text;
+- message d’erreur;
+- état accessible;
+- focus visible;
+- support clavier;
+- contrast sufficient;
+- aucune dépendance à la couleur seule.
+
+Les switches doivent comporter une phrase, pas uniquement un bouton oui/non.
+
+22.7 Recherche et filtres
+
+Les catalogues longs exigent :
+
+- recherche instantanée;
+- filtre catégorie;
+- filtre disponibilité;
+- filtre mapping;
+- filtre devise;
+- tri prix;
+- tri nom;
+- tri date;
+- pagination;
+- sélection de ligne.
+
+Avec des milliers de produits, ne pas charger tout l’ensemble en une seule vue lourde.
+
+══════════════════════════════════════════════════════════════════════════════
+23. GESTION DE PLUSIEURS FOURNISSEURS
+══════════════════════════════════════════════════════════════════════════════
+
+Pour chaque service local, la priorité doit être claire :
+
+- Principal;
+- Backup 1;
+- Backup 2;
+- Manuel.
+
+Les règles de bascule doivent être visible :
+
+- seulement si le fournisseur est indisponible;
+- seulement si aucun placement est déjà connu;
+- seulement si les champs sont compatibles;
+- seulement si la marge est acceptable;
+- jamais après unknown;
+- jamais après timeout placement.
+
+L’interface doit empêcher un backup ayant des champs différents d’être associé automatiquement sans confirmation.
+
+══════════════════════════════════════════════════════════════════════════════
+24. UX DE L’ACTIVATION FINALE
+══════════════════════════════════════════════════════════════════════════════
+
+Avant activation, afficher un résumé :
+
+Connexion : OK
+Devise : USD
+Solde : 75 USD
+Capability polling : Oui
+Produits actifs : 148
+Produits non associés : 23
+Services avec marge négative : 2
+Services sans champ requis : 4
+Callbacks : Non configurés
+Mode : Polling
+Remboursement automatique : Oui
+
+Bouton : Activer
+
+Affichage sous le bouton :
+
+"L’activation permettra aux nouvelles commandes éligibles d’être placées automatiquement chez ce fournisseur."
+
+Activation bloquée si :
+
+- aucun test account réussi;
+- aucun service associé;
+- aucun polling/callback disponible lorsque nécessaire;
+- champs obligatoires non mappés;
+- marge négative non justifiée;
+- callback URL invalide;
+- capability polling non confirmée;
+- workflow unknown mal configuré.
+
+Activation autorisée avec confirmation si :
+
+- certains services restent manuels;
+- certains produits sont retirés;
+- certaines marges sont faibles;
+- un backup est absent.
+
+══════════════════════════════════════════════════════════════════════════════
+25. UX DU SUPPORT ET DU DÉBOGAGE
+══════════════════════════════════════════════════════════════════════════════
+
+Un administrateur doit pouvoir répondre à une question client en moins d’une minute :
+
+"Ma commande est-elle passée chez le fournisseur ?"
+
+La fiche commande doit afficher :
+
+- Oui/Non;
+- reference locale;
+- reference fournisseur;
+- statut local;
+- statut fournisseur brut;
+- dernière vérification;
+- prochaine vérification;
+- erreur;
+- replay masqué;
+- commande existante ou inconnue;
+- action recommandée.
+
+Si unknown :
+
+Action recommandée : « Reconciliation avant toute nouvelle vente »
+
+Si pending :
+
+Action recommandée : « Attendre la prochaine vérification »
+
+Si unavailable :
+
+Action recommandée : « Backoff — ne pas rembourser »
+
+Si rejected :
+
+Action recommandée : « Vérifier puis rembourser une seule fois »
+
+Si success :
+
+Action recommandée : « Livrer si non déjà livré »
+
+Cette logique évite les appels simultanés entre support, administration et développeurs.
+
+══════════════════════════════════════════════════════════════════════════════
+26. APPROCHE RESPONSIVE
+══════════════════════════════════════════════════════════════════════════════
+
+Desktop :
+
+- navigation latérale;
+- onglets horizontaux;
+- table catalogue;
+- modal détail;
+- side panel diagnostic;
+- logs réduits.
+
+Tablet :
+
+- cartes fournisseur;
+- tableaux scrollables;
+- formulaires en deux colonnes;
+- mapping simplifié.
+
+Mobile :
+
+- liste verticale;
+- sections accordéon;
+- boutons pleine largeur;
+- actions critiques dans menu;
+- aucun mapping complexe obligatoire;
+- vue lecture/incident privilégiée.
+
+Le mobile ne doit pas permettre un placement payant accidentellement. Toute activation ou remboursement critique peut exiger une confirmation secondaire.
+
+══════════════════════════════════════════════════════════════════════════════
+27. ÉVOLUTIVITÉ UX
+══════════════════════════════════════════════════════════════════════════════
+
+L’administrateur ne doit pas apprendre une interface différente pour chaque fournisseur.
+
+Tout adaptateur futur doit fournir :
+
+- capability account;
+- capability catalogue;
+- capability placement;
+- capability status;
+- capability feedback;
+- champ schema;
+- state mapping;
+- error mapping;
+- workflow types;
+- limits.
+
+Le formulaire doit être construit à partir de capability, pas de if/switch frontend complets.
+
+Un fournisseur simple pourrait donc afficher moins d’options. Un fournisseur avancé afficherait davantage d’états sans changer l’architecture globale.
+
+══════════════════════════════════════════════════════════════════════════════
+28. PROPOSITION DE DESIGN FINAL
+══════════════════════════════════════════════════════════════════════════════
+
+Liste fournisseurs
+
+- santé;
+- solde;
+- production/sandbox;
+- sync;
+- anomalies;
+- actions.
+
+Configuration fournisseur
+
+- identité;
+- connexion;
+- capabilities;
+- workflow;
+- prix;
+- erreurs;
+- sécurité.
+
+Catalogue fournisseur
+
+- produit;
+- disponibilité;
+- champs;
+- quantité;
+- mapping;
+- marge;
+- statut.
+
+Associations
+
+- service local;
+- produit principal;
+- backup;
+- priorité;
+- champs;
+- marge;
+- disponibilité.
+
+Tableau des opérations
+
+- commandes;
+- statuts;
+- unknown;
+- unavailable;
+- polling;
+- callbacks;
+- incidents;
+- reconciliation.
+
+Cette séparation rend l’interface compréhensible pour :
+
+- administrateur débutant;
+- opérateur support;
+- développeur API;
+- comptable;
+- responsable fraude;
+- responsable technique.
+
+══════════════════════════════════════════════════════════════════════════════
+29. FLUX MÉTIER — CATALOGUE FOURNISSEUR VERS PRODUITS CLIENT
+══════════════════════════════════════════════════════════════════════════════
+
+29.1 Résultat attendu
+
+Après configuration et validation d’un fournisseur, l’administrateur doit pouvoir importer ou synchroniser ses produits, décider lesquels vendre sur MobileUnlockStore, saisir le prix client, associer les champs requis, puis publier le produit.
+
+Un produit fournisseur importé n’est pas automatiquement publié. Il devient une offre locale uniquement après validation de son mapping, de son prix, de sa catégorie, de ses champs et de sa disponibilité.
+
+Le flux sépare explicitement trois objets :
+
+- le produit externe, qui appartient au catalogue du fournisseur;
+- le service local, qui définit l’offre, la catégorie et le prix vendus sur MobileUnlockStore;
+- l’association, qui relie le service local au produit fournisseur et décrit comment transmettre la commande.
+
+Cette séparation permet de synchroniser les changements fournisseurs sans écraser les décisions commerciales locales.
+
+29.2 Parcours administrateur
+
+1. L’administrateur configure le fournisseur.
+2. Il teste la connexion avec un appel en lecture seule.
+3. Il synchronise le catalogue.
+4. Il filtre les produits par catégorie, nom ou disponibilité.
+5. Il ouvre la fiche d’un produit et vérifie les informations retournées.
+6. Il choisit ou confirme la catégorie MobileUnlockStore.
+7. Il mappe les champs fournisseur aux données demandées au client.
+8. Il saisit le prix de vente local et vérifie la marge.
+9. Il choisit si le produit est publié.
+10. Le système vérifie tous les prérequis avant publication.
+11. Une fois publié, le produit apparaît dans la boutique client.
+12. Toute synchronisation future met à jour les données fournisseur sans modifier le prix local ni le choix de publication.
+
+29.3 Page Catalogue fournisseur
+
+Cette page est accessible uniquement après un test de connexion réussi. Elle présente une table de produits avec recherche, filtres, pagination et indicateur de dernière synchronisation.
+
+Colonnes recommandées :
+
+- nom du produit fournisseur;
+- catégorie d’origine;
+- type de traitement;
+- identifiant externe ou SERVICEID;
+- disponibilité fournisseur;
+- coût fournisseur;
+- devise fournisseur;
+- champs requis;
+- limites de quantité;
+- prix de vente local;
+- marge estimée;
+- état de publication;
+- date de dernière synchronisation.
+
+Filtres recommandés :
+
+- disponibles;
+- indisponibles;
+- déjà publiés;
+- non publiés;
+- non associés;
+- catégorie fournisseur;
+- catégorie locale;
+- marge insuffisante;
+- champs non configurés;
+- erreurs de synchronisation.
+
+Les informations techniques complètes sont dans une fiche produit ou un panneau latéral, pas dans chaque ligne du tableau. La table reste ainsi scannable même avec plusieurs centaines de produits.
+
+29.4 Fiche d’un produit importé
+
+La fiche affiche quatre groupes visuellement distincts.
+
+A. Données synchronisées, en lecture seule :
+
+- identifiant et UUID fournisseur;
+- nom et description;
+- catégorie fournisseur;
+- prix fournisseur;
+- devise;
+- disponibilité;
+- durée ou délai annoncé;
+- quantité minimale et maximale;
+- schéma des champs;
+- date et version de synchronisation.
+
+B. Configuration commerciale locale :
+
+- catégorie de vente MobileUnlockStore;
+- nom et description visibles au client;
+- prix de vente;
+- devise de vente;
+- règles de marge;
+- état publié/non publié.
+
+C. Configuration de commande :
+
+- champs client;
+- mapping des champs fournisseur;
+- validation;
+- quantité;
+- produit principal ou backup;
+- workflow de suivi.
+
+D. État de publication :
+
+- brouillon;
+- prêt à publier;
+- publié;
+- suspendu par l’administrateur;
+- indisponible chez le fournisseur;
+- erreur de configuration.
+
+Les valeurs fournisseur ne doivent jamais être confondues avec les valeurs commerciales configurées localement.
+
+29.5 Catégories et types de service
+
+Les catégories fournisseur sont conservées comme données d’origine. Elles sont ensuite associées à des catégories normalisées MobileUnlockStore.
+
+Catégories locales minimales à prendre en charge :
+
+- IMEI;
+- Server;
+- Remote;
+- Rental.
+
+Le type de service n’est pas toujours identique à la catégorie. Par exemple, un produit classé Server peut demander une adresse email et une clé de licence; un produit Remote peut demander un identifiant de session. L’interface doit donc afficher les deux éléments séparément :
+
+- catégorie de navigation client;
+- type de formulaire et de traitement.
+
+Règles de classification :
+
+- proposer une catégorie locale à partir des métadonnées fournisseur;
+- ne jamais publier automatiquement une classification incertaine;
+- permettre à l’administrateur de confirmer ou corriger la catégorie;
+- conserver la catégorie d’origine pour le diagnostic;
+- ne pas transformer un type inconnu en IMEI par défaut;
+- signaler les catégories non reconnues comme « À classer ».
+
+Le client voit les catégories locales cohérentes. Il n’a pas à connaître le vocabulaire interne du fournisseur.
+
+29.6 Champs saisis par le client
+
+Chaque produit possède un schéma de champs client construit depuis le catalogue fournisseur et adapté par l’administrateur.
+
+Pour chaque champ, configurer :
+
+- nom fournisseur exact;
+- libellé visible au client;
+- type de contrôle;
+- obligatoire ou facultatif;
+- valeur par défaut;
+- options éventuelles;
+- règle regex;
+- longueur minimale/maximale;
+- aide ou description;
+- ordre d’affichage;
+- champ sensible ou non;
+- masqué du client si réservé à l’administration.
+
+Types possibles : texte, IMEI, email, téléphone, nombre, liste déroulante, durée, URL, identifiant de compte, texte long ou quantité.
+
+Le formulaire doit être généré à partir du schéma sauvegardé localement. Il ne doit pas appeler le fournisseur à chaque affichage client.
+
+Validation côté serveur obligatoire : le navigateur ne constitue pas une frontière de sécurité. Les champs inconnus ou les valeurs non conformes doivent être rejetés avant débit.
+
+29.7 Prix de vente et solde client
+
+Le prix de vente local est une donnée distincte du prix fournisseur.
+
+À la création d’une commande :
+
+1. le serveur lit le prix publié et actif depuis la base;
+2. le client ne peut pas envoyer ou imposer un prix;
+3. le serveur vérifie disponibilité, mapping, champs et quantité;
+4. le serveur calcule le total à partir du prix local et de la quantité;
+5. le débit du solde client utilise ce total local;
+6. le coût fournisseur est enregistré séparément pour les marges et la comptabilité;
+7. la commande est envoyée au fournisseur selon son adaptateur.
+
+Le montant transmis par le navigateur ne doit jamais être considéré comme fiable. Le prix autoritatif est celui de la base de données au moment de la commande.
+
+Avant activation, la fiche doit afficher :
+
+- coût fournisseur et devise;
+- prix de vente et devise;
+- taux de conversion utilisé;
+- frais éventuels;
+- marge estimée;
+- marge en montant et en pourcentage;
+- date du dernier coût synchronisé.
+
+Si le coût fournisseur est en USD et le prix local en GNF, ne pas effectuer de comparaison directe sans taux explicite et horodaté. Une marge négative peut bloquer la publication ou demander une dérogation administrateur enregistrée dans l’audit.
+
+Le site ne doit jamais recalculer silencieusement le prix client lorsqu’un coût fournisseur change. Il doit signaler la variation et laisser l’administrateur décider si le prix local est ajusté.
+
+29.8 Case « Publier sur la boutique »
+
+La case de publication doit être explicite :
+
+« Publier ce produit dans la boutique client »
+
+Elle ne doit être activable que si tous les prérequis sont satisfaits :
+
+- produit fournisseur identifié;
+- fournisseur actif et testé;
+- produit disponible;
+- catégorie locale attribuée;
+- prix de vente défini;
+- devise définie;
+- champs requis mappés;
+- règles de validation valides;
+- quantité conforme;
+- workflow de suivi opérationnel;
+- aucune erreur bloquante.
+
+La case représente l’intention commerciale de l’administrateur. La disponibilité réelle reste un état calculé indépendamment.
+
+États à ne pas confondre :
+
+- publié par l’administrateur;
+- disponible chez le fournisseur;
+- vendable maintenant;
+- visible côté client.
+
+Un produit peut donc être publié mais temporairement non vendable parce que le fournisseur l’a rendu indisponible. Dans ce cas, le système conserve la publication mais masque ou désactive temporairement l’achat selon la politique du site.
+
+29.9 Comportement côté client
+
+La boutique client affiche uniquement les produits qui satisfont la règle de visibilité configurée, par défaut :
+
+isPublished = true
+isLocallyActive = true
+providerActive = true
+providerProductAvailable = true
+configurationValid = true
+
+Chaque produit affiche :
+
+- nom et description locaux;
+- catégorie locale;
+- prix de vente local;
+- devise;
+- délai indicatif si disponible;
+- champs nécessaires;
+- quantité autorisée;
+- état de disponibilité.
+
+Le formulaire ne montre que les champs du produit sélectionné. Les champs internes de fournisseur, le coût fournisseur, les identifiants externes et la marge ne sont jamais visibles par le client.
+
+Le client confirme les données et le prix total avant la commande. Le serveur recalcule et débite le montant côté backend.
+
+29.10 Scénarios de simulation
+
+Scénario A — Produit IMEI standard :
+
+- le fournisseur fournit un service IMEI, coût 1.25 USD;
+- l’administrateur le classe IMEI;
+- il associe les champs IMEI et modèle;
+- il fixe 15 000 GNF;
+- il publie;
+- le client voit le produit dans IMEI avec le prix de 15 000 GNF;
+- le serveur débite 15 000 GNF, puis envoie les champs au fournisseur.
+
+Scénario B — Produit Server pour licence :
+
+- le fournisseur propose une activation Server;
+- les champs requis sont email, licence et nom d’utilisateur;
+- l’administrateur confirme la catégorie Server et le formulaire;
+- il définit le prix local et publie;
+- le client remplit les champs affichés;
+- le site débite le prix local et transmet les données mappées.
+
+Scénario C — Produit Remote :
+
+- le catalogue indique un service remote avec identifiant de session;
+- l’administrateur associe le champ à sessionId;
+- la fiche produit explique au client quel identifiant est requis;
+- le client ne voit que le formulaire Remote;
+- la commande est envoyée au fournisseur avec l’identifiant attendu.
+
+Scénario D — Rental :
+
+- le fournisseur propose une licence de location avec une durée et une quantité autorisées;
+- l’administrateur configure durée, unité et prix;
+- le client choisit une durée valide;
+- le total est recalculé côté serveur;
+- le site débite le prix local correspondant à la durée sélectionnée;
+- la commande transmet durée et champs requis.
+
+Scénario E — Produit indisponible après publication :
+
+- la synchronisation fournisseur marque le produit indisponible;
+- l’association et le prix local sont conservés;
+- la boutique empêche les nouvelles commandes;
+- l’administrateur voit une alerte;
+- lorsque le produit redevient disponible, la vente peut reprendre selon la publication existante.
+
+Scénario F — Prix fournisseur modifié :
+
+- le coût fournisseur change;
+- la synchronisation met à jour le coût et la date;
+- le prix local reste inchangé;
+- la marge est recalculée;
+- une alerte paraît si la marge passe sous le seuil;
+- l’administrateur choisit de modifier le prix, suspendre ou conserver avec dérogation.
+
+Scénario G — Configuration incomplète :
+
+- un produit requiert Email, IMEI et un dropdown;
+- Email et IMEI sont mappés mais pas le dropdown;
+- l’interface affiche « Non publiable : champ obligatoire non associé »;
+- la publication reste désactivée;
+- aucune commande client ne peut provoquer un échec fournisseur prévisible.
+
+29.11 Synchronisation sans perte de configuration
+
+Lors d’une synchronisation catalogue, actualiser les données fournisseur sans effacer :
+
+- prix local;
+- choix de publication;
+- catégorie locale validée;
+- descriptions locales;
+- ordre d’affichage;
+- mapping des champs;
+- règles métier locales;
+- association au service local.
+
+Si le fournisseur change son schéma :
+
+- comparer l’ancien et le nouveau;
+- mettre en évidence les champs ajoutés, retirés ou modifiés;
+- invalider la publication seulement si le changement affecte les champs obligatoires ou le placement;
+- demander confirmation pour les changements structurels;
+- conserver l’ancien schéma pour diagnostiquer les commandes historiques.
+
+Si un produit disparaît du catalogue, le marquer « retiré fournisseur », arrêter les nouvelles commandes et conserver les références des commandes existantes.
+
+29.12 Modèle de données UX à distinguer
+
+Le produit fournisseur synchronisé devrait stocker :
+
+- fournisseur;
+- identifiant externe;
+- UUID externe;
+- nom externe;
+- catégorie externe;
+- coût et devise;
+- disponibilité;
+- schéma de champs;
+- limites de quantité;
+- date de synchronisation;
+- état retiré.
+
+L’offre locale devrait stocker :
+
+- service local;
+- produit fournisseur associé;
+- catégorie locale;
+- nom et description client;
+- prix local;
+- devise locale;
+- publié/non publié;
+- ordre d’affichage;
+- état local actif;
+- seuil de marge;
+- dérogation éventuelle.
+
+Cette distinction évite qu’une mise à jour API écrase le catalogue commercial ou qu’un changement de prix fournisseur modifie automatiquement le prix affiché au client.
+
+29.13 Résumé de publication
+
+Avant activation, présenter une checklist :
+
+- Produit fournisseur : trouvé;
+- Fournisseur : actif;
+- Catégorie locale : IMEI;
+- Champs obligatoires : 3/3 associés;
+- Quantité : conforme;
+- Disponibilité : disponible;
+- Prix client : 15 000 GNF;
+- Coût fournisseur : 1.25 USD;
+- Marge estimée : calculée selon le taux configuré;
+- Suivi : polling prêt;
+- Publication : prêt.
+
+Bouton : « Publier dans la boutique ».
+
+La confirmation indique clairement :
+
+« Les clients pourront commander ce produit au prix local affiché. Le coût fournisseur sera débité séparément du wallet fournisseur lors du traitement. »
+
+Le système doit également préciser que le débit client se fait au moment de la création de commande locale, selon le flux existant, et que le placement fournisseur vient ensuite. Toute différence de politique doit être décidée explicitement.
+
+29.14 Indicateurs et audit
+
+Pour chaque produit, conserver l’historique :
+
+- synchronisations;
+- changements de coût;
+- changements de disponibilité;
+- modifications de catégorie;
+- modifications de prix local;
+- publication/dépublication;
+- modifications des champs;
+- commandes client;
+- résultats fournisseur.
+
+L’administrateur doit pouvoir savoir qui a publié, à quelle date, avec quel prix et quelle version de schéma fournisseur.
+
+29.15 Règle de visibilité par défaut
+
+Règle recommandée : masquer les produits indisponibles du catalogue client ou afficher une fiche désactivée uniquement si le site souhaite informer les clients. Dans les deux cas, aucune commande ne doit être acceptée.
+
+La stratégie peut être configurée au niveau global :
+
+- masquer automatiquement;
+- afficher avec badge « Temporairement indisponible »;
+- afficher seulement si l’administrateur autorise le mode précommande.
+
+Le mode précommande doit être désactivé par défaut. Il nécessite un traitement et un délai clairement communiqués au client.
+
+══════════════════════════════════════════════════════════════════════════════
+30. RECOMMANDATION D’EXPERTISE
+══════════════════════════════════════════════════════════════════════════════
+
+Après plusieurs décennies d’intégrations API, la leçon la plus importante est la suivante :
+
+Une intégration fournisseur n’est pas fiable si elle se limite à envoyer une commande et recevoir un code.
+
+Elle doit gérer :
+
+- idempotence;
+- unknown outcome;
+- reconciliation;
+- capability discovery;
+- rate limiting;
+- retry read-only distinct du retry paid;
+- terminal states;
+- refunds;
+- double callbacks;
+- double polling;
+- catalogue;
+- margin;
+- audit;
+- permissions;
+- fallback;
+- expiration.
+
+L’interface doit refléter ces réalités. Elle ne doit pas exposer des détails techniques inutiles, mais elle ne doit jamais masquer les risques financiers.
+
+Les priorités UX sont donc :
+
+1. sécurité financière;
+2. clarté des statuts;
+3. test en lecture seule;
+4. mapping catalogue;
+5. validation des champs;
+6. prévention des doubles commandes;
+7. detection unknown/unavailable;
+8. reconciliation;
+9. audit;
+10. esthétique.
+
+Une interface visuellement belle mais incapable d’empêcher un placement payant après timeout est une mauvaise interface fournisseur.
+
+══════════════════════════════════════════════════════════════════════════════
+31. CONCLUSION
+══════════════════════════════════════════════════════════════════════════════
+
+La configuration des API doit devenir un assistant administrateur guidé, pas un simple formulaire HTTP.
+
+L’écran devra transformer les données techniques en décisions simples :
+
+- lequel fournisseur utiliser;
+- quel produit associer;
+- quel champ fournir;
+- quel workflow suivre;
+- quels statuts livrer;
+- quels statuts rembourser;
+- quand suspendre;
+- quand réconcilier;
+- quand avertir;
+- quand ne rien faire.
+
+Dhru/Fusion Pro doit être l’adaptateur de référence pour la conception, grâce à son JSON, ses capabilities et ses statuts structurés.
+
+UnlockRapide API Pro doit réutiliser les écrans JSON et Bearer.
+
+UnlockRapide Classic doit avoir un profil spécialisé avec XML, CUSTOMFIELD, statuts numériques et polling adapté.
+
+Une nouvelle API doit pouvoir être ajoutée ensuite sans réapprendre toute l’interface : elle doit seulement fournir un adaptateur backend décrivant ses capabilities et ses champs.
+
+FIN DU DOCUMENT

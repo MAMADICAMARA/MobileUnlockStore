@@ -64,9 +64,22 @@ exports.getMyPayments = async (req, res) => {
 // SYSTÈME DE PAIEMENT AUTOMATIQUE (providers configurables) — NOUVEAU
 // ════════════════════════════════════════════════════════════════════════
 
-const sanitizeProvider = (provider) => {
-  const obj = provider.toObject ? provider.toObject() : provider;
-  if (obj.apiKeys) obj.apiKeys = { hasKeys: Boolean(obj.apiKeys.key1 || obj.apiKeys.key2) };
+const sanitizeProvider = (provider, isAdmin = false) => {
+  const obj = provider.toObject ? provider.toObject() : { ...provider };
+  delete obj.apiKeys;
+  if (!isAdmin) {
+    // D-2 fix : clients ne voient que les champs nécessaires au paiement
+    return {
+      _id:                  obj._id,
+      name:                 obj.name,
+      slug:                 obj.slug,
+      isActive:             obj.isActive,
+      supportedCurrencies:  obj.supportedCurrencies,
+      logo:                 obj.logo,
+      limits:               obj.limits,
+      feePercent:           obj.feePercent,
+    };
+  }
   return obj;
 };
 
@@ -78,9 +91,10 @@ const sanitizeProvider = (provider) => {
  */
 exports.getAllProviders = async (req, res) => {
   try {
-    const filter = req.user.role === 'admin' ? {} : { isActive: true };
+    const isAdmin = req.user.role === 'admin';
+    const filter = isAdmin ? {} : { isActive: true };
     const providers = await PaymentProvider.find(filter).sort({ name: 1 });
-    res.json({ success: true, data: providers.map(sanitizeProvider) });
+    res.json({ success: true, data: providers.map(p => sanitizeProvider(p, isAdmin)) });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Erreur lors du chargement des providers.' });
   }

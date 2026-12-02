@@ -50,21 +50,27 @@ app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ success: false, message: 'Corps de requête JSON invalide.' });
   }
-  const status = err.statusCode || err.status || 500;
-  res.status(status).json({ success: false, message: err.message || 'Erreur serveur.' });
+  const status  = err.statusCode || err.status || 500;
+  const isProd  = process.env.NODE_ENV === 'production';
+  const message = isProd && status >= 500 ? 'Erreur interne du serveur.' : (err.message || 'Erreur serveur.');
+  if (status >= 500) console.error('❌ Erreur serveur:', err.message, err.stack);
+  res.status(status).json({ success: false, message });
 });
 
 const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 
-  // ─── Services automatiques fournisseurs (polling + retry — anciens services) ─
+  // ─── Services automatiques fournisseurs ──────────────────────────────────────
+  // ⚠️  MIGRATION EN COURS : pollingService + retryService sont les anciens moteurs.
+  //     providerEngine est le nouveau (Dhru / UnlockRapide / REST générique).
+  //     Dès que tous les fournisseurs actifs sont migrés vers providerEngine,
+  //     commenter startPolling() et startRetryService() pour éviter le double traitement.
   const { startPolling }      = require('./services/pollingService');
   const { startRetryService } = require('./services/retryService');
   startPolling();
   startRetryService();
 
-  // ─── Nouveau moteur fournisseur (Dhru / UnlockRapide / REST générique) ──────
   const { startProviderWorker } = require('./services/providerEngine');
   startProviderWorker({ intervalMs: 10_000 });
 
