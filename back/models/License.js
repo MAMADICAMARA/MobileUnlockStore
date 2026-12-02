@@ -7,6 +7,11 @@ const LicenseSchema = new mongoose.Schema({
     ref: 'User',
     required: true,
   },
+  orderId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Order',
+    default: null,
+  },
   productName: {
     type: String,
     required: true,
@@ -16,13 +21,20 @@ const LicenseSchema = new mongoose.Schema({
     required: true,
     unique: true,
   },
+  activatedAt: {
+    type: Date,
+    default: null,
+  },
   expiryDate: {
     type: Date,
-    required: true,
+    default: null,
   },
-}, 
+},
 { timestamps: true }
 );
+
+// Empêche les doublons si deux webhooks/pollings complètent la même commande en même temps
+LicenseSchema.index({ orderId: 1 }, { unique: true, sparse: true });
 
 const License = mongoose.model('License', LicenseSchema);
 module.exports = License;

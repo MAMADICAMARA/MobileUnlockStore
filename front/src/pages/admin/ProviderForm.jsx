@@ -10,8 +10,19 @@ const TABS = ['Général', 'Configuration API', 'Mode de suivi', 'Mapping des ch
 const SITE_FIELDS = ['imei', 'network', 'model', 'service_code', 'email', 'username', 'quantity', 'notes', 'remoteId'];
 const SITE_STATUSES = ['En attente', 'En cours', 'Terminé', 'Échoué', 'Rejeté', 'Remboursé'];
 
+const INTEGRATION_TYPES = [
+  { value: 'generic_rest',    label: 'REST générique' },
+  { value: 'dhru_fusion_pro', label: 'Dhru Fusion Pro' },
+  { value: 'unlockrapide_pro', label: 'UnlockRapide Pro' },
+];
+
+const DHRU_BASE_URLS = {
+  dhru_fusion_pro:   '',
+  unlockrapide_pro:  'https://unlockrapide.com/api/reseller/v1',
+};
+
 const emptyProvider = {
-  name: '', slug: '', description: '', logoUrl: '', isActive: true,
+  name: '', slug: '', description: '', logoUrl: '', isActive: true, integrationType: 'generic_rest',
   apiConfig: {
     baseUrl: '', authType: 'api_key', apiKey: '', authHeader: 'Authorization',
     requestFormat: 'json', httpMethod: 'POST', orderEndpoint: '', statusEndpoint: '', environment: 'sandbox',
@@ -188,6 +199,22 @@ const ProviderForm = () => {
                   onChange={e => { setSlugTouched(true); update('slug', slugify(e.target.value)); }}
                   className="input font-mono" placeholder="doctorunlock" />
               </Field>
+              <Field label="Type d'intégration *">
+                <select value={provider.integrationType || 'generic_rest'}
+                  onChange={e => {
+                    const t = e.target.value;
+                    update('integrationType', t);
+                    if (DHRU_BASE_URLS[t]) update('apiConfig.baseUrl', DHRU_BASE_URLS[t]);
+                  }}
+                  className="input">
+                  {INTEGRATION_TYPES.map(t => <option key={t.value} value={t.value}>{t.label}</option>)}
+                </select>
+                <p className="text-xs text-gray-400 mt-1">
+                  {provider.integrationType === 'dhru_fusion_pro' && 'Protocole natif Dhru Fusion Pro — endpoints gérés automatiquement.'}
+                  {provider.integrationType === 'unlockrapide_pro' && 'Workspace UnlockRapide (Dhru) — base URL pré-remplie.'}
+                  {(!provider.integrationType || provider.integrationType === 'generic_rest') && 'Configurez manuellement les endpoints ci-dessous.'}
+                </p>
+              </Field>
               <Field label="Description">
                 <textarea value={provider.description} onChange={e => update('description', e.target.value)}
                   className="input" rows={2} />
@@ -263,13 +290,19 @@ const ProviderForm = () => {
                   </select>
                 </Field>
               </div>
-              <Field label="Endpoint création de commande *">
-                <input required value={provider.apiConfig.orderEndpoint} onChange={e => update('apiConfig.orderEndpoint', e.target.value)}
-                  className="input" placeholder="/order/create" />
-                <p className="text-xs text-gray-400 mt-1 break-all">
-                  URL complète : {provider.apiConfig.baseUrl}{provider.apiConfig.orderEndpoint}
-                </p>
-              </Field>
+              {(!provider.integrationType || provider.integrationType === 'generic_rest') ? (
+                <Field label="Endpoint création de commande *">
+                  <input required value={provider.apiConfig.orderEndpoint} onChange={e => update('apiConfig.orderEndpoint', e.target.value)}
+                    className="input" placeholder="/order/create" />
+                  <p className="text-xs text-gray-400 mt-1 break-all">
+                    URL complète : {provider.apiConfig.baseUrl}{provider.apiConfig.orderEndpoint}
+                  </p>
+                </Field>
+              ) : (
+                <div className="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 text-xs">
+                  Les endpoints sont gérés automatiquement par l'adaptateur {provider.integrationType === 'unlockrapide_pro' ? 'UnlockRapide Pro' : 'Dhru Fusion Pro'}.
+                </div>
+              )}
               <Field label="Endpoint vérification de statut">
                 <input value={provider.apiConfig.statusEndpoint} onChange={e => update('apiConfig.statusEndpoint', e.target.value)}
                   className="input" placeholder="/order/status/{order_id}" />

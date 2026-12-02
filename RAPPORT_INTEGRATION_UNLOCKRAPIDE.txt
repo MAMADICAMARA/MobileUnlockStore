@@ -1,0 +1,1136 @@
+RAPPORT TECHNIQUE DÉTAILLÉ — INTÉGRATION UNLOCKRAPIDE
+PROJET : MobileUnlockStore
+DATE : 20 novembre 2026
+STATUT : Analyse sans modification du code
+
+══════════════════════════════════════════════════════════════════════════════
+1. OBJET DU RAPPORT
+══════════════════════════════════════════════════════════════════════════════
+
+Ce rapport analyse la compatibilité de l'API UnlockRapide avec le module fournisseur déjà présent dans MobileUnlockStore. Il décrit les points compatibles, les écarts techniques, les risques, les évolutions nécessaires et plusieurs plans d'intégration possibles.
+
+La documentation fournie concerne l'endpoint POST suivant :
+
+https://unlockrapide.com/api
+
+Deux modes d'intégration sont décrits :
+
+A. API Classic : POST avec action, champs de connexion et paramètres XML.
+B. API Pro : API REST/JSON avec jeton Bearer.
+
+Ce rapport ne constitue pas une modification du projet. Aucun fichier applicatif, aucun modèle, aucune route, aucune clé API et aucune configuration fournisseur n'ont été modifiés.
+
+══════════════════════════════════════════════════════════════════════════════
+2. RÉSUMÉ EXÉCUTIF
+══════════════════════════════════════════════════════════════════════════════
+
+Le site MobileUnlockStore dispose déjà d'une architecture fournisseur utile : fournisseur actif/inactif, clé API chiffrée, association service-fournisseur, code fournisseur par service, commande automatique, polling, webhook, mapping des champs, mapping des statuts, tentatives et remboursement automatique.
+
+Cependant, l'intégration actuelle est conçue comme un moteur HTTP générique. Elle envoie un objet JSON plat à un endpoint configuré, extrait un identifiant directement depuis la réponse, puis utilise un GET pour vérifier le statut. UnlockRapide utilise des contrats différents selon le mode choisi.
+
+L'API Classic attend :
+
+- application/x-www-form-urlencoded;
+- identifiants username + apiaccesskey;
+- champs action et parameters;
+- paramètres XML;
+- CLIENT_REFERENCE pour l'idempotence;
+- CUSTOMFIELD encodé en Base64;
+- réponses imbriquées sous SUCCESS ou ERROR;
+- REFERENCEID comme clé de suivi;
+- statut numérique 0, 1, 3 ou 4.
+
+Le moteur actuel ne gère pas ces éléments. Il ne peut donc pas être considéré comme compatible de bout en bout sans développement spécifique.
+
+Verdict global : compatibilité conceptuelle de 30 à 40 % actuellement.
+
+Compatibilité avec API Classic : faible à moyenne après adaptation.
+Compatibilité avec API Pro : moyenne après adaptation du moteur JSON.
+Compatibilité sans aucune modification : non compatible.
+
+══════════════════════════════════════════════════════════════════════════════
+3. ÉLÉMENTS ACTUELLEMENT PRÉSENTS DANS LE PROJET
+══════════════════════════════════════════════════════════════════════════════
+
+3.1 Modèle Provider
+
+Le fichier back/models/Provider.js contient :
+
+- name, slug, description, logoUrl;
+- isActive;
+- apiConfig.baseUrl;
+- apiConfig.authType en api_key, bearer ou basic;
+- apiConfig.apiKey stockée chiffrée;
+- apiConfig.authHeader;
+- apiConfig.requestFormat en json, xml ou form-data;
+- apiConfig.httpMethod en POST ou GET;
+- apiConfig.orderEndpoint;
+- apiConfig.statusEndpoint;
+- trackingConfig.mode en webhook, polling ou both;
+- trackingConfig.webhookSecret;
+- pollingIntervalMinutes;
+- statusField, orderIdField, resultField;
+- fieldMapping;
+- statusMapping;
+- retryConfig.
+
+Points positifs : l'architecture permet l'ajout d'un adaptateur par fournisseur sans réécrire entièrement les commandes locales.
+
+Limites : aucune intégration native n'existe actuellement pour les contrats spécifiques UnlockRapide. Les champs requestFormat et fieldMapping ne suffisent pas à générer automatiquement XML, Base64 et les actions POST nécessaires.
+
+3.2 Modèle ProviderService
+
+Le fichier back/models/ProviderService.js contient :
+
+- serviceId;
+- providerId;
+- providerServiceCode;
+- isPrimary;
+- isBackup;
+- priority;
+- isActive.
+
+Il est possible d'associer un service MobileUnlockStore à un SERVICEID UnlockRapide. L'interface admin propose une sélection du fournisseur principal, du fournisseur de secours et du code fournisseur.
+
+Limite principale : providerServiceCode est actuellement une chaîne saisie à la main. Aucun catalogue fournisseur n'est synchronisé pour alimenter automatiquement cette liste.
+
+3.3 Modèle Order
+
+Le modèle back/models/Order.js contient déjà :
+
+- identifiant fournisseur : providerId;
+- identifiant commande fournisseur : providerOrderId;
+- statut fournisseur brut : providerStatus;
+- réponse complète : providerResponse;
+- erreur fournisseur : providerError;
+- retryCount;
+- lastRetryAt;
+- nextRetryAt;
+- sentToProviderAt;
+- champs soumis par l'utilisateur;
+- données de livraison;
+- montant;
+- quantité;
+- identifiant de transaction.
+
+Points positifs : ces champs peuvent recevoir le REFERENCEID UnlockRapide ou l'order_uuid de l'API Pro.
+
+Limites : aucun champ dédié n'existe pour stocker
+referenceId de l'API Pro, currency, providerCredit, providerStatusCode brut ou providerServiceCatalogVersion.
+
+3.4 Moteur providerService
+
+Le fichier back/services/providerService.js construit actuellement :
+
+- les en-têtes d'authentification;
+- le corps JSON plat à partir de fieldMapping;
+- le statut à partir de statusMapping;
+- les notifications;
+- les remboursements;
+- les tentatives d'envoi.
+
+Il possède un executeur générique compatible avec certains fournisseurs REST, mais pas encore les contrats UnlockRapide.
+
+3.5 Service de polling
+
+Le fichier back/services/pollingService.js :
+
+- recherche les commandes En cours;
+- vérifie providerId, providerOrderId et statusEndpoint;
+- appelle une URL configurée avec remplacement de {order_id};
+- lit response.data[statusField];
+- lit response.data[resultField];
+- met à jour la commande;
+- programme la prochaine vérification.
+
+Limitations pour UnlockRapide :
+
+- intervalle global actuel 300000 ms, soit 5 minutes;
+- GET uniquement, contrairement à la requête POST Classic;
+- aucune enveloppe XML;
+- aucun parsing SUCCESS[0];
+- aucun parsing du statut numérique;
+- aucun traitement du statut 3 rejetée/remboursée.
+
+3.6 Routes administrateur
+
+Les routes back/routes/providerRoutes.js permettent :
+
+- lister les fournisseurs;
+- créer/modifier/supprimer un fournisseur;
+- tester une connexion;
+- lister les associations;
+- créer/modifier/supprimer une association;
+- afficher les commandes fournisseur;
+- retry ou refund manuel.
+
+Il manque actuellement :
+
+- test accountinfo UnlockRapide;
+- synchronisation du catalogue;
+- consultation du solde;
+- mise à jour de disponibilité;
+- aperçu dynamique des champs Requires.Custom;
+- bouton de synchronisation manuelle des prix.
+
+══════════════════════════════════════════════════════════════════════════════
+4. DOCUMENTATION FOURNIE — DONNÉES TECHNIQUES
+══════════════════════════════════════════════════════════════════════════════
+
+4.1 Connexion Classic
+
+Endpoint principal :
+
+POST https://unlockrapide.com/api
+
+Identifiants :
+
+- username : adresse email du compte UnlockRapide;
+- apiaccesskey : clé générée une fois sur la page Accès API.
+
+Les identifiants peuvent être envoyés :
+
+- en application/x-www-form-urlencoded : username et apiaccesskey;
+- en en-têtes : X-Api-Username et X-Api-Key.
+
+Règle importante : un en-tête rempli est prioritaire sur le champ du même nom.
+
+La première IP ayant réussi une connexion est enregistrée automatiquement comme la seule adresse autorisée. Après changement de serveur, l'IP doit être réinitialisée depuis la page fournisseur.
+
+4.2 Format des réponses
+
+Succès :
+
+{"SUCCESS":[{...}],"apiversion":"6.1"}
+
+Échec :
+
+{"ERROR":[{"MESSAGE":"Authentication Failed"}],"apiversion":"6.1"}
+
+Les données réussies peuvent contenir plusieurs niveaux. Le parseur doit donc être tolérant aux changements mineurs tout en vérifiant strictement SUCCESS et ERROR.
+
+4.3 Solde
+
+Action : accountinfo
+
+Champs utiles :
+
+- credit : solde formaté;
+- creditraw : solde numérique prêt pour les calculs;
+- currency : devise du compte;
+- mail : compte associé.
+
+Le solde doit être stocké séparément du solde client MobileUnlockStore. Une commande fournisseur ne doit jamais être envoyée sans vérifier la disponibilité et les marges de prix.
+
+4.4 Catalogue
+
+Action : imeiservicelist
+
+Paramètre optionnel : include_unavailable=1
+
+Structure importante :
+
+- LIST;
+- groupes de services;
+- SERVICES;
+- SERVICEID;
+- SERVICENAME;
+- AVAILABLE;
+- CREDIT;
+- CURRENCY;
+- TIME;
+- INFO;
+- QNT;
+- MINQNT;
+- MAXQNT;
+- CUSTOM;
+- Requires.Custom.
+
+CREDIT représente le prix personnel de l'API, avec remises personnalisées et dans CURRENCY. Il ne faut donc pas utiliser un prix public externe comme référence. Le prix de vente local doit inclure une marge définie par l'administrateur.
+
+4.5 Disponibilité
+
+AVAILABLE peut valoir :
+
+- 1 : disponible;
+- 0 : indisponible.
+
+Avec include_unavailable=1, tous les services sont retournés, y compris ceux indisponibles.
+
+Tout service présent localement mais absent de la réponse doit être considéré comme retiré. Il ne doit pas automatiquement être supprimé : il est recommandé de le désactiver puis d'en conserver l'historique.
+
+Cadence recommandée : toutes les 60 secondes.
+
+4.6 Champs de commande
+
+Le champ principal du service dépend de CUSTOM.allow :
+
+- allow=1 : champ principal fourni dans <IMEI>;
+- customname : nom métier du champ, par exemple IMEI, SN ou Serial Number.
+
+Les champs Requires.Custom doivent être envoyés dans <CUSTOMFIELD> sous forme d'objet JSON encodé en Base64.
+
+Exemple de contenu avant encodage :
+
+{"Email":"client@exemple.com","Username":"jean"}
+
+Exemple de contenu XML :
+
+<PARAMETERS><ID>123</ID><IMEI>356000000000000</IMEI><CUSTOMFIELD>eyJFbWFpbCI6...</CUSTOMFIELD></PARAMETERS>
+
+Les noms des champs sont normalisés de manière insensible à la casse, aux espaces et à la ponctuation. Toutefois, il faut conserver le nom exact du catalogue lors du premier envoi.
+
+fieldoptions contient les choix séparés par virgules pour une liste déroulante.
+required=on signifie obligatoire.
+
+4.7 Quantité
+
+Si QNT vaut 1 :
+
+- MINQNT indique le minimum;
+- MAXQNT indique le maximum;
+- <QNT> doit être ajouté.
+
+La quantité locale doit être validée avant toute commande afin d'éviter une erreur fournisseur ou une surconsommation de crédit.
+
+4.8 Création de commande
+
+Action : placeimeiorder
+
+Paramètre : parameters contenant XML.
+
+Exemple minimal :
+
+<PARAMETERS><ID>123</ID><IMEI>356000000000000</IMEI></PARAMETERS>
+
+Réponse attendue :
+
+- SUCCESS[0].MESSAGE;
+- SUCCESS[0].REFERENCEID;
+- SUCCESS[0].ORDERID.
+
+Erreurs possibles :
+
+- Not enough credits;
+- Service not found;
+- Service currently unavailable;
+- champ obligatoire absent;
+- champ inconnu;
+- format incorrect;
+- quantité hors limites.
+
+4.9 Idempotence
+
+Une commande doit être identifiée avec <CLIENT_REFERENCE>, une référence unique par vente.
+
+Règles fournies :
+
+- même référence = même commande;
+- aucun second débit;
+- sans référence, chaque appel peut créer une nouvelle commande;
+- sauf déduplication automatique pour un IMEI déjà en cours sur le même service.
+
+La référence locale doit être déterministe, stable et unique, par exemple :
+
+MUS-{orderId}-{serviceId}-{attempt}
+
+Le champ attempt doit permettre le suivi des nouvelles tentatives sans générer une référence différente lors d'un simple redémarrage du serveur.
+
+4.10 Suivi
+
+Action : getimeiorder
+
+XML :
+
+<PARAMETERS><ID>REFERENCEID</ID></PARAMETERS>
+
+Statuts :
+
+- 0 : En attente d'action;
+- 1 : En cours de traitement;
+- 3 : Rejetée, remboursée automatiquement;
+- 4 : Réussie, résultat dans CODE.
+
+Cadence recommandée : première vérification après 15 secondes, puis toutes les 15 à 30 secondes tant que le statut vaut 0 ou 1.
+
+Une commande 3 ou 4 ne doit pas être vérifiée indéfiniment.
+
+4.11 Limites
+
+Limites API annoncées :
+
+- 120 requêtes/minute par compte;
+- 300 requêtes/minute par IP;
+- lots 50 éléments;
+- charge utile maximale 64 Kio.
+
+Le site doit intégrer :
+
+- file d'attente;
+- délai entre appels;
+- gestion HTTP 429;
+- Retry-After si fourni;
+- token bucket local;
+- arrêt temporaire du fournisseur en cas de surcharge;
+- journalisation des appels.
+
+4.12 Sécurité
+
+La clé API ne doit être utilisée :
+
+- que dans des appels POST ou en en-têtes;
+- sur HTTPS;
+- depuis l'IP autorisée;
+- jamais dans une URL GET.
+
+Elle doit rester chiffrée dans MongoDB et masquée au frontend.
+
+4.13 API Pro
+
+Adresse : /api/reseller/v1
+
+Endpoints principaux :
+
+- GET /account;
+- GET /products;
+- POST /order;
+- GET /order?order_uuid=...;
+- POST /order_query.
+
+Authentification : Authorization: Bearer YOUR_API_TOKEN
+
+POST /order attend un tableau JSON :
+
+[{"product_id":123,"fields":{"IMEI":"490154203237518","reference_id":"order-1001"}}]
+
+La documentation indique que chaque commande porte une référence unique et qu'un envoi répété ne crée pas une seconde commande.
+
+Le suivi peut recevoir feedback_url pour un rappel HTTPS, et peut aussi être effectué par polling.
+
+══════════════════════════════════════════════════════════════════════════════
+5. ANALYSE DES ÉCARTS AVEC LE CODE ACTUEL
+══════════════════════════════════════════════════════════════════════════════
+
+5.1 Authentification
+
+Écart : le projet ne peut envoyer qu'un seul identifiant API et un seul en-tête.
+
+Solution : ajouter apiConfig.username ou un second champ apiConfig.secondaryKey. Pour la Classic, prévoir un mode unlockrapide_classic utilisant X-Api-Username et X-Api-Key. Pour la Pro, utiliser le mode bearer.
+
+5.2 Format de requête
+
+Écart : providerService.js envoie généralement un objet JSON plat.
+
+Solution : ajouter un adaptateur normalizeProviderRequest qui produit :
+
+- JSON pour API Pro;
+- form-urlencoded pour API Classic;
+- XML strict pour placeimeiorder;
+- aucun champ fournisseur indéclaré.
+
+5.3 Construction du XML
+
+Écart : aucune construction XML n'est visible dans le moteur actuel.
+
+Solution : implémenter une fonction XML échappée avec les caractères & < > " '. Ne jamais interpoler les données utilisateur directement dans le XML sans échappement.
+
+5.4 CUSTOMFIELD
+
+Écart : fieldMapping ne distingue pas actuellement custom principal et autres champs.
+
+Solution : stocker des métadonnées de catalogue : type, fieldname, fieldtype, description, required, fieldoptions, regexpr, adminonly. Construire un objet JSON puis l'encodage Base64 sur les octets UTF-8.
+
+5.5 Identification de la commande
+
+Écart : providerOrderId est lu directement depuis data[orderIdField].
+
+Solution Classic : extraire data.SUCCESS[0].REFERENCEID.
+
+Solution Pro : extraire data.data[0][0].order_uuid ou le champ equivalent de l'API Pro.
+
+5.6 Suivi
+
+Écart : pollingService.js utilise GET avec le statut dans response.data[statusField].
+
+Solution : introduire un adaptateur getOrderStatus(provider, providerOrderId) qui effectue le POST/XML approprié Classic ou la requête GET/POST adaptée à l'API Pro.
+
+5.7 Statuts
+
+Écart : mapProviderStatus cherche des correspondances textuelles génériques.
+
+Solution : définir explicitement les mappings UnlockRapide :
+
+0 = En attente;
+1 = En cours;
+3 = Rejeté ou Remboursé selon la règle locale;
+4 = Terminé.
+
+STATUS 3 signifie rejet avec remboursement automatique selon la documentation, donc il ne doit pas être traité comme une simple demande manuelle.
+
+5.8 Résultat livré
+
+Écart : resultField est supposé être unlock_code.
+
+Solution Classic : CODE dans SUCCESS[0].CODE.
+
+Solution Pro : extraire result/code depuis la structure retournée par /order.
+
+Le CODE ne doit pas être enregistré comme chaîne vide ou faux positif. Il faut vérifier qu'il existe lorsque STATUS vaut 4.
+
+5.9 Catalogue
+
+Écart : aucun sync du catalogue dans le code fournisseur actuel.
+
+Solution : créer un job toutes les 60 secondes qui appelle imeiservicelist(include_unavailable=1), compare les services, met à jour les prix et la disponibilité, désactive les services absents et envoie une alerte administrateur.
+
+5.10 Prix
+
+Écart : les prix des commandes locales sont déjà fixés avant envoi fournisseur. Aucun contrôle du coût réel UnlockRapide n'est effectué.
+
+Solution : stocker providerCreditCost, providerCurrency et providerMargin lors de la synchronisation. Lors de la commande, vérifier que le prix local couvre le coût fournisseur multiplié par la quantité. Bloquer ou alerter si la marge est négative.
+
+5.11 Solde
+
+Écart : aucun appel accountinfo n'est utilisé pour décider avant commande.
+
+Solution : maintenir un champ providerBalance pour enregistrer le solde fournisseur. Vérifier ce solde avant chaque commande critique et avant chaque lot.
+
+Note : le rapport présente la solution ci-dessus sans modification du code.
+
+5.12 Idempotence
+
+Écart : aucune référence client explicite n'est utilisée lors de l'envoi actuel.
+
+Solution : stocker providerClientReference sur chaque commande locale. Représentation recommandée : MUS-{ORDER_ID}-A{ATTEMPT}. Avant tout nouvel appel placeimeiorder, rechercher cette référence dans la commande locale.
+
+5.13 Double envoi
+
+Écart : un incident réseau peut produire une réponse perdue après acceptation fournisseur.
+
+Solution : enregistrer sentToProviderAt et providerClientReference avant l'appel, puis enregistrer toute réponse reçue. Si timeout réseau, ne pas renvoyer automatiquement une commande différente : relancer le compte via la référence ou suivre avec REFERENCEID si récupérable.
+
+5.14 Champs dynamiques
+
+Écart : les champs utilisateur locaux ne correspondent pas automatiquement à tous les champs UnlockRapide.
+
+Solution : créer une table ProviderCatalogSnapshot avec les champs dynamiques du fournisseur. Générer automatiquement le formulaire client à partir du catalogue ou fournir un mapping administrateur contrôlé.
+
+5.15 Backup
+
+Écart : l'architecture contient des fournisseurs de secours, mais aucun mécanisme de bascule n'est détaillé dans le moteur actuel.
+
+Solution : définir des priorités de bascule uniquement en cas d'erreurs techniques ou d'indisponibilité temporaire, jamais en cas de livraison déjà effectuée. Conserver une trace du fournisseur principal et du fournisseur utilisé.
+
+══════════════════════════════════════════════════════════════════════════════
+6. RISQUES IDENTIFIÉS
+══════════════════════════════════════════════════════════════════════════════
+
+6.1 Risque de double débit fournisseur
+
+Cause : appel répété après timeout réseau sans référence stable.
+
+Impact : débit supplémentaire chez UnlockRapide et commande doublée côté client.
+
+Mesure : <CLIENT_REFERENCE> obligatoire, référence persistée avant appel, protection transactionnelle.
+
+6.2 Risque de double remboursement client
+
+Cause : statut rejeté reçu plusieurs fois par polling ou webhook.
+
+Impact : remboursement répété ou solde client gonflé.
+
+Mesure : utiliser une transition atomique vers Remboursé. Empêcher handleFinalFailure si la commande est déjà Remboursée.
+
+6.3 Risque de prix obsolète
+
+Cause : ancienne synchronisation ou devise différente.
+
+Impact : ventes à marge négative.
+
+Mesure : synchronisation toutes les 60 secondes, horodatage, désactivation si ancienneté excessive.
+
+6.4 Risque de commande indisponible
+
+Cause : affichage retardé par rapport au catalogue réel.
+
+Impact : commande refusée sans débit, expérience client dégradée.
+
+Mesure : disponibilité locale mise à jour toutes les 60 secondes et vérification finale côté fournisseur lors de l'envoi.
+
+6.5 Risque d'IP bloquée
+
+Cause : serveur redeployé ou nouvelle adresse IP.
+
+Impact : toutes les requêtes échouent en authentification.
+
+Mesure : alerte administrateur, IP statique ou procédure documentée de réinitialisation IP.
+
+6.6 Risque de fuite de clé API
+
+Cause : clé exposée dans un log, une URL ou la réponse API.
+
+Impact : accès frauduleux au solde fournisseur.
+
+Mesure : jamais logger apiaccesskey, utiliser variables d'environnement, chiffrer MongoDB, journaliser seulement les métadonnées nécessaires.
+
+6.7 Risque de polling excessif
+
+Cause : intervalle 5 minutes inadapté ou fallback continu sur les statuts terminaux.
+
+Impact : commandes lentes ou dépassement des quotas.
+
+Mesure : progression adaptative : 15 secondes puis 30 secondes, arrêt pour 3 ou 4, respect de 120 requêtes/minute.
+
+6.8 Risque de résultat incorrect
+
+Cause : parseur qui prend une valeur de base ou un champ local sans vérifier STATUS 4.
+
+Impact : affichage d'un code non final ou livraison prématurée.
+
+Mesure : vérifier strictement STATUS=4 avant de copier CODE dans deliveryData.
+
+6.9 Risque de webhook absent
+
+Cause : API Classic n'offre pas nécessairement une signature exploitable telle que prévue par le moteur local.
+
+Impact : webhook non configuré ou rejeté.
+
+Mesure : privilégier le polling pour Classic, conserver webhook uniquement avec preuve de signature valide, ne jamais accepter la mise à jour d'une commande arbitraire sans vérification.
+
+6.10 Risque de validation insuffisante
+
+Cause : champs utilisateur incorrects, champ principal mal placé ou champs inconnus.
+
+Impact : rejet fournisseur.
+
+Mesure : validation locale avec required, regex, longueur, fieldoptions et value trimming.
+
+══════════════════════════════════════════════════════════════════════════════
+7. PROPOSITION D'ARCHITECTURE CIBLE
+══════════════════════════════════════════════════════════════════════════════
+
+Architecture recommandée : adapter UnlockRapide derrière une interface commune.
+
+Interface locale proposée :
+
+createOrder(order, providerLink)
+getOrderStatus(order)
+cancelOrRetry(order)
+syncCatalog(provider)
+getBalance(provider)
+
+Chaque fournisseur implémente ces méthodes. Les fonctions locales ne connaissent pas les détails HTTP UnlockRapide.
+
+Structure proposée :
+
+back/services/providers/index.js
+back/services/providers/unlockrapideClassic.js
+back/services/providers/unlockrapidePro.js
+
+Les adaptations peuvent coexister :
+
+- unlockrapideClassic pour le contrat action=...;
+- unlockrapidePro pour le contrat REST/JSON;
+- un fournisseur générique pour les autres API.
+
+7.1 Adaptateur Classic
+
+Responsabilités :
+
+- authentification;
+- accountinfo;
+- catalogue;
+- disponibilité;
+- construction XML;
+- encoding Base64;
+- commande;
+- suivi;
+- parsing ERROR;
+- respect des limites.
+
+Fonction compte :
+
+POST /api
+action=accountinfo
+
+Fonction catalogue :
+
+POST /api
+action=imeiservicelist
+include_unavailable=1
+
+Fonction commande :
+
+POST /api
+action=placeimeiorder
+parameters=<PARAMETERS>...</PARAMETERS>
+
+Fonction suivi :
+
+POST /api
+action=getimeiorder
+parameters=<PARAMETERS><ID>REFERENCEID</ID></PARAMETERS>
+
+7.2 Adaptateur Pro
+
+Responsabilités :
+
+- authentification Bearer;
+- liste produits;
+- solde;
+- commande JSON;
+- référence unique;
+- suivi UUID;
+- order_query;
+- feedback_url optionnel.
+
+Postcondition : stocker order_uuid dans providerOrderId ou dans un champ dédié.
+
+7.3 Catalogue et disponibilité
+
+Créer un modèle, par exemple ProviderCatalogItem :
+
+- providerId;
+- providerServiceId;
+- name;
+- groupName;
+- serviceType;
+- credit;
+- currency;
+- available;
+- time;
+- info;
+- quantityEnabled;
+- minQuantity;
+- maxQuantity;
+- customDefinition;
+- requiresCustom;
+- firstSeenAt;
+- lastSyncedAt;
+- isRemoved.
+
+Avantage : historique, prix, disponibilité et champs dynamiques disponibles dans l'interface administrateur.
+
+7.4 Mappage des champs
+
+Pour chaque Requires.Custom :
+
+- fieldname devient providerField;
+- fieldtype devient providerFieldType;
+- required devient required;
+- fieldoptions devient allowedOptions;
+- regexpr devient validationRegex;
+- adminonly doit rester masqué du client;
+- customname devient principalFieldName.
+
+Le site doit vérifier les champs avant l'appel au fournisseur.
+
+7.5 Gestion des statuts
+
+Créer un enum côté adaptateur :
+
+PENDING = 0
+PROCESSING = 1
+REJECTED = 3
+COMPLETED = 4
+
+Puis mapper vers les statuts locaux :
+
+0 -> En attente;
+1 -> En cours;
+3 -> Rejeté, puis Remboursé;
+4 -> Terminé.
+
+Ne pas utiliser un mapping libre administrateur pour les statuts critiques, qui pourraient envoyer un remboursement même pour une livraison réussie.
+
+══════════════════════════════════════════════════════════════════════════════
+8. PLAN D'IMPLÉMENTATION PROPOSÉ
+══════════════════════════════════════════════════════════════════════════════
+
+PHASE 1 — PREPARATION
+
+- Choisir API Classic ou API Pro.
+- Ajouter les identifiants et l'adresse IP autorisée.
+- Configurer le secret uniquement côté serveur.
+- Sauvegarder providerBalance, providerCurrency et providerClientReference.
+- Définir la marge minimale et la devise locale.
+
+Livrables : configuration fournisseur et test accountinfo.
+
+PHASE 2 — ADAPTATEUR CLASSIC
+
+- Implémenter accountinfo.
+- Implémenter imeiservicelist.
+- Implémenter placeimeiorder.
+- Implémenter getimeiorder.
+- Construire XML avec échappement.
+- Encoder CUSTOMFIELD en Base64.
+- Ajouter CLIENT_REFERENCE.
+- Ajouter parsing SUCCESS/ERROR.
+- Ajouter mapping STATUS/CODE.
+
+Livrables : commandes réelles contrôlées sur quelques services autorisés.
+
+PHASE 3 — PARRAINAGE DU CATALOGUE
+
+- Synchronisation toutes les 60 secondes.
+- Stockage des prix CURRENCY/CREDIT.
+- Mise à jour AVAILABLE.
+- Désactivation des services absents.
+- Mise à jour des champs dynamiques.
+- Affichage du coût fournisseur côté admin.
+
+Livrables : catalogue, marges et disponibilité visibles dans l'administration.
+
+PHASE 4 — POLLING FIABLE
+
+- Première vérification après 15 secondes.
+- Vérifications supplémentaires à 15 ou 30 secondes.
+- Arrêt sur STATUS 3 ou 4.
+- Mise à jour atomique du statut.
+- Gestion des erreurs temporaires.
+- Respect du quota 120/minute.
+
+Livrables : suivi automatique sans redondance.
+
+PHASE 5 — IDempotence et remboursement
+
+- CLIENT_REFERENCE stable et unique.
+- Persistance avant appel;
+- Protection double appel;
+- Remboursement atomique une seule fois;
+- journalisation de chaque transition.
+
+Livrables : aucune double commande ni double remboursement.
+
+PHASE 6 — TESTS
+
+Tests unitaires :
+
+- construction XML;
+- échappement XML;
+- encodage/décodage Base64;
+- parsing SUCCESS;
+- parsing ERROR;
+- mapping des statuts;
+- normalisation des champs;
+- validation regex;
+- fieldoptions;
+- quantité min/max.
+
+Tests d'intégration :
+
+- accountinfo;
+- catalogue complet;
+- catalogue indisponible;
+- service absent;
+- commande minimale;
+- commande avec CUSTOMFIELD;
+- champ manquant;
+- champ inconnu;
+- crédit insuffisant;
+- service indisponible;
+- timeout réseau;
+- doublon avec CLIENT_REFERENCE;
+- statut 0;
+- statut 1;
+- statut 3;
+- statut 4;
+- recharge du serveur pendant le polling.
+
+Tests de charge :
+
+- 120 appels/minute ou moins;
+- 300 appels/IP ou moins;
+- charge utile <64 Kio;
+- lots <=50;
+- comportement HTTP 429.
+
+PHASE 7 — DÉPLOIEMENT
+
+- Déploiement sur IP autorisée.
+- Variables d'environnement configurées.
+- Sauvegarde MongoDB.
+- Réinitialisation IP uniquement si nécessaire.
+- Activation progressive fournisseur.
+- Services pilotes uniquement.
+- Surveillance des logs pendant 24 à 48 heures.
+
+══════════════════════════════════════════════════════════════════════════════
+9. MODIFICATIONS RECOMMANDÉES DU MODÈLE PROVIDER
+══════════════════════════════════════════════════════════════════════════════
+
+Il est recommandé d'ajouter :
+
+apiConfig.username;
+apiConfig.secondaryKeyName;
+apiConfig.integrationType;
+apiConfig.apiPassword;
+apiConfig.catalogEndpoint;
+apiConfig.balanceEndpoint;
+apiConfig.feedbackUrl;
+apiConfig.currency;
+
+integrationType peut prendre :
+
+- unlockrapide_classic;
+- unlockrapide_pro;
+- generic_rest.
+
+Cette valeur permet d'activer un adaptateur dédié au lieu d'interpréter chaque configuration de manière générique.
+
+Il est aussi recommandé d'ajouter :
+
+trackingConfig.initialPollingSeconds;
+trackingConfig.pollingSeconds;
+trackingConfig.stopOnTerminalStatus;
+trackingConfig.feedbackUrl;
+
+Ces champs évitent de confondre minutes génériques avec secondes UnlockRapide.
+
+══════════════════════════════════════════════════════════════════════════════
+10. MODIFICATIONS RECOMMANDÉES DU MODÈLE ORDER
+══════════════════════════════════════════════════════════════════════════════
+
+Ajouter les champs suivants :
+
+providerClientReference;
+providerReferenceId;
+providerOrderUuid;
+providerStatusCode;
+providerCurrency;
+providerCost;
+providerCatalogVersion;
+providerRequestSentAt;
+providerResponseReceivedAt;
+providerLastPolledAt;
+providerTerminalStatusAt.
+
+providerClientReference doit être unique et immuable.
+
+providerCost représente le coût réel fournisseur, sans marge.
+
+providerCurrency doit conserver USD ou toute autre devise API, indépendante de GNF dans le site.
+
+══════════════════════════════════════════════════════════════════════════════
+11. COMMANDES ET APPELS À IMPLÉMENTER
+══════════════════════════════════════════════════════════════════════════════
+
+11.1 En-têtes recommandés
+
+X-Api-Username: adresse_email
+X-Api-Key: cle_api
+Accept: application/json
+Content-Type: application/x-www-form-urlencoded
+
+Pour l'API Pro :
+
+Authorization: Bearer TOKEN
+Accept: application/json
+
+11.2 Corps accountinfo
+
+action=accountinfo
+
+11.3 Corps catalogue
+
+action=imeiservicelist
+include_unavailable=1
+
+11.4 Corps commande
+
+action=placeimeiorder
+parameters=XML_url_encoded
+
+11.5 Corps suivi
+
+action=getimeiorder
+parameters=XML_url_encoded
+
+11.6 API Pro compte
+
+GET /api/reseller/v1/account
+
+11.7 API Pro produits
+
+GET /api/reseller/v1/products
+
+11.8 API Pro commande
+
+POST /api/reseller/v1/order
+JSON : tableau contenant product_id et fields.
+
+11.9 API Pro suivi
+
+GET /api/reseller/v1/order?order_uuid=...
+
+══════════════════════════════════════════════════════════════════════════════
+12. EXEMPLES DE FLUX COMPLETS
+══════════════════════════════════════════════════════════════════════════════
+
+12.1 Flux API Classic réussi
+
+1. Client crée une commande locale.
+2. Le site vérifie les champs utilisateur.
+3. Le site récupère le ProviderService lié.
+4. Le site vérifie que le fournisseur est actif.
+5. Le site vérifie le SERVICEID, CUSTOM et la disponibilité.
+6. Le site génère providerClientReference.
+7. Le site conserve la référence avant appel.
+8. Le site appelle placeimeiorder.
+9. Le site vérifie SUCCESS.
+10. Le site conserve REFERENCEID dans providerOrderId.
+11. Le site conserve ORDERID et providerResponse.
+12. Le polling appelle getimeiorder toutes les 15-30 secondes.
+13. STATUS=4 déclenche lecture CODE.
+14. CODE est enregistré dans deliveryData.unlockCode.
+15. La commande devient Terminé.
+16. Une notification est envoyée au client et aux administrateurs.
+
+12.2 Flux rejeté API Classic
+
+1. placeimeiorder retourne SERVICE currently unavailable ou autre ERROR.
+2. La commande locale devient providerError.
+3. Si erreur temporaire : retry selon retryDelays.
+4. Si erreur définitive : statut Rejeté ou Remboursé.
+5. Si remboursement activé : vérifier une fois que status n'est pas déjà Remboursé.
+6. Créditer le montant local.
+7. Enregistrer refundReason.
+8. Notifier le client et les administrateurs.
+
+12.3 Flux timeout réseau
+
+1. Le site envoie placeimeiorder.
+2. Aucune réponse HTTP n'arrive avant timeout.
+3. Le site conserve providerClientReference.
+4. Il ne renvoie pas immédiatement une autre commande.
+5. Il interroge l'API par la référence ou consulte les journaux API.
+6. Si REFERENCEID est connu : polling par REFERENCEID.
+7. Si REFERENCEID est inconnu : attendre puis vérifier les doublons par CLIENT_REFERENCE ou références locales selon les capacités API.
+
+12.4 Flux API Pro réussi
+
+1. Le site appelle /account pour vérifier le solde.
+2. Le site synchronise /products.
+3. Le site génère reference_id stable.
+4. Le site envoie POST /order avec tableau JSON.
+5. Le site extrait order_uuid.
+6. Le site suit /order?order_uuid=...
+7. Le résultat est stocké et la commande devient Terminé.
+
+══════════════════════════════════════════════════════════════════════════════
+13. SCÉNARIOS DE TEST MANUELS
+══════════════════════════════════════════════════════════════════════════════
+
+Scénario 1 : compte fournisseur
+
+- se connecter avec username;
+- générer une clé;
+- enregistrer l'IP;
+- appeler accountinfo;
+- vérifier credit, creditraw et currency;
+- vérifier que l'interface masque la clé.
+
+Scénario 2 : catalogue
+
+- appeler imeiservicelist;
+- vérifier tous les groupes;
+- vérifier les services disponibles;
+- vérifier les champs CUSTOM;
+- vérifier Requires.Custom;
+- activer include_unavailable=1;
+- désactiver localement un service AVAILABLE=0;
+- vérifier qu'un service absent est désactivé.
+
+Scénario 3 : commande simple
+
+- choisir un service peu coûteux;
+- fournir un IMEI valide;
+- envoyer placeimeiorder;
+- vérifier SUCCESS;
+- enregistrer REFERENCEID;
+- vérifier qu'un timeout ne crée pas une seconde commande.
+
+Scénario 4 : commande avec champs
+
+- choisir un service Requires.Custom;
+- saisir tous les champs obligatoires;
+- vérifier fieldoptions;
+- vérifier regex;
+- encoder CUSTOMFIELD en Base64;
+- vérifier les noms exacts;
+- tester un champ non demandé.
+
+Scénario 5 : suivi
+
+- appeler getimeiorder après 15 secondes;
+- vérifier STATUS=0;
+- vérifier STATUS=1;
+- vérifier STATUS=4 avec CODE;
+- vérifier que la commande ne poll plus après statut terminal;
+- vérifier STATUS=3 avec remboursement unique.
+
+Scénario 6 : limite
+
+- simuler plus de 120 appels/minute;
+- vérifier HTTP 429;
+- vérifier une reprise après Retry-After;
+- vérifier que le catalogue reste actif;
+- vérifier les journaux API.
+
+══════════════════════════════════════════════════════════════════════════════
+14. RECOMMANDATION FINALE
+══════════════════════════════════════════════════════════════════════════════
+
+La meilleure approche pour le projet est d'ajouter un adaptateur UnlockRapide dédié au lieu d'essayer de faire passer toute l'API dans la configuration générique actuelle.
+
+Solution recommandée : API Classic pour démarrer si les services utilisés sont principalement IMEI/SERVER/REMOTE et si les champs XML correspondent aux besoins. API Pro pour une architecture plus moderne si elle est disponible sur le compte.
+
+Ne pas utiliser simultanément les deux contrats sur le même fournisseur sans type integrationType explicite.
+
+Priorités :
+
+1. client HTTP avec accountinfo;
+2. parsing SUCCESS/ERROR;
+3. catalogue et disponibilité;
+4. XML et CUSTOMFIELD;
+5. REFERENCEID et référence locale;
+6. suivi Classic avec polling adaptatif;
+7. tests de rejet et remboursement;
+8. synchronisation des prix;
+9. supervision et journalisation;
+10. API Pro en option.
+
+Avec ces adaptations, le module fournisseur du site pourra automatiser correctement UnlockRapide tout en conservant le flux manuel pour les services sans fournisseur configuré.
+
+══════════════════════════════════════════════════════════════════════════════
+15. CONCLUSION TECHNIQUE
+══════════════════════════════════════════════════════════════════════════════
+
+UnlockRapide n'est pas compatible en mode branchement immédiat avec le moteur actuel.
+
+Le projet possède :
+
+- un bon modèle fournisseur;
+- un système de mapping;
+- une association service-fournisseur;
+- des statuts, retrials, refund et polling;
+- une interface administrateur.
+
+Le projet manque :
+
+- d'authentification UnlockRapide spécifique;
+- de format POST/form-urlencoded;
+- de construction XML;
+- de CUSTOMFIELD Base64;
+- d'extraction SUCCESS/REFERENCEID/STATUS/CODE;
+- de catalogue dynamique;
+- de suivi toutes les 15-30 secondes;
+- d'ID idempotente persistée;
+- d'un adaptateur Classic ou Pro dédié;
+- d'une protection contre les doubles remboursements;
+- d'une surveillance du solde et des prix.
+
+Un développement ciblé permettrait une intégration stable. Le niveau de risque principal est actuellement le double débit fournisseur dû à l'absence de référence persistante et l'interprétation incorrecte des réponses.
+
+FIN DU RAPPORT

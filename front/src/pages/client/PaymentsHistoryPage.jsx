@@ -20,7 +20,9 @@ import {
   ArrowDownRight,
   MoreVertical
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import paymentService from '../../services/paymentService';
+import { useCurrency } from '../../hooks/useCurrency';
 
 const formatDate = (dateString) => {
   const date = new Date(dateString);
@@ -33,9 +35,6 @@ const formatDate = (dateString) => {
   }).format(date);
 };
 
-const formatCurrency = (amount) => {
-  return `${new Intl.NumberFormat('fr-FR').format(amount)} FG`;
-};
 
 const StatusBadge = ({ status }) => {
   const config = {
@@ -100,6 +99,8 @@ const StatCard = ({ title, value, icon: Icon, trend, trendValue, color }) => (
 );
 
 const PaymentsHistoryPage = () => {
+  const { t } = useTranslation();
+  const { formatPrice } = useCurrency();
   const [payments, setPayments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -205,10 +206,10 @@ const PaymentsHistoryPage = () => {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold bg-gradient-to-r from-blue-600 to-purple-600 text-transparent bg-clip-text">
-            Historique des Paiements
+            {t('payments.title')}
           </h1>
           <p className="text-gray-500 dark:text-gray-400 mt-1">
-            Consultez et gérez l'ensemble de vos transactions
+            {t('payments.stats.totalAmount')}
           </p>
         </div>
         
@@ -226,13 +227,13 @@ const PaymentsHistoryPage = () => {
       {/* Cartes de statistiques */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <StatCard
-          title="Total transactions"
+          title={t('dashboard.orders')}
           value={stats.total}
           icon={CreditCard}
           color="from-blue-500 to-cyan-500"
         />
         <StatCard
-          title="Transactions réussies"
+          title={t('payments.stats.successCount')}
           value={stats.successful}
           icon={CheckCircle}
           trend="up"
@@ -240,14 +241,14 @@ const PaymentsHistoryPage = () => {
           color="from-green-500 to-emerald-500"
         />
         <StatCard
-          title="en cours"
+          title={t('dashboard.pending')}
           value={stats.pending}
           icon={Clock}
           color="from-yellow-500 to-amber-500"
         />
         <StatCard
-          title="Montant total"
-          value={formatCurrency(stats.totalAmount)}
+          title={t('payments.stats.totalAmount')}
+          value={formatPrice(stats.totalAmount)}
           icon={Wallet}
           color="from-purple-500 to-pink-500"
         />
@@ -280,25 +281,25 @@ const PaymentsHistoryPage = () => {
               {/* Filtre statut */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Statut
+                  {t('orders.statusLabel')}
                 </label>
                 <select
                   value={filters.status}
                   onChange={(e) => setFilters(prev => ({ ...prev, status: e.target.value }))}
                   className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 dark:text-white"
                 >
-                  <option value="Tous">Tous les statuts</option>
-                  <option value="Réussi">Réussi</option>
-                  <option value="en cours">en cours</option>
-                  <option value="Échoué">Échoué</option>
-                  <option value="Remboursé">Remboursé</option>
+                  <option value="Tous">{t('orders.filters.all')}</option>
+                  <option value="Réussi">{t('payments.status.success')}</option>
+                  <option value="en cours">{t('payments.status.pending')}</option>
+                  <option value="Échoué">{t('payments.status.failed')}</option>
+                  <option value="Remboursé">{t('payments.type.refund')}</option>
                 </select>
               </div>
 
               {/* Filtre type */}
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-                  Type de paiement
+                  {t('payments.method')}
                 </label>
                 <select
                   value={filters.type}
@@ -422,7 +423,7 @@ const PaymentsHistoryPage = () => {
                                 ? 'text-green-600 dark:text-green-400' 
                                 : 'text-red-600 dark:text-red-400'
                             }`}>
-                              {payment.amount > 0 ? '+' : ''}{payment.amount.toFixed(2)} FG
+                              {payment.amount > 0 ? '+' : ''}{formatPrice(Math.abs(payment.amount))}
                             </span>
                           </div>
                         </td>
@@ -560,7 +561,7 @@ const PaymentsHistoryPage = () => {
                     ? 'text-green-600 dark:text-green-400' 
                     : 'text-red-600 dark:text-red-400'
                 }`}>
-                  {selectedPayment.amount > 0 ? '+' : ''}{selectedPayment.amount.toFixed(2)} FG
+                  {selectedPayment.amount > 0 ? '+' : ''}{formatPrice(Math.abs(selectedPayment.amount))}
                 </p>
               </div>
 

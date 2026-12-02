@@ -1,5 +1,5 @@
 // src/pages/admin/AdminContentPage.jsx
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
   DocumentTextIcon,
   QuestionMarkCircleIcon,
@@ -15,84 +15,102 @@ import {
   SparklesIcon,
   InformationCircleIcon
 } from '@heroicons/react/24/outline';
+import faqService from '../../services/faqService';
 
-// Données fictives pour la FAQ
-const initialFaq = [
-  { id: 1, question: "Qu'est-ce que le déblocage par IMEI ?", answer: "C'est une méthode officielle qui permet de débloquer votre téléphone de manière permanente en utilisant son numéro IMEI unique. Cette procédure est légale et reconnue par tous les opérateurs.", category: "général" },
-  { id: 2, question: "Combien de temps prend le processus ?", answer: "Le délai varie en fonction du service et de l'opérateur. En général, le processus prend entre 24h et 72h ouvrées. Certains déblocages peuvent être effectués en quelques heures.", category: "délais" },
-  { id: 3, question: "Le déblocage est-il permanent ?", answer: "Oui, le déblocage par IMEI est définitif. Une fois effectué, votre téléphone restera débloqué même après les mises à jour système ou la réinitialisation.", category: "général" },
-  { id: 4, question: "Quels opérateurs supportez-vous ?", answer: "Nous supportons tous les principaux opérateurs français et internationaux : Orange, SFR, Bouygues, Free, Vodafone, T-Mobile, etc.", category: "compatibilité" },
-];
-
-/**
- * Page de gestion du contenu du site (ex: FAQ).
- */
 const AdminContentPage = () => {
-  const [faq, setFaq] = useState(initialFaq);
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState({ type: '', text: '' });
+  const [faq, setFaq]                 = useState([]);
+  const [loading, setLoading]         = useState(false);
+  const [fetching, setFetching]       = useState(true);
+  const [message, setMessage]         = useState({ type: '', text: '' });
   const [expandedItems, setExpandedItems] = useState([]);
-  const [activeTab, setActiveTab] = useState('faq');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [activeTab, setActiveTab]     = useState('faq');
+  const [searchTerm, setSearchTerm]   = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
 
+  const notify = (type, text) => {
+    setMessage({ type, text });
+    setTimeout(() => setMessage({ type: '', text: '' }), 3000);
+  };
+
+  useEffect(() => {
+    faqService.getAll()
+      .then((res) => setFaq(res?.data?.data || []))
+      .catch(() => notify('error', 'Impossible de charger la FAQ.'))
+      .finally(() => setFetching(false));
+  }, []);
+
   const handleFaqChange = (index, field, value) => {
-    const newFaq = [...faq];
-    newFaq[index][field] = value;
-    setFaq(newFaq);
+    const updated = [...faq];
+    updated[index] = { ...updated[index], [field]: value };
+    setFaq(updated);
   };
 
-  const handleAddFaq = () => {
-    const newItem = {
-      id: Date.now(),
-      question: 'Nouvelle question',
-      answer: 'Nouvelle réponse',
-      category: 'général'
-    };
-    setFaq([...faq, newItem]);
-    setExpandedItems([...expandedItems, faq.length]);
+  const handleAddFaq = async () => {
+    try {
+      const res = await faqService.create({ question: 'Nouvelle question', answer: 'Nouvelle réponse', category: 'général', order: faq.length });
+      const newItem = res?.data?.data;
+      setFaq((prev) => [...prev, newItem]);
+      setExpandedItems((prev) => [...prev, faq.length]);
+    } catch {
+      notify('error', "Erreur lors de la création de l'entrée FAQ.");
+    }
   };
 
-  const handleDeleteFaq = (id) => {
-    if (window.confirm('Êtes-vous sûr de vouloir supprimer cette entrée FAQ ?')) {
-      setFaq(faq.filter(item => item.id !== id));
-      setMessage({ type: 'success', text: 'Élément supprimé avec succès' });
-      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
+  const handleDeleteFaq = async (id) => {
+    if (!window.confirm('Êtes-vous sûr de vouloir supprimer cette entrée FAQ ?')) return;
+    try {
+      await faqService.remove(id);
+      setFaq((prev) => prev.filter((item) => item._id !== id));
+      notify('success', 'Élément supprimé avec succès.');
+    } catch {
+      notify('error', 'Erreur lors de la suppression.');
     }
   };
 
   const toggleExpand = (index) => {
-    if (expandedItems.includes(index)) {
-      setExpandedItems(expandedItems.filter(i => i !== index));
-    } else {
-      setExpandedItems([...expandedItems, index]);
+    setExpandedItems((prev) =>
+      prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
+    );
+  };
+
+  const handleSaveChanges = async () => {
+    setLoading(true);
+    setMessage({ type: '', text: '' });
+    try {
+      await Promise.all(
+        faq.map((item) => faqService.update(item._id, {
+          question: item.question,
+          answer:   item.answer,
+          category: item.category,
+          order:    item.order ?? 0,
+        }))
+      );
+      notify('success', 'FAQ mise à jour avec succès !');
+    } catch {
+      notify('error', 'Une erreur est survenue lors de la sauvegarde.');
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleSaveChanges = () => {
-    setLoading(true);
-    setMessage({ type: '', text: '' });
-    
-    // Simuler un appel API
-    setTimeout(() => {
-      setLoading(false);
-      setMessage({ type: 'success', text: 'Contenu mis à jour avec succès !' });
-      setTimeout(() => setMessage({ type: '', text: '' }), 3000);
-    }, 1500);
-  };
-
-  const filteredFaq = faq.filter(item => {
+  const filteredFaq = faq.filter((item) => {
     const matchesSearch = item.question.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         item.answer.toLowerCase().includes(searchTerm.toLowerCase());
+                          item.answer.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesCategory = categoryFilter === 'all' || item.category === categoryFilter;
     return matchesSearch && matchesCategory;
   });
 
-  const categories = ['all', ...new Set(faq.map(item => item.category))];
+  const categories = ['all', ...new Set(faq.map((item) => item.category))];
+
+  if (fetching) return (
+    <div className="flex items-center justify-center py-20 text-slate-400">
+      <ArrowPathIcon className="h-6 w-6 animate-spin mr-2" /> Chargement…
+    </div>
+  );
 
   return (
     <div className="w-full py-4 sm:py-6 lg:py-8 px-4 sm:px-6 lg:px-8">
-      
+
       {/* Header avec effet de verre */}
       <div className="mb-8 relative">
         <div className="absolute inset-0 bg-gradient-to-r from-purple-600/10 to-pink-600/10 rounded-3xl blur-3xl"></div>
@@ -243,10 +261,10 @@ const AdminContentPage = () => {
           <div className="space-y-4">
             {filteredFaq.length > 0 ? (
               filteredFaq.map((item, index) => {
-                const originalIndex = faq.findIndex(f => f.id === item.id);
+                const originalIndex = faq.findIndex(f => f._id === item._id);
                 return (
                   <div
-                    key={item.id}
+                    key={item._id}
                     className="group bg-gradient-to-r from-gray-50 to-white rounded-2xl border border-gray-200 hover:border-purple-300 hover:shadow-xl transition-all duration-300 overflow-hidden"
                   >
                     {/* Header de l'item */}
@@ -279,7 +297,7 @@ const AdminContentPage = () => {
                         <button
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleDeleteFaq(item.id);
+                            handleDeleteFaq(item._id);
                           }}
                           className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-all duration-300 opacity-0 group-hover:opacity-100"
                         >
@@ -391,7 +409,7 @@ const AdminContentPage = () => {
           
           <div className="space-y-4 max-h-60 overflow-y-auto pr-2">
             {faq.slice(0, 3).map(item => (
-              <div key={item.id} className="bg-gray-50 rounded-xl p-4">
+              <div key={item._id} className="bg-gray-50 rounded-xl p-4">
                 <p className="font-medium text-gray-900 mb-2">{item.question}</p>
                 <p className="text-gray-600 text-sm line-clamp-2">{item.answer}</p>
               </div>

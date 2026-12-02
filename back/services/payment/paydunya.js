@@ -68,30 +68,33 @@ const checkStatus = async ({ transaction, provider, apiKeys }) => {
 };
 
 // ─── Vérifier un webhook IPN entrant ────────────────────────────────────────
-// PayDunya envoie du application/x-www-form-urlencoded avec un champ "data"
-// (déjà parsé par express.urlencoded() global de app.js). Le hash renvoyé est
-// simplement sha512(masterKey) — il prouve que l'appelant connaît la clé, il
-// ne signe pas le contenu du message.
-const verifyWebhook = ({ body, apiKeys }) => {
+// F02 fix : on ne se fie plus au hash sha512(masterKey) — valeur fixe qui ne
+// signe pas le contenu. On re-vérifie le statut auprès de l'API PayDunya.
+const verifyWebhook = async ({ body, apiKeys, provider }) => {
   let payload = body.data;
   if (typeof payload === 'string') {
     try { payload = JSON.parse(payload); } catch { payload = null; }
   }
   if (!payload) return { valid: false };
 
-  const expectedHash = crypto.createHash('sha512').update(apiKeys.key1).digest('hex');
-  const receivedHash = payload.hash;
-  let valid = false;
-  try {
-    valid = Boolean(receivedHash) && crypto.timingSafeEqual(Buffer.from(expectedHash), Buffer.from(receivedHash));
-  } catch {
-    valid = false;
-  }
-  if (!valid) return { valid: false };
+  const internalRef   = payload.custom_data?.internalRef;
+  const providerOrderId = payload.invoice?.token || payload.token;
+  if (!internalRef || !providerOrderId) return { valid: false };
 
-  const internalRef = payload.custom_data?.internalRef;
-  const status = payload.status === 'completed' ? 'completed' : 'failed';
-  return { valid: true, internalRef, status, raw: payload };
+  // Re-vérification du statut auprès de l'API PayDunya (source de vérité)
+  const baseUrl = BASE_URL[provider?.environment || 'sandbox'];
+  const { data } = await axios.get(
+    `${baseUrl}/checkout-invoice/confirm/${providerOrderId}`,
+    { headers: buildHeaders(apiKeys), timeout: 15000 }
+  );
+  const status = data.status === 'completed' ? 'completed'
+    : data.status === 'cancelled' ? 'failed' : 'pending';
+
+  // F15 : extraire le montant confirmé par l'API pour vérification côté confirmAndCredit
+  const confirmedAmount = data?.invoice?.total_amount ?? data?.total_amount ?? null;
+
+  // Stocker la réponse API vérifiée, pas le payload IPN brut (ne contient pas le hash)
+  return { valid: true, internalRef, status, raw: data, confirmedAmount };
 };
 
 module.exports = { initiate, checkStatus, verifyWebhook };

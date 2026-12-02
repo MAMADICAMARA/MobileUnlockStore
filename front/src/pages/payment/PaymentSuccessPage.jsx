@@ -10,27 +10,48 @@ const formatFG = (n) => new Intl.NumberFormat('fr-FR').format(n || 0);
 const PaymentSuccessPage = () => {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const { user, updateUserBalance } = useAuth();
+  const { user, refreshBalance } = useAuth();
   const ref = searchParams.get('ref');
   const [status, setStatus] = useState('loading'); // loading | completed | pending | failed
   const [transaction, setTransaction] = useState(null);
 
   useEffect(() => {
     if (!ref) { setStatus('failed'); return; }
+    let attempts = 0;
+    let intervalId = null;
+    const MAX_ATTEMPTS = 60; // 5 minutes at 5s intervals
+
     const check = async () => {
       try {
         const res = await paymentService.getStatus(ref);
         const tx = res.data.data;
         setTransaction(tx);
-        setStatus(tx.status === 'completed' ? 'completed' : tx.status === 'pending' ? 'pending' : 'failed');
-        if (tx.status === 'completed' && updateUserBalance) {
-          updateUserBalance((user?.balance || 0) + tx.amountCredited);
+        const next = tx.status === 'completed' ? 'completed' : tx.status === 'pending' ? 'pending' : 'failed';
+        setStatus(next);
+        if (tx.status === 'completed' && refreshBalance) {
+          refreshBalance();
         }
+        return next;
       } catch {
         setStatus('failed');
+        return 'failed';
       }
     };
-    check();
+
+    check().then((initial) => {
+      if (initial !== 'pending') return;
+      intervalId = setInterval(async () => {
+        attempts++;
+        const next = await check();
+        if (next !== 'pending' || attempts >= MAX_ATTEMPTS) {
+          clearInterval(intervalId);
+          intervalId = null;
+        }
+      }, 5000);
+    });
+
+    // Cleanup synchrone capturé par React — nettoie l'interval au démontage
+    return () => { if (intervalId) clearInterval(intervalId); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref]);
 

@@ -5,7 +5,7 @@
 /* Bloque le scroll de la page derrière un modal ouvert */
 body.modal-open {
   overflow: hidden;
-  /* iOS Safari — empêche aussi le rebond du scroll */
+  /* iOS Safari : empêche aussi le rebond du scroll */
   position: fixed;
   width: 100%;
 }
@@ -17,12 +17,12 @@ select {
   font-size: 16px !important;
 }
 
-/* Désactive les interactions tactiles non souhaitées */
+/* Désactive le flash tactile non souhaité */
 * {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Texte non sélectionnable sur les boutons pour éviter les sélections accidentelles */
+/* Texte non sélectionnable sur les boutons */
 button {
   -webkit-user-select: none;
   user-select: none;
@@ -33,15 +33,64 @@ button {
   line-height: 1.5;
   font-weight: 400;
 
-  color-scheme: light dark;
-  color: rgba(15, 23, 42, 0.95);
-  background-color: #f8fafc;
+  color-scheme: dark light;
+  color: rgba(255, 255, 255, 0.95);
+  background-color: #070b1a;
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+
+  /* ---- Fond "Réseau GSM" (mode clair) ---- */
+  --sig-bg: #f5f8ff;
+  --sig-line: rgb(59 130 246);
+  --sig-dot: rgb(30 64 175 / 0.14);
+  --sig-cyan: rgb(34 211 238 / 0.14);
+  --sig-violet: rgb(139 92 246 / 0.14);
+  --sig-node: rgb(14 165 233);
+  /* Plafond d'opacité des ondes. La prop "intensity" du composant joue en dessous. */
+  --sig-wave-max: 0.3;
 }
+
+.dark {
+  /* ---- Fond "Réseau GSM" (mode sombre) ---- */
+  --sig-bg: #000000;
+  --sig-line: rgb(56 189 248);
+  --sig-dot: rgb(125 211 252 / 0.07);
+  --sig-cyan: rgb(34 211 238 / 0.11);
+  --sig-violet: rgb(139 92 246 / 0.14);
+  --sig-node: rgb(103 232 249);
+  --sig-wave-max: 0.24;
+}
+
+/* ══════════════════════════════════════════════════════════════
+   MODE SOMBRE PREMIUM — Branding noir gradient professionnel
+   Activé par la classe .dark sur <html>
+══════════════════════════════════════════════════════════════ */
+
+html.dark body {
+  background: radial-gradient(ellipse 130% 90% at 20% 0%, #0e0530 0%, #060b1e 40%, #030e1a 75%, #000d0f 100%);
+  background-color: #060b1e;
+  background-attachment: fixed;
+}
+
+/* Pages à fond slate-950 → marine très profond */
+html.dark .bg-slate-950 { background-color: #060b1e !important; }
+html.dark .bg-slate-900 { background-color: #080d22 !important; }
+html.dark .bg-\[\#070b1a\] { background-color: #060b1e !important; }
+
+/* Dropdowns / panels */
+html.dark .bg-slate-900\/95 { background-color: rgba(8, 13, 34, 0.96) !important; }
+
+/* Cards : légèrement plus visibles sur fond marine */
+html.dark .bg-white\/5  { background-color: rgba(255, 255, 255, 0.04) !important; }
+html.dark .bg-white\/8  { background-color: rgba(255, 255, 255, 0.055) !important; }
+html.dark .bg-white\/10 { background-color: rgba(255, 255, 255, 0.07) !important; }
+
+/* Bordures subtiles mais perceptibles */
+html.dark .border-white\/10 { border-color: rgba(255, 255, 255, 0.07) !important; }
+html.dark .border-white\/5  { border-color: rgba(255, 255, 255, 0.04) !important; }
 
 .page-shell {
   min-height: 100vh;
@@ -54,8 +103,10 @@ button {
   padding: 1rem 0;
 }
 
-/* Ajoute ces animations dans ton fichier CSS global (ex: index.css) */
-/* Ajoute dans ton fichier CSS global (index.css) si pas déjà présent */
+/* ------------------------------------------------------------------ */
+/* Animations utilisées par la page d'accueil et le header             */
+/* (à supprimer ici si elles sont déjà définies dans tailwind.config)  */
+/* ------------------------------------------------------------------ */
 
 @keyframes blob {
   0% {
@@ -72,8 +123,72 @@ button {
   }
 }
 
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes slideUp {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+@keyframes scroll {
+  0% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(14px);
+    opacity: 0;
+  }
+}
+
 .animate-blob {
   animation: blob 7s infinite;
+}
+
+.animate-fadeIn {
+  animation: fadeIn 0.8s ease-out both;
+}
+
+.animate-slideUp {
+  animation: slideUp 0.8s ease-out both;
+}
+
+.animate-slide-in-left {
+  animation: slide-in-left 0.25s ease-out both;
+}
+
+.animate-scroll {
+  animation: scroll 1.6s ease-in-out infinite;
+}
+
+.animation-delay-200 {
+  animation-delay: 0.2s;
+}
+
+.animation-delay-400 {
+  animation-delay: 0.4s;
 }
 
 .animation-delay-2000 {
@@ -82,4 +197,61 @@ button {
 
 .animation-delay-4000 {
   animation-delay: 4s;
+}
+
+/* ------------------------------------------------------------------ */
+/* Fond "Réseau GSM" (composant BackgroundSignal)                      */
+/* ------------------------------------------------------------------ */
+
+.sig-halos {
+  background:
+    radial-gradient(circle at 100% 0%, var(--sig-violet) 0, transparent 45%),
+    radial-gradient(circle at 0% 100%, var(--sig-cyan) 0, transparent 45%);
+}
+
+.sig-point-grid {
+  background-image: radial-gradient(var(--sig-dot) 1px, transparent 1.2px);
+  background-size: 24px 24px;
+  mask-image: radial-gradient(ellipse at 100% 0%, #000 0, transparent 70%);
+  -webkit-mask-image: radial-gradient(ellipse at 100% 0%, #000 0, transparent 70%);
+}
+
+.sig-bottom-fade {
+  background: linear-gradient(to bottom, transparent 0, var(--sig-bg) 100%);
+}
+
+.sig-wave-line {
+  opacity: min(var(--sig-wave-opacity), var(--sig-wave-max));
+}
+
+.sig-pulse-ring {
+  animation: sig-pulse 4s ease-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes sig-pulse {
+  from {
+    transform: scale(0.214);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+/* Respect de la préférence "réduire les animations" */
+@media (prefers-reduced-motion: reduce) {
+  .sig-pulse-ring {
+    display: none;
+  }
+
+  .animate-blob,
+  .animate-fadeIn,
+  .animate-slideUp,
+  .animate-slide-in-left,
+  .animate-scroll {
+    animation: none;
+  }
 }

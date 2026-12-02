@@ -1,6 +1,6 @@
 // back/controllers/userController.js
 const User = require('../models/User');
-const bcrypt = require('bcryptjs');
+const bcrypt = require('bcrypt');
 
 /**
  * @desc    Mettre à jour le nom de l'utilisateur

@@ -1,7 +1,9 @@
 
 // src/pages/client/OrdersPage.jsx
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useTranslation } from 'react-i18next';
 import orderService from '../../services/orderService';
+import { useCurrency } from '../../hooks/useCurrency';
 import {
   ShoppingBagIcon,
   CalendarIcon,
@@ -29,16 +31,12 @@ const formatDate = (dateString) => {
   });
 };
 
-const formatPrice = (amount) => {
-  if (amount === undefined || amount === null) return '—';
-  return `${new Intl.NumberFormat('fr-FR').format(amount)} FG`;
-};
 
-const getServiceName = (order) =>
+const getServiceName = (order, t) =>
   order?.serviceDetails?.name ||
   order?.service?.name ||
   order?.serviceName ||
-  'Service inconnu';
+  (t ? t('orders.serviceUnknown') : 'Service inconnu');
 
 const getAmount = (order) =>
   order?.amount ?? order?.price ?? order?.serviceDetails?.price ?? 0;
@@ -73,13 +71,15 @@ const StatusBadge = ({ status }) => {
 // ─── Modal détail commande ────────────────────────────────────────────────────
 
 const OrderDetailModal = ({ order, onClose }) => {
+  const { t } = useTranslation();
+  const { formatPrice } = useCurrency();
   if (!order) return null;
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-sm">
       <div className="flex min-h-full items-center justify-center p-4">
       <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
         <div className="sticky top-0 bg-white px-6 py-4 border-b border-gray-200 flex justify-between items-center flex-shrink-0">
-          <h2 className="text-lg font-bold text-gray-900">Détail de la commande</h2>
+          <h2 className="text-lg font-bold text-gray-900">{t('orders.detailTitle')}</h2>
           <button onClick={onClose} className="p-2 rounded-lg hover:bg-gray-100 transition-colors">
             <XMarkIcon className="h-5 w-5 text-gray-500" />
           </button>
@@ -94,11 +94,11 @@ const OrderDetailModal = ({ order, onClose }) => {
           </div>
           <div className="grid grid-cols-2 gap-4 bg-gray-50 rounded-xl p-4">
             <div>
-              <p className="text-xs text-gray-500">Date</p>
+              <p className="text-xs text-gray-500">{t('orders.dateLabel')}</p>
               <p className="font-medium text-gray-900 text-sm">{formatDate(order.createdAt)}</p>
             </div>
             <div>
-              <p className="text-xs text-gray-500">Montant</p>
+              <p className="text-xs text-gray-500">{t('orders.amountLabel')}</p>
               <p className="font-bold text-green-600">{formatPrice(getAmount(order))}</p>
             </div>
             <div>
@@ -135,7 +135,7 @@ const OrderDetailModal = ({ order, onClose }) => {
             onClick={onClose}
             className="w-full py-3 bg-gradient-to-r from-blue-600 to-indigo-600 text-white rounded-xl font-semibold hover:from-blue-700 hover:to-indigo-700 transition-all"
           >
-            Fermer
+            {t('common.close')}
           </button>
         </div>
       </div>
@@ -147,6 +147,8 @@ const OrderDetailModal = ({ order, onClose }) => {
 // ─── Page principale ──────────────────────────────────────────────────────────
 
 const OrdersPage = () => {
+  const { t } = useTranslation();
+  const { formatPrice } = useCurrency();
   const [orders, setOrders]           = useState([]);
   const [loading, setLoading]         = useState(true);
   const [error, setError]             = useState('');
@@ -269,7 +271,7 @@ const OrdersPage = () => {
           <div>
             <h1 className="text-2xl sm:text-4xl font-black text-gray-800 flex items-center gap-2">
               <ShoppingBagIcon className="h-7 w-7 sm:h-10 sm:w-10 text-blue-600 flex-shrink-0" />
-              Mes Commandes
+              {t('orders.title')}
             </h1>
             <p className="text-gray-500 text-sm mt-1">
               {filteredOrders.length} commande{filteredOrders.length > 1 ? 's' : ''} trouvée{filteredOrders.length > 1 ? 's' : ''}
@@ -308,10 +310,10 @@ const OrdersPage = () => {
         {/* ── Statistiques ── */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-6">
           {[
-            { label: 'Total',      value: stats.total,                           icon: ShoppingBagIcon,  color: 'bg-blue-100 text-blue-600' },
-            { label: 'Terminées',  value: stats.completed,                       icon: CheckCircleIcon,  color: 'bg-emerald-100 text-emerald-600' },
-            { label: 'En cours',  value: stats.pending,                         icon: ClockIcon,        color: 'bg-amber-100 text-amber-600' },
-            { label: 'Dépensé',    value: formatPrice(stats.totalSpent),         icon: DocumentTextIcon, color: 'bg-purple-100 text-purple-600' },
+            { label: t('common.all'),          value: stats.total,                           icon: ShoppingBagIcon,  color: 'bg-blue-100 text-blue-600' },
+            { label: t('orders.filters.completed'), value: stats.completed,                   icon: CheckCircleIcon,  color: 'bg-emerald-100 text-emerald-600' },
+            { label: t('orders.filters.inProgress'), value: stats.pending,                   icon: ClockIcon,        color: 'bg-amber-100 text-amber-600' },
+            { label: t('dashboard.balance'),  value: formatPrice(stats.totalSpent),          icon: DocumentTextIcon, color: 'bg-purple-100 text-purple-600' },
           ].map(({ label, value, icon: Icon, color }) => (
             <div key={label} className="bg-white rounded-2xl shadow p-4 sm:p-6">
               <div className="flex items-center justify-between mb-3">
@@ -333,7 +335,7 @@ const OrdersPage = () => {
               <MagnifyingGlassIcon className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-gray-400" />
               <input
                 type="text"
-                placeholder="Rechercher une commande..."
+                placeholder={t('orders.searchPlaceholder')}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="w-full pl-10 pr-4 py-3 bg-gray-50 border-0 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm"
@@ -347,10 +349,10 @@ const OrdersPage = () => {
                 onChange={(e) => setFilterStatus(e.target.value)}
                 className="w-full pl-10 pr-8 py-3 bg-gray-50 border-0 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none appearance-none text-sm"
               >
-                <option value="all">Tous les statuts</option>
-                <option value="En cours">En cours</option>
-                <option value="Terminé">Terminé</option>
-                <option value="Annulé">Annulé</option>
+                <option value="all">{t('orders.filters.all')}</option>
+                <option value="En cours">{t('orders.filters.inProgress')}</option>
+                <option value="Terminé">{t('orders.filters.completed')}</option>
+                <option value="Annulé">{t('orders.filters.cancelled')}</option>
               </select>
             </div>
             {/* Tri */}
@@ -359,8 +361,8 @@ const OrdersPage = () => {
               className="flex items-center justify-center gap-2 px-4 py-3 bg-gray-50 rounded-xl hover:bg-gray-100 transition text-gray-700 text-sm font-medium whitespace-nowrap"
             >
               {sortOrder === 'asc'
-                ? <><ArrowUpIcon className="h-4 w-4" /> Plus anciennes</>
-                : <><ArrowDownIcon className="h-4 w-4" /> Plus récentes</>
+                ? <><ArrowUpIcon className="h-4 w-4" /> {t('orders.sort.oldest')}</>
+                : <><ArrowDownIcon className="h-4 w-4" /> {t('orders.sort.newest')}</>
               }
             </button>
           </div>
@@ -370,11 +372,11 @@ const OrdersPage = () => {
         {filteredOrders.length === 0 ? (
           <div className="bg-white rounded-3xl shadow p-12 text-center">
             <ShoppingBagIcon className="h-16 w-16 text-gray-300 mx-auto mb-4" />
-            <h3 className="text-xl font-bold text-gray-800 mb-2">Aucune commande trouvée</h3>
+            <h3 className="text-xl font-bold text-gray-800 mb-2">{t('orders.empty')}</h3>
             <p className="text-gray-500 text-sm">
               {searchTerm || filterStatus !== 'all'
-                ? 'Essayez de modifier vos filtres'
-                : "Vous n'avez pas encore passé de commande"}
+                ? t('common.filter')
+                : t('orders.emptyDesc')}
             </p>
           </div>
 
@@ -385,9 +387,15 @@ const OrdersPage = () => {
               <table className="min-w-full divide-y divide-gray-200">
                 <thead className="bg-gray-50">
                   <tr>
-                    {['Service', 'Date', 'Statut', 'Montant', 'Actions'].map(h => (
-                      <th key={h} className={`px-4 sm:px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider ${h === 'Montant' ? 'text-right' : h === 'Actions' ? 'text-center' : 'text-left'}`}>
-                        {h}
+                    {[
+                      { key: 'service', label: t('nav.services') },
+                      { key: 'date',    label: t('orders.dateLabel') },
+                      { key: 'status',  label: t('orders.statusLabel') },
+                      { key: 'amount',  label: t('orders.amountLabel') },
+                      { key: 'actions', label: '' },
+                    ].map(({ key, label }) => (
+                      <th key={key} className={`px-4 sm:px-6 py-4 text-xs font-semibold text-gray-500 uppercase tracking-wider ${key === 'amount' ? 'text-right' : key === 'actions' ? 'text-center' : 'text-left'}`}>
+                        {label}
                       </th>
                     ))}
                   </tr>

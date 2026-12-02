@@ -1,0 +1,1324 @@
+PLAN DE DÉVELOPEMENT PRIORISÉ — MOBILEUNLOCKSTORE
+DATE : 23 novembre 2026
+STATUT : Proposition de feuille de route technique
+PERSPECTIVE : développement local → production → migration PostgreSQL progressive
+
+══════════════════════════════════════════════════════════════════════════════
+1. OBJECTIF DU PLAN
+══════════════════════════════════════════════════════════════════════════════
+
+Ce document organise les développements de MobileUnlockStore dans un ordre permettant :
+
+- de sécuriser financièrement les utilisateurs;
+- de supprimer les bugs bloquants;
+- de stabiliser les opérations MongoDB;
+- d’intégrer plusieurs fournisseurs API;
+- de synchroniser les catalogues;
+- de publier des produits IMEI, Server, Remote et Rental;
+- de protéger les commandes contre les doublons;
+- de gérer pollings, callbacks, rejets et remboursements;
+- de préparer une migration PostgreSQL sans interrompre le site;
+- de basculer vers PostgreSQL uniquement lorsque toutes les garanties sont disponibles.
+
+Les durées sont indicatives pour un développeur principal travaillant seul. Elles doivent être multipliées si plusieurs modules sont développés simultanément.
+
+══════════════════════════════════════════════════════════════════════════════
+2. RÈGLES DE PRIORITÉ
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité P0 — Critique.
+Bloque la sécurité financière, l’identité, l’intégrité ou la production.
+Ne doit pas être reportée.
+
+Priorité P1 — Bloquante.
+Empêche une fonctionnalité centrale ou crée un risque élevé.
+Doit précéder les intégrations complexes.
+
+Priorité P2 — Importante.
+Apporte une capacité métier majeure mais peut attendre les fondations.
+
+Priorité P3 — Optimisation.
+Améliore l’expérience, la maintenance, la performance ou l’évolutivité.
+
+Priorité P4 — Projet futur.
+Préparation stratégique, maintenance longue ou migration finale.
+
+Une étape supérieure ne doit pas commencer tant que ses dépendances P0/P1 ne sont pas validées.
+
+══════════════════════════════════════════════════════════════════════════════
+3. ROADMAP SYNTHÉTIQUE
+══════════════════════════════════════════════════════════════════════════════
+
+PHASE 1 — Sécurité urgente
+PHASE 2 — Intégrité financière et atomique
+PHASE 3 — Stabilité backend et tests
+PHASE 4 — Architecture fournisseur universelle
+PHASE 5 — Intégration Dhru/Fusion Pro
+PHASE 6 — Catalogue fournisseur et publication
+PHASE 7 — Interface administrateur catalogue/produits
+PHASE 8 — Polling, callback et reconciliation
+PHASE 9 — UnlockRapide API Pro
+PHASE 10 — UnlockRapide API Classic
+PHASE 11 — Production, supervision et résilience
+PHASE 12 — Préparation PostgreSQL
+PHASE 13 — Migration PostgreSQL
+
+══════════════════════════════════════════════════════════════════════════════
+4. PHASE 1 — SÉCURITÉ URGENTE
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P0
+Durée indicative : 2 à 4 jours
+Dépendances : aucune
+Bloque : toutes les autres phases avec données réelles
+
+4.1 Réagir aux secrets potentiellement exposés
+
+Actions :
+
+- confirmer si le dépôt est public ou privé;
+- retirer back/.env de Git;
+- retirer les identifiants Atlas historiques de l’historique Git si ils ont été commités;
+- faire pivoter MONGO_URI;
+- faire pivoter JWT_SECRET;
+- faire pivoter tous les secrets API fournisseurs;
+- faire pivoter les secrets prestataires de paiement;
+- vérifier les clés SMTP;
+- vérifier les clés Stripe, PayDunya, CinetPay et Binance Pay;
+- générer des secrets différents pour local/test/production.
+
+Dépendance : aucune.
+
+Gate de sortie :
+
+- aucun secret réel dans Git;
+- aucun secret réel dans les rapports/exportations;
+- aucun secret réel dans les journaux;
+- accès Atlas limité aux adresses nécessaires;
+- chaque secret de production a été remplacé.
+
+4.2 Corriger les accès backend
+
+Actions :
+
+- activer Helmet;
+- configurer CORS strictement;
+- limiter les tailles JSON;
+- activer rate-limit sur connexion, recharge et commandes;
+- ajouter express-validator aux champs sensibles;
+- sécuriser les routes admin;
+- ajouter validation des rôles;
+- valider les fichiers uploadés.
+
+Dépendances : les premières configurations Express doivent être stabilisées.
+
+Gate de sortie :
+
+- aucune injection NoSQL directe depuis req.body;
+- aucune route sensible utilisable sans autorisation;
+- aucun upload non autorisé;
+- aucun secret renvoyé au frontend.
+
+4.3 Séparer les environnements
+
+Actions :
+
+- base MongoDB locale;
+- base MongoDB test;
+- base MongoDB production;
+- environnement Node_ENV;
+- MONGO_LOCAL_URI;
+- MONGO_TEST_URI;
+- MONGO_ATLAS_URI;
+- secrets fournisseurs distincts.
+
+Gate de sortie :
+
+- le backend local ne contacte jamais Atlas par défaut;
+- les tests ne créent jamais une commande fournisseur payante réelle;
+- les commandes locales sont clairement identifiées.
+
+══════════════════════════════════════════════════════════════════════════════
+5. PHASE 2 — INTÉGRITÉ FINANCIÈRE
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P0
+Durée indicative : 5 à 10 jours
+Dépendances : Phase 1
+Bloque : toute commande réelle, tout remboursement réel, toute intégration API payante
+
+5.1 Modèle BalanceMovement
+
+Créer une collection ou un modèle pour journaliser :
+
+- recharge;
+- débit de commande;
+- remboursement;
+- ajustement manuel;
+- débit fournisseur interne éventuel;
+- annulation;
+- correction administrative autorisée.
+
+Chaque mouvement doit avoir :
+
+- utilisateur;
+- type;
+- montant;
+- devise;
+- solde avant;
+- solde après;
+- référence unique;
+- commande liée;
+- paiement lié;
+- fournisseur lié;
+- acteur;
+- date;
+- statut;
+- idempotency key.
+
+Gate de sortie :
+
+- chaque modification de solde produit une écriture traçable;
+- aucune modification directe sans mouvement;
+- aucun mouvement doublé possible.
+
+5.2 Atomicité débit/création commande
+
+Le flux recommandé :
+
+- vérifier le service côté serveur;
+- recalculer le prix côté serveur;
+- valider quantité;
+- valider champs;
+- vérifier solde;
+- utiliser une transaction MongoDB ou un mécanisme atomique fiable;
+- créer mouvement BalanceMovement;
+- créer commande;
+- conserver résultat d’atomicité.
+
+MongoDB doit être configuré en Replica Set, même en test si les transactions multi-documents sont utilisées.
+
+Ne jamais utiliser :
+
+- création commande puis déduction;
+- déduction puis création sans compensation idempotente;
+- montant frontend comme autorité.
+
+Gate de sortie :
+
+- panne du serveur après débit ne donne pas une commande gratuite;
+- commande créée sans mouvement est détectée;
+- mouvement sans commande est détecté;
+- solde insuffisant ne produit rien;
+- retry d’une même requête ne double pas débit ni commande.
+
+5.3 Idempotence remboursement
+
+Avant chaque remboursement :
+
+- vérifier providerReferenceId;
+- vérifier statut local;
+- vérifier refundedAt;
+- vérifier refundReason;
+- vérifier existence d’un BalanceMovement refund;
+- verrouiller la transition;
+- créditer une seule fois;
+- enregistrer audit.
+
+Gate de sortie :
+
+- callback + polling + bulk ne peuvent pas rembourser deux fois;
+- rejouer une opération ne change pas le solde;
+- annulation manuelle et automatique ne peuvent pas se chevaucher.
+
+5.4 Transactions paiement
+
+Unifier les règles des anciens paiements et des paiements automatiques :
+
+- référence interne unique;
+- état;
+- webhook event unique;
+- mouvement crédit unique;
+- montant créditeur séparé du montant payé;
+- devise explicite;
+- frais explicites;
+- événements séparés des transactions.
+
+Gate de sortie :
+
+- rejouer un webhook ne crédite pas deux fois;
+- chaque transaction complétée produit au maximum un mouvement crédit.
+
+5.5 Remboursement ancien flux
+
+Corriger les chemins admin identifiés pour éviter les refunds concurrents.
+
+Dépendances : BalanceMovement et locked transitions.
+
+══════════════════════════════════════════════════════════════════════════════
+6. PHASE 3 — STABILITÉ BACKEND ET TESTS
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P0/P1
+Durée indicative : 5 à 8 jours
+Dépendances : Phase 1, Phase 2
+
+6.1 Corriger les bugs producteurs
+
+Priorités :
+
+- ResetPasswordPage;
+- les trois populate('userId'->'user') identifiés;
+- les statuts incohérents;
+- les champs isActive/active;
+- la gestion minQuantity/maxQuantity;
+- les erreurs frontend backend;
+- les routes sans montage actuel.
+
+6.2 Normaliser les statuts
+
+Définir :
+
+- pending;
+- processing;
+- terminal_success;
+- terminal_rejected;
+- unknown;
+- unavailable;
+- terminal_error;
+- refunded;
+- cancelled;
+- manual.
+
+Adapter les états historiques via une table ou mapping de compatibilité.
+
+6.3 Ajouter des tests
+
+Tests minimum :
+
+- solde suffisant;
+- solde insuffisant;
+- débit et création atomiques;
+- panne après débit compensée;
+- double requête de commande;
+- double remboursement;
+- callback duplicate;
+- webhook duplicate;
+- quantité invalide;
+- champ manquant;
+- champ inconnu;
+- service indisponible;
+- montant différent du frontend;
+- rupture backend.
+
+6.4 Ajouter instrumentation
+
+Actions :
+
+- logs structurés;
+- request id;
+- correlation id;
+- durée API;
+- action fournisseur;
+- commande locale;
+- provider reference;
+- état HTTP;
+- pas de secrets ou données sensibles.
+
+Gate de sortie :
+
+- tout incident financier est reproductible;
+- les tests critiques passent;
+- aucun secret n’apparaît dans les logs.
+
+══════════════════════════════════════════════════════════════════════════════
+7. PHASE 4 — ARCHITECTURE FOURNISSEUR UNIVERSELLE
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P1
+Durée indicative : 7 à 12 jours
+Dépendances : Phase 2 et Phase 3
+
+7.1 Étendre le modèle Provider
+
+Ajouter :
+
+- integrationType;
+- username;
+- secondaryKey;
+- catalogEndpoint;
+- balanceEndpoint;
+- statusEndpoint;
+- callbackMode;
+- pollingCapability;
+- feedbackUrl;
+- providerCurrency;
+- capability cache;
+- lastHealthCheck;
+- lastCatalogSync;
+- accountStatus;
+- healthStatus.
+
+7.2 Créer les adaptateurs
+
+Interface commune :
+
+getAccount()
+syncCatalog()
+validateOrder()
+createOrder()
+getOrderStatus()
+getOrderStatuses()
+handleFeedback()
+reconcileOrder()
+
+Implémentations initiales :
+
+- dhruFusionPro;
+- unlockrapidePro;
+- unlockrapideClassic;
+- genericRest, ultérieurement.
+
+7.3 Modèle ProviderCatalogProduct
+
+Stocker :
+
+- providerId;
+- externalProductId;
+- externalProductUuid;
+- externalName;
+- externalDescription;
+- externalCategory;
+- providerCost;
+- providerCurrency;
+- available;
+- quantityLimits;
+- fieldsSchema;
+- rawSchemaHash;
+- lastSyncedAt;
+- removedAt.
+
+7.4 Modèle ProviderRequest
+
+Une commande fournisseur doit conserver :
+
+- tentative;
+- référence;
+- orderUuid;
+- payloadHash;
+- HTTP status;
+- API status;
+- erreur;
+- request sent;
+- response received;
+- retry timing;
+- timeout outcome.
+
+Ne pas mettre toute l’historique de tentatives dans le seul document Order.
+
+7.5 Modèle ProviderEvent
+
+Stocker :
+
+- callback;
+- polling;
+- webhook;
+- reconciliation;
+- terminal status;
+- duplicate indicator;
+- validation timestamp.
+
+Gate de sortie :
+
+- chaque adaptateur utilise la même interface;
+- chaque référence API est persistée;
+- timeout placement ne déclenche aucune nouvelle commande payante.
+
+══════════════════════════════════════════════════════════════════════════════
+8. PHASE 5 — INTÉGRATION DHRU/FUSION PRO
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P1
+Durée indicative : 8 à 15 jours
+Dépendances : Phase 4
+
+Cette phase doit être la première intégration fournisseur complète, car le format JSON/Bearer est un bon socle universel.
+
+8.1 Account
+
+Implémenter :
+
+- GET /account;
+- Bearer header;
+- solde;
+- devise;
+- capabilities;
+- cache capability;
+- date de discovery;
+- baseUrl liée au cache.
+
+8.2 Catalogue
+
+Implémenter :
+
+- GET /products;
+- GET /products?product_id=...;
+- stockage du catalogue;
+- catégorie;
+- fields schema;
+- quantity limits;
+- product_uuid;
+- synchronisation manuelle;
+- synchronisation programmée toutes les 60 secondes;
+- produit retiré;
+- produit indisponible.
+
+8.3 Placement
+
+Implémenter :
+
+- POST /order;
+- tableau JSON;
+- fields[];
+- reference_id;
+- Quantity;
+- feedback_url;
+- X-Dhru-Feedback-Mode;
+- validation 1 à 50 ASCII;
+- extraction order_uuid;
+- extraction amount/currency;
+- no automatic paid retry;
+- unknown state.
+
+8.4 Suivi
+
+Implémenter :
+
+- GET direct /order;
+- POST /order_query;
+- found/unavailable;
+- 1000 IDs maximum;
+- 256 KiB request;
+- 8 MiB response;
+- HTTP 429;
+- HTTP 503;
+- HTTP 413;
+- Retry-After;
+- succès/rejet;
+- arrêt terminal.
+
+8.5 Callback
+
+Implémenter dans une seconde étape :
+
+- route feedback;
+- validation payload;
+- lookup local;
+- revalidation API;
+- replay base64;
+- idempotence événement;
+- HTTP 200 rapide.
+
+8.6 Tests
+
+Tests obligatoires :
+
+- account capability;
+- catalogue;
+- champ required;
+- quantité;
+- placement;
+- timeout placement;
+- doublon reference_id;
+- direct status;
+- bulk status;
+- unavailable;
+- success;
+- rejected;
+- callback;
+- retry 429;
+- retry 503;
+- HTTP 413.
+
+Gate de sortie :
+
+- aucune commande payante réelle utilisée en tests sans autorisation;
+- timeout ne crée pas de seconde commande;
+- success livre uniquement après confirmation;
+- rejected rembourse uniquement une fois;
+- unavailable ne rembourserait jamais automatiquement.
+
+══════════════════════════════════════════════════════════════════════════════
+9. PHASE 6 — CATALOGUE, PRIX ET PUBLICATION
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P1
+Durée indicative : 8 à 12 jours
+Dépendances : Phase 5 et une base ProviderCatalogProduct stable
+
+9.1 Modèle ServicePublication
+
+Créer ou compléter la configuration locale pour :
+
+- serviceId;
+- providerCatalogProductId;
+- categoryLocal;
+- nameLocal;
+- descriptionLocal;
+- localPrice;
+- localCurrency;
+- isPublished;
+- isActive;
+- displayOrder;
+- marginRules;
+- fieldMapping;
+- quantityLimits;
+- lastPublishedAt;
+- publishedBy.
+
+9.2 Fiche produit fournisseur
+
+Afficher :
+
+- nom externe;
+- ID/UUID;
+- catégorie externe;
+- coût fournisseur;
+- devise;
+- disponibilité;
+- quantité;
+- champs;
+- version catalogue;
+- date sync;
+- produit retiré.
+
+9.3 Configuration commerciale
+
+Permettre :
+
+- saisie du prix local;
+- devise locale;
+- catégorie locale;
+- nom client;
+- description client;
+- marge;
+- ordre d’affichage;
+- case publication;
+- champ obligatoire;
+- quantité autorisée.
+
+Le frontend ne fournit jamais le prix d’une commande. Le backend le recalcule depuis la base.
+
+9.4 Normalisation des catégories
+
+Catégories locales :
+
+- IMEI;
+- Server;
+- Remote;
+- Rental.
+
+Une catégorie fournisseur inconnue reste « À classer » et ne peut pas être publiée automatiquement.
+
+9.5 Synchronisation catalogue
+
+Lors de chaque synchronisation :
+
+- conserver prix local;
+- conserver publication;
+- conserver catégorie locale validée;
+- conserver description locale;
+- conserver mapping;
+- conserver ordre;
+- détecter nouveaux champs;
+- détecter champs supprimés;
+- désactiver si schéma incompatible;
+- alerter si prix fournisseur change;
+- marquer produit retiré au lieu de supprimer.
+
+9.6 Affichage client
+
+Afficher uniquement :
+
+- isPublished;
+- isLocallyActive;
+- providerActive;
+- providerProductAvailable;
+- configurationValid;
+- champs valides;
+- prix local.
+
+Empêcher toute commande si :
+
+- indisponible;
+- champs requis non mappés;
+- quantité hors limites;
+- marge bloquée;
+- fournisseur suspendu;
+- workflow inconnu.
+
+Gate de sortie :
+
+- le prix fournisseur ne remplace jamais le prix client;
+- le débit client utilise le prix local recalculé;
+- chaque champ client est validé côté serveur;
+- les produits indisponibles sont masqués ou désactivés.
+
+══════════════════════════════════════════════════════════════════════════════
+10. PHASE 7 — INTERFACE ADMINISTRATEUR CATALOGUE
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P1
+Durée indicative : 8 à 12 jours
+Dépendances : Phase 6
+
+10.1 Portefeuille fournisseur
+
+Afficher :
+
+- fournisseur;
+- type;
+- santé;
+- solde;
+- devise;
+- polling;
+- produits actifs;
+- produits indisponibles;
+- dernière synchronisation;
+- incidents;
+- commandes unknown;
+- actions.
+
+10.2 Assistant ajout fournisseur
+
+Étapes :
+
+- identité;
+- type d’intégration;
+- connexion;
+- test en lecture seule;
+- découverte capabilities;
+- synchronisation catalogue;
+- workflow;
+- prix/marge;
+- sécurité;
+- activation finale.
+
+10.3 Catalogue
+
+Fonctions :
+
+- recherche;
+- filtres;
+- pagination;
+- fiche produit;
+- mapping champs;
+- saisie prix local;
+- sélection catégorie;
+- case publication;
+- marge;
+- aperçu fiche client;
+- sauvegarde brouillon;
+- publication confirmée.
+
+10.4 Éditeur de champs
+
+Afficher :
+
+- nom externe;
+- type;
+- obligatoire;
+- options;
+- regex;
+- longueur;
+- champ local;
+- champ visible client;
+- valeur par défaut;
+- aide.
+
+Prévisualiser le formulaire client avec données fictives.
+
+Ne jamais afficher au frontend administrateur les clés API ou les payloads contenant des données réelles sensibles.
+
+10.5 Checklist activation produit
+
+Bloquer publication si :
+
+- fournisseur inactif;
+- catalogue non synchronisé;
+- produit indisponible;
+- catégorie inconnue;
+- champs obligatoires non associés;
+- prix absent;
+- marge négative non approuvée;
+- devise absente;
+- quantité invalide;
+- workflow non opérationnel.
+
+10.6 Tableau opérations
+
+Afficher :
+
+- commandes pending;
+- processing;
+- unknown;
+- unavailable;
+- success non livrées;
+- rejected non remboursées;
+- erreurs 429/503/413;
+- sync retardée;
+- seuil solde.
+
+Gate de sortie :
+
+- un administrateur peut publier sans connaître XML/JSON;
+- les erreurs techniques sont traduites en décisions métier;
+- un produit inconnu ne peut pas être publié.
+
+══════════════════════════════════════════════════════════════════════════════
+11. PHASE 8 — SUIVI, CALLBACK ET RECONCILIATION
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P1
+Durée indicative : 7 à 12 jours
+Dépendances : Phase 5, 6, 7
+
+11.1 Worker polling
+
+Implémenter :
+
+- lecture des commandes dues;
+- intervalle adaptatif;
+- polling direct;
+- polling bulk;
+- cache capability;
+- stop terminal;
+- backoff unavailable;
+- Retry-After;
+- limite locale;
+- logs.
+
+11.2 Worker callback
+
+Implémenter :
+
+- route publique;
+- validation payload;
+- déduplication;
+- lookup local;
+- revalidation provider;
+- HTTP 200 rapide;
+- livraison terminale unique;
+- événement auditable.
+
+11.3 États unknown
+
+Créer une file d’incident pour :
+
+- timeout placement;
+- réponse invalide;
+- perte de réponse;
+- commande acceptée mais UUID absent;
+- capability indisponible;
+- projection unavailable prolongée.
+
+Action par défaut :
+
+- ne pas repasser la commande;
+- ne pas rembourser automatiquement;
+- alerter l’administrateur;
+- proposer reconciliation.
+
+11.4 Reconciliation
+
+Actions admin :
+
+- vérifier le statut fournisseur;
+- lookup reference si disponible;
+- consulter historique;
+- confirmer accepted/success/rejected;
+- livrer;
+- rembourser;
+- annuler;
+- conserver unknown.
+
+Toutes ces actions doivent être auditables.
+
+Gate de sortie :
+
+- callback/polling ne livrent pas deux fois;
+- unknown ne déclenche pas de nouvelle commande;
+- rejected confirmé rembourse une seule fois;
+- unavailable reste non terminal.
+
+══════════════════════════════════════════════════════════════════════════════
+12. PHASE 9 — UNLOCKRAPIDE API PRO
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P2
+Durée indicative : 5 à 8 jours
+Dépendances : Phase 4, Phase 6
+
+Réutiliser :
+
+- Bearer;
+- account;
+- catalogue;
+- payload JSON;
+- reference_id;
+- order_uuid;
+- polling/bulk;
+- callback;
+- normalisateur statuts;
+- PricePublication;
+- fieldMapping.
+
+Ajouter uniquement les différences propres à UnlockRapide Pro.
+
+Gate de sortie :
+
+- test faible coût réel autorisé;
+- placement, suivi, rejeet et callback validés;
+- aucun test payant non autorisé.
+
+══════════════════════════════════════════════════════════════════════════════
+13. PHASE 10 — UNLOCKRAPIDE API CLASSIC
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P2
+Durée indicative : 8 à 12 jours
+Dépendances : architecture fournisseur universelle opérationnelle
+
+13.1 Account
+
+- accountinfo;
+- username;
+- apiaccesskey;
+- baseUrl;
+- IP allowlist;
+- solde;
+- devise.
+
+13.2 Catalogue
+
+- imeiservicelist;
+- include_unavailable=1;
+- groupes;
+- services;
+- CREDIT;
+- CUSTOM;
+- Requires.Custom;
+- quantité;
+- disponibilité.
+
+13.3 XML
+
+- escaping XML;
+- parameters;
+- ID;
+- IMEI;
+- CUSTOMFIELD base64;
+- CLIENT_REFERENCE;
+- QNT.
+
+13.4 Suivi
+
+- getimeiorder;
+- REFERENCEID;
+- status 0/1/3/4;
+- CODE;
+- polling 15-30 secondes;
+- stop terminal.
+
+Gate de sortie :
+
+- XML strict;
+- CUSTOMFIELD stable;
+- champ non déclaré refusé;
+- reference persistance;
+- status 3 rembourse unique;
+- status 4 livre CODE.
+
+══════════════════════════════════════════════════════════════════════════════
+14. PHASE 11 — PRODUCTION ET SUPERVISION
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P1/P2
+Durée indicative : continue
+Dépendances : au moins une intégration fournisseur validée
+
+14.1 Monitoring
+
+Surveiller :
+
+- erreurs API;
+- HTTP 429;
+- HTTP 503;
+- HTTP 413;
+- placements timeout;
+- commandes unknown;
+- unavailable prolongé;
+- callbacks doubles;
+- pollings retardés;
+- soldes négatifs;
+- remboursement double;
+- différences solde/journal;
+- sync catalogue en retard;
+- marge négative;
+- solde fournisseur faible.
+
+14.2 Sauvegardes
+
+- sauvegarde MongoDB automatisée;
+- test restauration;
+- export migrations séparé;
+- aucune donnée sensible dans les backups;
+- secret backups chiffrés;
+- test récupération mensuel.
+
+14.3 Sécabilité
+
+- index MongoDB;
+- pagination;
+- worker polling;
+- worker callback;
+- worker catalogue;
+- budget API local;
+- queues Redis éventuellement plus tard.
+
+Redis n’est pas une dépendance obligatoire pour démarrer, mais devient utile avec plusieurs instances du backend.
+
+14.4 Déploiement
+
+Déploiement progressif :
+
+- environnement local;
+- environnement staging;
+- petit groupe de produits;
+- volume limité;
+- 24 à 48 heures d’observation;
+- activation plus large;
+- revue quotidienne.
+
+══════════════════════════════════════════════════════════════════════════════
+15. PHASE 12 — PRÉPARATION POSTGRESQL
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P3/P4
+Durée indicative : 3 à 6 semaines de préparation
+Dépendances : stabilité financière MongoDB et historique complet
+
+Cette phase ne nécessite pas une interruption immédiate du site.
+
+15.1 Validation modèle relationnel
+
+Décider :
+
+- devise portefeuille;
+- statuts canonique;
+- rôles employés;
+- licences provenant d’une commande;
+- règles achat/remboursement;
+- conservation payload;
+- chiffrement données livraison;
+- politique arrondi;
+- conversions devise;
+- statut legacy paiement.
+
+15.2 Schéma cible
+
+Créer :
+
+- users;
+- wallet_accounts;
+- wallet_movements;
+- services;
+- service_fields;
+- providers;
+- provider_catalog_products;
+- provider_services;
+- orders;
+- provider_attempts;
+- provider_events;
+- payment_providers;
+- payment_transactions;
+- webhook_events;
+- tickets;
+- messages;
+- notifications;
+- licenses;
+- system_settings.
+
+15.3 Migration et rapprochement
+
+Procédure :
+
+- inventaire données;
+- export hors production;
+- transformation;
+- correspondance identifiants;
+- chargement;
+- rapprochement soldes;
+- rapprochement paiements;
+- rapprochement commandes;
+- rapprochement fournisseurs;
+- échantillons payload;
+- aucune clé en clair.
+
+Gate de sortie :
+
+- tous les soldes rapprochés;
+- toutes les références uniques présentes;
+- tous les paiements complétés vérifiés;
+- aucune référence obligatoire orpheline;
+- aucun secret dans export/log;
+- retour arrière testé.
+
+══════════════════════════════════════════════════════════════════════════════
+16. PHASE 13 — MIGRATION POSTGRESQL
+══════════════════════════════════════════════════════════════════════════════
+
+Priorité : P4
+Durée indicative : 1 à 3 mois selon données et criticité
+Dépendances : Phase 12 complètement validée
+
+16.1 Répétitions
+
+Effectuer au moins plusieurs migrations complètes sur copie.
+
+16.2 Fenêtre de bascule
+
+- gel ou réplication des écritures;
+- sauvegarde MongoDB;
+- migration finale;
+- validation soldes;
+- validation paiements;
+- validation commandes;
+- validation API fournisseurs;
+- bascule backend;
+- surveillance renforcée;
+- retour arrière disponible.
+
+16.3 Retour arrière
+
+MongoDB reste disponible sans écriture pendant une période définie.
+
+Ne supprimer définitivement MongoDB qu’après :
+
+- plusieurs semaines de stabilité;
+- rapprochement quotidien;
+- aucun incident financier;
+- audit satisfaisant;
+- sauvegarde PostgreSQL validée.
+
+══════════════════════════════════════════════════════════════════════════════
+17. MATRICE DES DÉPENDANCES
+══════════════════════════════════════════════════════════════════════════════
+
+Sécurité
+  dépend de : aucune
+  bloque : intégrité financière, fournisseurs, production
+
+Intégrité financière
+  dépend de : sécurité
+  bloque : commandes payantes réelles, paiement, fournisseurs
+
+Stabilité backend
+  dépend de : intégrité financière
+  bloque : fournisseur universel
+
+Architecture fournisseur
+  dépend de : sécurité, atomicité, tests
+  bloque : Dhru, UnlockRapide, catalogue
+
+Dhru/Fusion Pro
+  dépend de : architecture fournisseur
+  bloque : catalogue fournisseur avancé
+
+Catalogue/publication
+  dépend de : Dhru ou autre adaptateur stable
+  bloque : interface catalogue
+
+Interface catalogue
+  dépend de : catalogue/publication
+  améliore : opérations fournisseur
+
+Polling/callback
+  dépend de : adaptateur fournisseur
+  doit précéder : automatisation complète
+
+UnlockRapide Pro
+  dépend de : architecture JSON/Bearer
+  peut utiliser : l’implémentation Dhru comme modèle
+
+UnlockRapide Classic
+  dépend de : adaptateur Provider séparé
+  ne peut pas utiliser directement : payload JSON Dhru
+
+Production supervisée
+  dépend de : au moins une intégration stable
+
+Préparation PostgreSQL
+  dépend de : stabilité MongoDB
+
+Migration PostgreSQL
+  dépend de : préparation validée, soldes rapprochés, plan retour arrière
+
+══════════════════════════════════════════════════════════════════════════════
+18. ORDRE DE LIVRAISON RECOMMANDÉ
+══════════════════════════════════════════════════════════════════════════════
+
+Lot 1 — Mise en sécurité
+- secrets;
+- injections;
+- CORS;
+- authentification;
+- environnement local.
+
+Lot 2 — Finances
+- mouvement solde;
+- transaction commande;
+- idempotence remboursement;
+- webhook paiement.
+
+Lot 3 — Fiabilité
+- tests;
+- logs;
+- états;
+- bug frontend;
+- normalisation statuts.
+
+Lot 4 — Adaptateur universel
+- Provider interface;
+- catalog model;
+- request model;
+- event model;
+- reconciliation.
+
+Lot 5 — Dhru/Fusion Pro
+- account;
+- catalogue;
+- placement;
+- polling;
+- callback;
+- timeout unknown.
+
+Lot 6 — Catalogue local
+- prix local;
+- catégories;
+- champs dynamiques;
+- publication;
+- disponibilité;
+- prix/marge.
+
+Lot 7 — Interface catalogue
+- fournisseur;
+- produit;
+- champs;
+- publication;
+- audit;
+- opérations.
+
+Lot 8 — UnlockRapide
+- API Pro;
+- API Classic;
+- XML;
+- CUSTOMFIELD;
+- status 0/1/3/4.
+
+Lot 9 — Production
+- monitoring;
+- sauvegardes;
+- alertes;
+- supervision;
+- incident.
+
+Lot 10 — PostgreSQL
+- conception;
+- pilote;
+- rapprochement;
+- bascule;
+- retour arrière.
+
+══════════════════════════════════════════════════════════════════════════════
+19. DÉCISION DE GO/NO-GO
+══════════════════════════════════════════════════════════════════════════════
+
+GO pour développement fournisseur après :
+
+- secrets sécurisés;
+- bases isolées;
+- débit atomique;
+- mouvement solde;
+- remboursement idempotent;
+- tests financiers essentiels.
+
+NO-GO fournisseur réel si :
+
+- timeout placement peut relancer une commande payante;
+- solde client n’est pas garanti;
+- webhook peut créditer plusieurs fois;
+- rejected peut rembourser plusieurs fois;
+- les champs requis ne sont pas validés côté serveur;
+- le frontend impose le prix;
+- les secrets sont dans Git ou les logs.
+
+GO pour publication produit si :
+
+- fournisseurs actifs;
+- catalogue synchronisé;
+- catégorie locale définie;
+- prix local défini;
+- champ mapping valide;
+- quantité valide;
+- disponibilité valide;
+- workflow suivi validé.
+
+GO pour migration PostgreSQL si :
+
+- MongoDB stable plusieurs mois;
+- soldes rapprochés;
+- paiements idempotents;
+- fournisseurs stables;
+- modèle relationnel validé;
+- migration répétée;
+- aucune perte ou orphan;
+- retour arrière validé.
+
+══════════════════════════════════════════════════════════════════════════════
+20. LIVRABLES À CHAQUE PHASE
+══════════════════════════════════════════════════════════════════════════════
+
+Phase 1 : document sécurité, environnement local, journalisation.
+Phase 2 : modèle BalanceMovement, tests atomiques, tests remboursement.
+Phase 3 : suite de tests, correction bugs, normalisation statuts.
+Phase 4 : adaptateur universel, modèles catalogue/request/event.
+Phase 5 : adaptateur Dhru opérationnel en test.
+Phase 6 : catalogue et publication produits.
+Phase 7 : interface administrateur complète.
+Phase 8 : polling/callback/reconciliation.
+Phase 9 : adaptateur UnlockRapide Pro.
+Phase 10 : adaptateur UnlockRapide Classic.
+Phase 11 : monitoring et production supervisée.
+Phase 12 : schéma PostgreSQL validé et scripts pilotes.
+Phase 13 : bascule PostgreSQL avec retour arrière.
+
+══════════════════════════════════════════════════════════════════════════════
+21. RECOMMANDATION FINALE
+══════════════════════════════════════════════════════════════════════════════
+
+Commencer par la sécurité et l’intégrité financière, pas par les écrans ni les fournisseurs.
+
+Après stabilisation, développer Dhru/Fusion Pro comme premier adaptateur complet.
+
+Ensuite, construire la page catalogue-publication avant UnlockRapide Classic.
+
+UnlockRapide API Pro peut bénéficier fortement de la base JSON créée pour Dhru.
+
+UnlockRapide Classic doit être isolé dans un adaptateur spécialisé XML/form-urlencoded.
+
+PostgreSQL doit rester une migration planifiée, pas un prérequis immédiat.
+
+Le site peut devenir compatible avec plusieurs API tout en restant sur MongoDB, à condition que les fondations financières et idempotentes soient solides.
+
+FIN DU PLAN

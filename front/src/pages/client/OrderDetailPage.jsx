@@ -1,7 +1,7 @@
 // src/pages/client/OrderDetailPage.jsx
 // Page de détail d'une commande avec affichage des informations et données de livraison
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -12,24 +12,24 @@ import {
   Clock,
   AlertCircle,
   Upload,
-  Download,
   FileText,
   Loader,
   Copy,
-  X
+  Key,
+  RefreshCw,
 } from 'lucide-react';
 import orderService, { formatOrderStatus } from '../../services/orderService';
-import { useAuth } from '../../hooks/useAuth'; // Import du hook useAuth
+import { useAuth } from '../../hooks/useAuth';
+import { useCurrency } from '../../hooks/useCurrency';
 
-/**
- * Page de détail d'une commande unique.
- * Affiche les informations de la commande, les données utilisateur soumises,
- * et les données de livraison si elles ont été remplies par l'admin.
- */
+const TERMINAL_STATUSES = new Set(['Terminé', 'Annulé', 'Remboursé', 'Échoué', 'Rejeté']);
+const TERMINAL_PROVIDER  = new Set(['success', 'rejected', 'failed', 'not_placed', 'manual']);
+
 const OrderDetailPage = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { formatPrice } = useCurrency();
 
   // État pour la commande et le chargement
   const [order, setOrder] = useState(null);
@@ -42,6 +42,7 @@ const OrderDetailPage = () => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [copiedReplay, setCopiedReplay] = useState(false);
 
   // Récupère les détails de la commande au chargement
   useEffect(() => {
@@ -49,13 +50,12 @@ const OrderDetailPage = () => {
       setLoading(true);
       setError('');
       try {
-        // Utiliser l'endpoint approprié selon si l'utilisateur est admin ou client
         const response = user?.role === 'admin'
           ? await orderService.getAdminOrderById(orderId)
           : await orderService.getOrderById(orderId);
-
-        const orderData = response.data || response;
-        setOrder(orderData);
+        const o = response.data?.data || response.data;
+        if (o?._id) setOrder(o);
+        else setError('Commande non trouvée.');
       } catch (err) {
         console.error('❌ Erreur lors du chargement de la commande:', err);
         setError('Impossible de charger les détails de la commande. Vérifiez votre connexion.');
@@ -64,10 +64,27 @@ const OrderDetailPage = () => {
       }
     };
 
-    if (orderId) {
-      fetchOrder();
-    }
+    if (orderId) fetchOrder();
   }, [orderId, user?.role]);
+
+  // Polling auto (toutes les 8s) tant que la commande n'est pas terminale
+  useEffect(() => {
+    if (!order?._id || !orderId) return;
+    if (TERMINAL_STATUSES.has(order.status) || TERMINAL_PROVIDER.has(order.providerState)) return;
+
+    const poll = async () => {
+      try {
+        const response = user?.role === 'admin'
+          ? await orderService.getAdminOrderById(orderId)
+          : await orderService.getOrderById(orderId);
+        const o = response.data?.data || response.data;
+        if (o?._id) setOrder(o);
+      } catch { /* silent */ }
+    };
+
+    const id = setInterval(poll, 8000);
+    return () => clearInterval(id);
+  }, [order?.status, order?.providerState, orderId, user?.role]);
 
   /**
    * Formate une date pour l'affichage (format français)
@@ -87,10 +104,6 @@ const OrderDetailPage = () => {
   /**
    * Formate un montant en euros
    */
-  const formatPrice = (price) => {
-    if (!price && price !== 0) return '—';
-    return `${new Intl.NumberFormat('fr-FR').format(price)} FG`;
-  };
 
   /**
    * Gère la sélection d'un fichier pour l'upload
@@ -131,14 +144,12 @@ const OrderDetailPage = () => {
     try {
       // Uploader le document via orderService
       await orderService.uploadDocument(orderId, uploadFile);
-      // Réinitialiser l'état d'upload
       setUploadFile(null);
       setUploadProgress(0);
-      // Message de succès
       alert('Document uploadé avec succès !');
-      // Recharger les détails de la commande
       const response = await orderService.getOrderById(orderId);
-      setOrder(response.data || response);
+      const o = response.data?.data || response.data;
+      if (o?._id) setOrder(o);
     } catch (err) {
       console.error('❌ Erreur lors de l\'upload:', err);
       setUploadError('Erreur lors de l\'upload du document. Réessayez.');
@@ -307,6 +318,41 @@ const OrderDetailPage = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* Code de déverrouillage automatique (via fournisseur) */}
+      {order?.providerReplay && (
+        <div className="bg-green-50 dark:bg-green-900/20 rounded-xl shadow-lg p-6 border border-green-300 dark:border-green-700">
+          <h2 className="text-xl font-bold text-green-900 dark:text-green-100 mb-4 flex items-center gap-2">
+            <Key className="w-5 h-5 text-green-600 dark:text-green-400" />
+            Code de déverrouillage
+          </h2>
+
+          <div className="bg-white dark:bg-gray-800 rounded-lg p-4 flex items-center justify-between gap-4">
+            <code className="text-lg font-mono font-bold text-green-700 dark:text-green-300 break-all flex-1 select-all">
+              {order.providerReplay}
+            </code>
+            <button
+              onClick={() => {
+                navigator.clipboard.writeText(order.providerReplay).catch(() => {});
+                setCopiedReplay(true);
+                setTimeout(() => setCopiedReplay(false), 2500);
+              }}
+              className="flex-shrink-0 p-2 rounded-lg bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/60 transition-colors"
+              title="Copier le code"
+            >
+              <Copy className="w-5 h-5" />
+            </button>
+          </div>
+
+          {copiedReplay && (
+            <p className="text-xs text-green-600 dark:text-green-400 mt-2 font-semibold">✅ Code copié !</p>
+          )}
+
+          <p className="text-sm text-green-700 dark:text-green-300 mt-3">
+            ✅ Code fourni automatiquement par notre partenaire de déverrouillage.
+          </p>
         </div>
       )}
 

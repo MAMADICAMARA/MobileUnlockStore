@@ -13,8 +13,8 @@ const { handleWebhook } = require('../controllers/paymentWebhookController');
 const { protect, admin } = require('../middleware/authMiddleware');
 
 // @route   POST /api/payments
-// @desc    Ajouter un paiement (ancien flux — conservé tel quel)
-router.post('/', protect, addPayment);
+// @desc    Ajouter un paiement (ancien flux — ADMIN UNIQUEMENT, F01 fix)
+router.post('/', protect, admin, addPayment);
 
 // @route   GET /api/payments/my-payments
 // @desc    Lister les paiements de l'utilisateur (ancien flux — conservé tel quel)

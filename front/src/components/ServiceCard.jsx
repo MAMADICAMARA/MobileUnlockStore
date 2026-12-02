@@ -1,33 +1,40 @@
 import { Smartphone, Key, Globe, Clock, Server, Shield, Wifi } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
+import { useCurrency } from '../hooks/useCurrency';
+import { localizeService } from '../utils/localizeService';
 
 const ServiceCard = ({ service, onClick }) => {
+  const { formatPrice } = useCurrency();
+  const { t, i18n } = useTranslation();
   if (!service) return null;
 
+  const lang     = i18n.language?.slice(0, 2) || 'fr';
   const category = service.category || service.type || 'default';
 
   const categoryLabels = {
     'IMEI':    'IMEI',
-    'Credit':  'Crédit',
-    'Rental':  'Location',
-    'Server':  'Serveur',
+    'Credit':  t('nav.serviceCredit'),
+    'Rental':  t('nav.serviceRental'),
+    'Server':  t('nav.serviceServer'),
     'Remote':  'Remote',
     'default': 'Service',
   };
 
   const typeConfig = {
-    'IMEI':    { color: 'from-blue-500 to-cyan-500',     icon: Smartphone, badge: 'bg-blue-100 text-blue-800',     border: 'border-blue-200' },
-    'Credit':  { color: 'from-green-500 to-emerald-500', icon: Key,        badge: 'bg-green-100 text-green-800',    border: 'border-green-200' },
-    'Rental':  { color: 'from-purple-500 to-pink-500',   icon: Globe,      badge: 'bg-purple-100 text-purple-800', border: 'border-purple-200' },
-    'Server':  { color: 'from-orange-500 to-amber-500',  icon: Server,     badge: 'bg-orange-100 text-orange-800', border: 'border-orange-200' },
-    'Remote':  { color: 'from-indigo-500 to-purple-500', icon: Wifi,       badge: 'bg-indigo-100 text-indigo-800', border: 'border-indigo-200' },
-    'default': { color: 'from-gray-500 to-slate-500',    icon: Shield,     badge: 'bg-gray-100 text-gray-800',     border: 'border-gray-200' },
+    'IMEI':    { color: 'from-cyan-500 to-blue-600',     icon: Smartphone, glow: '34,211,238',   badge: 'text-cyan-400 border-cyan-500/30 bg-cyan-500/10',         pill: 'bg-cyan-500 text-white' },
+    'Credit':  { color: 'from-emerald-500 to-green-600', icon: Key,        glow: '16,185,129',   badge: 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10', pill: 'bg-emerald-500 text-white' },
+    'Rental':  { color: 'from-violet-500 to-purple-600', icon: Globe,      glow: '139,92,246',   badge: 'text-violet-400 border-violet-500/30 bg-violet-500/10',   pill: 'bg-violet-500 text-white' },
+    'Server':  { color: 'from-orange-500 to-amber-500',  icon: Server,     glow: '249,115,22',   badge: 'text-orange-400 border-orange-500/30 bg-orange-500/10',   pill: 'bg-orange-500 text-white' },
+    'Remote':  { color: 'from-indigo-500 to-cyan-600',   icon: Wifi,       glow: '99,102,241',   badge: 'text-indigo-400 border-indigo-500/30 bg-indigo-500/10',   pill: 'bg-indigo-500 text-white' },
+    'default': { color: 'from-slate-500 to-slate-600',   icon: Shield,     glow: '100,116,139',  badge: 'text-slate-400 border-slate-500/30 bg-slate-500/10',      pill: 'bg-slate-600 text-white' },
   };
 
   const config       = typeConfig[category] || typeConfig.default;
   const Icon         = config.icon;
   const label        = categoryLabels[category] || 'Service';
-  const name         = service.name || 'Service sans nom';
-  const description  = service.description || 'Service professionnel et sécurisé.';
+  const { name: localName, description: localDesc } = localizeService(service, lang);
+  const name         = localName || t('common.loading');
+  const description  = localDesc || '';
   const price        = typeof service.price === 'number' ? service.price : 0;
   const deliveryTime = service.deliveryTime || '24h';
   const imageUrl     = service.imageUrl || null;
@@ -35,247 +42,118 @@ const ServiceCard = ({ service, onClick }) => {
   return (
     <div
       onClick={onClick}
-      className="group relative bg-white dark:bg-slate-800 rounded-xl md:rounded-2xl overflow-hidden shadow-md hover:shadow-2xl transition-all duration-500 cursor-pointer transform hover:-translate-y-1 md:hover:-translate-y-2 w-full h-full flex flex-col justify-between"
+      className="group relative bg-[#080f1e] border border-white/[0.07] rounded-2xl overflow-hidden cursor-pointer hover:border-white/20 hover:bg-[#0b1525] transition-all duration-300 w-full h-full flex flex-col"
     >
-      {/* Bandeau gradient haut */}
-      <div className={`absolute top-0 left-0 right-0 h-1 md:h-1.5 bg-gradient-to-r ${config.color} transform origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-500`} />
-
-      {/* Déco hover */}
-      <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none">
-        <div className={`absolute -top-8 -right-8 w-16 h-16 rounded-full bg-gradient-to-r ${config.color} blur-2xl opacity-20`} />
-        <div className={`absolute -bottom-8 -left-8 w-16 h-16 rounded-full bg-gradient-to-r ${config.color} blur-2xl opacity-20`} />
-      </div>
-
       {/* ============ VERSION MOBILE ============ */}
-      <div className="relative p-3 md:hidden flex flex-col h-full justify-between gap-2">
-        <div className="w-full">
-          <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-1 group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-blue-600 group-hover:to-purple-600 transition-all duration-300 whitespace-normal break-words">
-            {name}
-          </h3>
-          <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed whitespace-normal break-words">
-            {description}
-          </p>
+      <div className="md:hidden flex flex-col h-full">
+        {/* Full-width image with illumination at top */}
+        <div className="relative w-full overflow-hidden rounded-t-2xl bg-[#060d1a]" style={{ aspectRatio: '16/9' }}>
+          {/* Radial glow — category colour, emanates from behind the image */}
+          <div
+            className="absolute inset-0 opacity-70"
+            style={{ background: `radial-gradient(ellipse at 50% 55%, rgba(${config.glow}, 0.55) 0%, rgba(${config.glow}, 0.12) 55%, transparent 75%)` }}
+          />
+          {/* Bottom fade so name reads cleanly below */}
+          <div className="absolute inset-0 bg-gradient-to-t from-[#080f1e] via-transparent to-transparent" style={{ opacity: 0.5 }} />
+
+          {/* Fallback icon — visible when no image or image fails */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <Icon className="w-14 h-14 text-white opacity-40" />
+          </div>
+
+          {imageUrl && (
+            <img
+              src={imageUrl}
+              alt={name}
+              className="absolute inset-0 w-full h-full object-contain p-4"
+              onError={e => { e.currentTarget.style.display = 'none'; }}
+            />
+          )}
+
+          {/* Category badge */}
+          <span className={`absolute top-2.5 left-2.5 text-xs font-semibold px-2.5 py-0.5 rounded-full border backdrop-blur-sm ${config.badge}`}>
+            {label}
+          </span>
         </div>
 
-        {/* ✅ Prix + délai en jaune sur mobile */}
-        <div className="flex items-center justify-between pt-2 border-t border-gray-50 dark:border-gray-700/50 mt-auto">
-          <div>
-            <span className="text-xs text-black dark:text-yellow-400 font-medium block">Prix</span>
-            <span className="font-bold text-sm text-yellow-600 dark:text-yellow-400">
-              {price.toFixed(0)} <span className="text-xs text-green-600 dark:text-green-400  font-normal">FG</span>
+        {/* Name + price / delay row */}
+        <div className="flex flex-col flex-1 px-3 pt-2.5 pb-3 gap-2">
+          <h3 className="text-sm font-bold text-white leading-snug break-words">
+            {name}
+          </h3>
+          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06] mt-auto">
+            <span className={`font-bold text-sm px-2.5 py-1 rounded-lg ${config.pill}`}>
+              {formatPrice(price)}
             </span>
-          </div>
-          <div className="text-right">
-            <span className="text-xs text-black dark:text-yellow-400 font-medium block">Délai</span>
-            <span className="text-xs text-yellow-600 dark:text-yellow-400 font-semibold flex items-center gap-1 justify-end">
-              <Clock className="w-4 h-4 text-gray-900"/>
-              {deliveryTime}
-            </span>
+            <div className="flex items-center gap-1.5 text-slate-400">
+              <Clock className="w-3.5 h-3.5" />
+              <span className="text-xs font-medium">{deliveryTime}</span>
+            </div>
           </div>
         </div>
       </div>
 
       {/* ============ VERSION DESKTOP ============ */}
-      <div className="relative p-5 hidden md:flex flex-col h-full justify-between gap-4">
-        <div className="w-full">
-          <div className="flex items-start justify-between mb-4">
-            <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${config.color} p-0.5 shadow-md group-hover:scale-110 transition-transform duration-300 overflow-hidden`}>
-              <div className="w-full h-full rounded-xl bg-white dark:bg-slate-800 flex items-center justify-center overflow-hidden">
-                {imageUrl ? (
-                  <img
-                    src={imageUrl}
-                    alt={name}
-                    className="w-full h-full object-cover rounded-xl hidden md:block"
-                  />
-                ) : null}
+      <div className="hidden md:flex flex-col h-full">
+        {/* Main row: image left + text right */}
+        <div className="flex gap-3.5 p-4 flex-1">
+          {/* Image with glow behind it */}
+          <div className="relative flex-shrink-0" style={{ width: 84, height: 84 }}>
+            {/* Soft aura */}
+            <div
+              className="absolute rounded-2xl opacity-60 blur-2xl"
+              style={{
+                inset: '-12px',
+                background: `radial-gradient(circle, rgba(${config.glow}, 0.65) 0%, transparent 70%)`,
+              }}
+            />
+            {/* Image container */}
+            <div className="relative w-full h-full rounded-xl overflow-hidden border border-white/10 bg-[#0d1b33] group-hover:border-white/20 transition-colors duration-300">
+              {/* Fallback icon */}
+              <div className={`absolute inset-0 flex items-center justify-center bg-gradient-to-br ${config.color} opacity-75`}>
+                <Icon className="w-9 h-9 text-white" />
               </div>
+              {imageUrl && (
+                <img
+                  src={imageUrl}
+                  alt={name}
+                  className="absolute inset-0 w-full h-full object-contain p-1.5"
+                  onError={e => { e.currentTarget.style.display = 'none'; }}
+                />
+              )}
             </div>
-            <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${config.badge} border ${config.border}`}>
-              {label}
-            </span>
           </div>
 
-          <div className="w-full">
-            <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2 leading-tight group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-blue-600 group-hover:to-purple-600 transition-all duration-300 whitespace-normal break-words">
-              {name}
-            </h3>
-            <p className="text-gray-500 dark:text-gray-400 text-sm leading-relaxed whitespace-normal break-words">
+          {/* Text: name + description + category badge */}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-start justify-between gap-2 mb-1.5">
+              <h3 className="text-sm font-bold text-white leading-snug break-words flex-1 group-hover:text-cyan-200 transition-colors duration-300">
+                {name}
+              </h3>
+              <span className={`flex-shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full border ${config.badge}`}>
+                {label}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 leading-relaxed break-words line-clamp-3">
               {description}
             </p>
           </div>
         </div>
 
-        {/* Prix + délai Desktop — inchangé */}
-        <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700 mt-auto w-full">
-          <div className="flex items-center gap-2">
-            <div className="flex items-center justify-center w-7 h-7 rounded-full bg-green-100 dark:bg-green-900/30">
-              <span className="text-green-600 dark:text-green-400 font-bold text-xs">FG</span>
-            </div>
-            <div>
-              <span className="text-xs text-yellow-400">Prix</span>
-              <div className="flex items-baseline gap-0.5">
-                <span className="font-bold text-lg text-gray-900 dark:text-white">{price.toFixed(0)}</span>
-                <span className="text-xs text-gray-400">FG</span>
-              </div>
-            </div>
+        {/* Bottom bar: delivery ·····  price pill */}
+        <div className="flex items-center px-4 py-2.5 border-t border-white/[0.05] gap-3 bg-white/[0.02]">
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            <Clock className="w-3.5 h-3.5 text-slate-500" />
+            <span className="text-xs font-semibold text-slate-400">{deliveryTime}</span>
           </div>
-          <div className="flex items-center gap-2">
-            <div className="flex items-center justify-center w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30">
-              <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-            </div>
-            <div className="text-right">
-              <span className="text-xs text-yellow-400">Délai</span>
-              <p className="font-semibold text-sm text-gray-900 dark:text-white">{deliveryTime}</p>
-            </div>
-          </div>
+          <div className="flex-1 border-t border-dashed border-white/[0.1]" />
+          <span className={`flex-shrink-0 font-bold text-sm px-3 py-1 rounded-lg ${config.pill}`}>
+            {formatPrice(price)}
+          </span>
         </div>
-
-        <div className={`absolute inset-0 bg-gradient-to-r ${config.color} opacity-0 group-hover:opacity-5 transition-opacity duration-500 pointer-events-none`} />
       </div>
     </div>
   );
 };
 
 export default ServiceCard;
-
-// import { Smartphone, Key, Globe, Clock, Server, Shield, Wifi } from 'lucide-react';
-
-// const ServiceCard = ({ service, onClick }) => {
-//   if (!service) return null;
-
-//   const category = service.category || service.type || 'default';
-
-//   const categoryLabels = {
-//     'IMEI':    'IMEI',
-//     'Credit':  'Crédit',
-//     'Rental':  'Location',
-//     'Server':  'Serveur',
-//     'Remote':  'Remote',
-//     'default': 'Service',
-//   };
-
-//   const typeConfig = {
-//     'IMEI':    { color: 'from-blue-500 to-cyan-500',     icon: Smartphone, badge: 'bg-blue-100 text-blue-800',     border: 'border-blue-200' },
-//     'Credit':  { color: 'from-green-500 to-emerald-500', icon: Key,        badge: 'bg-green-100 text-green-800',    border: 'border-green-200' },
-//     'Rental':  { color: 'from-purple-500 to-pink-500',   icon: Globe,      badge: 'bg-purple-100 text-purple-800', border: 'border-purple-200' },
-//     'Server':  { color: 'from-orange-500 to-amber-500',  icon: Server,     badge: 'bg-orange-100 text-orange-800', border: 'border-orange-200' },
-//     'Remote':  { color: 'from-indigo-500 to-purple-500', icon: Wifi,       badge: 'bg-indigo-100 text-indigo-800', border: 'border-indigo-200' },
-//     'default': { color: 'from-gray-500 to-slate-500',    icon: Shield,     badge: 'bg-gray-100 text-gray-800',     border: 'border-gray-200' },
-//   };
-
-//   const config       = typeConfig[category] || typeConfig.default;
-//   const Icon         = config.icon;
-//   const label        = categoryLabels[category] || 'Service';
-//   const name         = service.name || 'Service sans nom';
-//   const description  = service.description || 'Service professionnel et sécurisé.';
-//   const price        = typeof service.price === 'number' ? service.price : 0;
-//   const deliveryTime = service.deliveryTime || '24h';
-//   const imageUrl     = service.imageUrl || null;
-
-//   return (
-//     <div
-//       onClick={onClick}
-//       className="group relative bg-white dark:bg-slate-800 rounded-xl md:rounded-2xl overflow-hidden shadow-md hover:shadow-2xl transition-all duration-500 cursor-pointer transform hover:-translate-y-1 md:hover:-translate-y-2 w-full h-full flex flex-col justify-between"
-//     >
-//       {/* Bandeau gradient haut */}
-//       <div className={`absolute top-0 left-0 right-0 h-1 md:h-1.5 bg-gradient-to-r ${config.color} transform origin-left scale-x-0 group-hover:scale-x-100 transition-transform duration-500`} />
-
-//       {/* Déco hover */}
-//       <div className="absolute inset-0 opacity-0 group-hover:opacity-100 transition-opacity duration-500 pointer-events-none">
-//         <div className={`absolute -top-8 -right-8 w-16 h-16 rounded-full bg-gradient-to-r ${config.color} blur-2xl opacity-20`} />
-//         <div className={`absolute -bottom-8 -left-8 w-16 h-16 rounded-full bg-gradient-to-r ${config.color} blur-2xl opacity-20`} />
-//       </div>
-
-//       {/* ============ VERSION MOBILE ============ */}
-//       <div className="relative p-3 md:hidden flex flex-col h-full justify-between gap-2">
-//         <div className="w-full">
-//           {/* Titre : jamais coupé */}
-//           <h3 className="text-sm font-bold text-gray-900 dark:text-white mb-1 group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-blue-600 group-hover:to-purple-600 transition-all duration-300 whitespace-normal break-words">
-//             {name}
-//           </h3>
-//           {/* Description : jamais coupée */}
-//           <p className="text-xs text-gray-500 dark:text-gray-400 leading-relaxed whitespace-normal break-words">
-//             {description}
-//           </p>
-//         </div>
-
-//         {/* Prix + délai bas de carte mobile */}
-//         <div className="flex items-center justify-between pt-2 border-t border-gray-50 dark:border-gray-700/50 mt-auto">
-//           <span className="font-bold text-sm text-gray-900 dark:text-white">
-//             {price.toFixed(2)} <span className="text-xs font-normal text-gray-400">FG</span>
-//           </span>
-//           <span className="text-xs text-gray-500 dark:text-gray-400 flex items-center gap-1">
-//             <Clock className="w-3 h-3" />
-//             {deliveryTime}
-//           </span>
-//         </div>
-//       </div>
-
-//       {/* ============ VERSION DESKTOP ============ */}
-//       <div className="relative p-5 hidden md:flex flex-col h-full justify-between gap-4">
-//         <div className="w-full">
-//           {/* En-tête : icône OU image (uniquement sur desktop) */}
-//           <div className="flex items-start justify-between mb-4">
-//             <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${config.color} p-0.5 shadow-md group-hover:scale-110 transition-transform duration-300 overflow-hidden`}>
-//               <div className="w-full h-full rounded-xl bg-white dark:bg-slate-800 flex items-center justify-center overflow-hidden">
-//                 {imageUrl ? (
-//                   // Afficher l'image uniquement sur desktop
-//                   <img
-//                     src={imageUrl}
-//                     alt={name}
-//                     className="w-full h-full object-cover rounded-xl hidden md:block"
-//                   />
-//                 ) : null}
-//                 {/* L'icône apparaît toujours sur mobile, et sur desktop si PAS d'image */}
-              
-//               </div>
-//             </div>
-//             <span className={`text-xs font-semibold px-2.5 py-1 rounded-full ${config.badge} border ${config.border}`}>
-//               {label}
-//             </span>
-//           </div>
-
-//           {/* Titre et description : jamais coupés, s'étendent sur plusieurs lignes */}
-//           <div className="w-full">
-//             <h3 className="text-lg font-bold text-gray-900 dark:text-white mb-2 leading-tight group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-blue-600 group-hover:to-purple-600 transition-all duration-300 whitespace-normal break-words">
-//               {name}
-//             </h3>
-//             <p className="text-gray-500 dark:text-gray-400 text-sm leading-relaxed whitespace-normal break-words">
-//               {description}
-//             </p>
-//           </div>
-//         </div>
-
-//         {/* Prix + délai bas de carte Desktop */}
-//         <div className="flex items-center justify-between p-2.5 bg-gray-50 dark:bg-gray-700/50 rounded-xl border border-gray-100 dark:border-gray-700 mt-auto w-full">
-//           <div className="flex items-center gap-2">
-//             <div className="flex items-center justify-center w-7 h-7 rounded-full bg-green-100 dark:bg-green-900/30">
-//               <span className="text-green-600 dark:text-green-400 font-bold text-xs">FG</span>
-//             </div>
-//             <div>
-//               <span className="text-xs text-yellow-400">Prix</span>
-//               <div className="flex items-baseline gap-0.5">
-//                 <span className="font-bold text-lg text-gray-900 dark:text-white">{price.toFixed(2)}</span>
-//                 <span className="text-xs text-gray-400">FG</span>
-//               </div>
-//             </div>
-//           </div>
-//           <div className="flex items-center gap-2">
-//             <div className="flex items-center justify-center w-7 h-7 rounded-full bg-blue-100 dark:bg-blue-900/30">
-//               <Clock className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
-//             </div>
-//             <div className="text-right">
-//               <span className="text-xs text-yellow-400">Délai</span>
-//               <p className="font-semibold text-sm text-gray-900 dark:text-white">{deliveryTime}</p>
-//             </div>
-//           </div>
-//         </div>
-
-//         {/* Overlay hover */}
-//         <div className={`absolute inset-0 bg-gradient-to-r ${config.color} opacity-0 group-hover:opacity-5 transition-opacity duration-500 pointer-events-none`} />
-//       </div>
-//     </div>
-//   );
-// };
-
-// export default ServiceCard;

@@ -11,7 +11,12 @@ const OrderSchema = new mongoose.Schema({
   serviceId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Service',
-    required: true,
+    default: null,
+  },
+  catalogItemId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'ProviderCatalogItem',
+    default: null,
   },
   serviceDetails: {
     name: String,
@@ -49,6 +54,34 @@ const OrderSchema = new mongoose.Schema({
   nextRetryAt: { type: Date, default: null },
 
   sentToProviderAt: { type: Date, default: null },
+
+  // ─── Moteur fournisseur (services/providerEngine) ─────────────────────────
+  // Cycle de vie : voir services/providers/core/states.js (ENGINE_STATE).
+  // null = commande non confiée au moteur (traitement manuel ou ancien flux).
+  providerState: {
+    type: String,
+    enum: [null, 'queued', 'placing', 'retry_wait', 'unknown', 'submitted', 'processing',
+      'unavailable', 'success', 'rejected', 'not_placed', 'manual'],
+    default: null,
+  },
+  // Référence envoyée au fournisseur (reference_id / CLIENT_REFERENCE), enregistrée AVANT l'envoi.
+  providerReferenceId: { type: String, default: null },
+  providerAttempt:     { type: Number, default: 0 },
+  providerProductId:   { type: String, default: null }, // code produit fournisseur au moment de la commande
+  providerOrderUuid:   { type: String, default: null }, // identifiant de suivi (Dhru order_uuid, Classic REFERENCEID)
+  providerAmount:      { type: Number, default: null }, // montant facturé par le fournisseur
+  providerCurrency:    { type: String, default: null },
+  providerReplay:      { type: String, default: null }, // résultat livré (texte en clair)
+  providerWorkflow:    { type: String, enum: [null, 'polling', 'callback'], default: null },
+  providerSentAt:       { type: Date, default: null },
+  providerLastPolledAt: { type: Date, default: null },
+  providerNextActionAt: { type: Date, default: null },
+  providerLockedUntil:  { type: Date, default: null },
+  providerPlacementErrors:  { type: Number, default: 0 }, // essais « jamais partis » consommés
+  providerPollCount:        { type: Number, default: 0 },
+  providerUnavailableCount: { type: Number, default: 0 },
+  providerTerminalAt:   { type: Date, default: null },
+  providerLastError:    { type: String, default: null },
   // ────────────────────────────────────────────────────────────────────────
 
   userSubmittedData: {
@@ -86,6 +119,12 @@ const OrderSchema = new mongoose.Schema({
     index: true,
   },
 
+  // F08 : clé d'idempotence envoyée par le front — empêche la double soumission
+  idempotencyKey: {
+    type: String,
+    default: null,
+  },
+
   adminNotes: {
     type: String,
     default: '',
@@ -109,6 +148,18 @@ const OrderSchema = new mongoose.Schema({
 OrderSchema.index({ userId: 1, createdAt: -1 });
 OrderSchema.index({ status: 1, createdAt: -1 });
 OrderSchema.index({ 'serviceDetails.category': 1, status: 1 });
+// Moteur fournisseur : file des actions dues, recherche par identifiant fournisseur, référence unique.
+OrderSchema.index({ providerState: 1, providerNextActionAt: 1 });
+OrderSchema.index({ providerId: 1, providerOrderUuid: 1 });
+OrderSchema.index(
+  { providerReferenceId: 1 },
+  { unique: true, partialFilterExpression: { providerReferenceId: { $type: 'string' } } },
+);
+// F08 : index unique partiel sur (idempotencyKey, userId) — rejette les doubles soumissions par client
+OrderSchema.index(
+  { idempotencyKey: 1, userId: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } },
+);
 
 // ─── Middleware dates ─────────────────────────────────────────────────────────
 OrderSchema.pre('save', function(next) {
@@ -138,135 +189,3 @@ OrderSchema.virtual('formattedUserData').get(function() {
 
 const Order = mongoose.model('Order', OrderSchema);
 module.exports = Order;
-
-// // back/models/Order.js
-// const mongoose = require('mongoose');
-
-// const OrderSchema = new mongoose.Schema({
-//   userId: {
-//     type: mongoose.Schema.Types.ObjectId,
-//     ref: 'User',
-//     required: true,
-//     index: true,
-//   },
-//   serviceId: {
-//     type: mongoose.Schema.Types.ObjectId,
-//     ref: 'Service',
-//     required: true,
-//   },
-//   serviceDetails: {
-//     name: String,
-//     price: Number,
-//     category: {
-//       type: String,
-//       enum: ['IMEI', 'Server', 'Rental', 'License'],
-//       required: true,
-//       index: true,
-//     }
-//   },
-
-//   // ✅ Statut — version commitée + statuts français + Remboursé
-//   status: {
-//     type: String,
-//     enum: [
-//       'en cours', 'En cours', 'Terminé', 'Annulé', 'Remboursé',
-//       'pending', 'processing', 'completed',
-//     ],
-//     default: 'en cours',
-//     index: true,
-//   },
-
-//   userSubmittedData: {
-//     type: Map,
-//     of: mongoose.Schema.Types.Mixed,
-//     default: {},
-//   },
-
-//   // ✅ Métadonnées — version commitée exacte (tableau d'objets avec sous-schéma)
-//   userSubmittedDataMetadata: {
-//     type: [{
-//       name:  String,
-//       label: String,
-//       type:  String,
-//     }],
-//     default: [],
-//   },
-
-//   deliveryData: {
-//     type: Map,
-//     of: mongoose.Schema.Types.Mixed,
-//     default: {},
-//   },
-
-//   amount: {
-//     type: Number,
-//     required: true,
-//   },
-
-//   // ✅ Quantité ajoutée pour les licences
-//   quantity: {
-//     type: Number,
-//     default: 1,
-//     min: 1,
-//   },
-
-//   transactionId: {
-//     type: String,
-//     unique: true,
-//     sparse: true,
-//     index: true,
-//   },
-
-//   adminNotes: {
-//     type: String,
-//     default: '',
-//   },
-
-//   // ✅ Remboursement
-//   refundReason: { type: String, default: '' },
-//   refundedAt:   Date,
-//   refundedBy: {
-//     type: mongoose.Schema.Types.ObjectId,
-//     ref: 'User',
-//   },
-
-//   processedAt: Date,
-//   completedAt: Date,
-
-// }, {
-//   timestamps: true,
-// });
-
-// // ─── Index ────────────────────────────────────────────────────────────────────
-// OrderSchema.index({ userId: 1, createdAt: -1 });
-// OrderSchema.index({ status: 1, createdAt: -1 });
-// OrderSchema.index({ 'serviceDetails.category': 1, status: 1 });
-
-// // ─── Middleware dates ─────────────────────────────────────────────────────────
-// OrderSchema.pre('save', function(next) {
-//   if (this.isModified('status')) {
-//     if (['En cours', 'processing'].includes(this.status) && !this.processedAt) {
-//       this.processedAt = new Date();
-//     }
-//     if (['Terminé', 'completed'].includes(this.status) && !this.completedAt) {
-//       this.completedAt = new Date();
-//     }
-//     if (this.status === 'Remboursé' && !this.refundedAt) {
-//       this.refundedAt = new Date();
-//     }
-//   }
-//   next();
-// });
-
-// // ─── Virtual ─────────────────────────────────────────────────────────────────
-// OrderSchema.virtual('formattedUserData').get(function() {
-//   if (!this.userSubmittedData || !this.userSubmittedDataMetadata) return [];
-//   return this.userSubmittedDataMetadata.map(meta => ({
-//     label: meta.label,
-//     value: this.userSubmittedData.get(meta.name) || '',
-//     type:  meta.type,
-//   }));
-// });
-
-// const Order = mongoose.model('Order', OrderSchema);
-// module.exports = Order;

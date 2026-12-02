@@ -1,0 +1,666 @@
+CAHIER DES CHARGES ET CONCEPTION MERISE
+Migration de MobileUnlockStore vers PostgreSQL
+
+Version : 1.0
+Date : 17 novembre 2026
+Statut : document de conception, aucune migration exécutée
+
+======================================================================
+1. OBJET ET PERIMETRE
+======================================================================
+
+Ce document analyse la structure actuellement décrite par les modèles
+Mongoose du backend et propose une cible relationnelle PostgreSQL destinée
+à prendre en charge les paiements en ligne, les commandes automatisées,
+les reprises fournisseurs et leur audit.
+
+Le travail suit les étapes MERISE :
+1. Cahier des charges et analyse de l’existant.
+2. Recensement des données et règles de gestion.
+3. Modèle conceptuel des données (MCD).
+4. Normalisation et choix de représentation.
+5. Modèle logique relationnel (MLD) PostgreSQL proposé.
+6. Principes de migration et critères de recette.
+
+Le périmètre comprend : comptes et rôles, portefeuille, services et champs
+dynamiques, fournisseurs et associations fournisseur-service, commandes,
+tentatives d’automatisation, paiements et webhooks, tickets de support,
+licences, notifications et paramètres système.
+
+Ce document ne modifie aucun code, ne crée aucune base et ne lance aucune
+migration. Le MLD est une proposition à valider avant toute implémentation.
+L’analyse s’appuie sur les modèles et les flux backend consultés ; elle ne
+remplace pas un inventaire des données réellement présentes en production.
+
+======================================================================
+2. CAHIER DES CHARGES
+======================================================================
+
+2.1 Objectifs métier
+- Conserver les comptes, le catalogue, les commandes et les historiques.
+- Enregistrer chaque paiement avec une référence interne unique et un état.
+- Créditer le portefeuille une seule fois malgré les webhooks répétés.
+- Tracer chaque débit, crédit, remboursement et ajustement du portefeuille.
+- Envoyer une commande à un fournisseur, suivre ses réponses et reprendre
+  les échecs sans perdre les tentatives précédentes.
+- Conserver les données de formulaire et de livraison dont les champs
+  varient selon le service, sans sacrifier les contraintes relationnelles.
+- Permettre l’audit financier, technique et opérationnel.
+- Protéger les mots de passe, secrets de paiement et secrets fournisseurs.
+
+2.2 Acteurs et responsabilités
+- Client : consulte les services, commande, recharge son portefeuille,
+  consulte ses paiements, notifications et tickets.
+- Administrateur : gère services, fournisseurs, paiements, commandes,
+  remboursements, utilisateurs et paramètres globaux.
+- Employé : rôle présent dans le modèle utilisateur ; périmètre exact des
+  autorisations à confirmer avant migration.
+- Fournisseur de service : API externe qui reçoit une commande, renvoie un
+  statut et éventuellement des données de livraison.
+- Prestataire de paiement : API externe qui initie et confirme une recharge.
+- Tâches automatisées : polling et reprises différées de commandes.
+
+2.3 Exigences fonctionnelles
+F01. Un utilisateur possède une adresse e-mail unique, un rôle et un état
+     actif/inactif.
+F02. Un utilisateur possède un portefeuille dans une devise déterminée.
+F03. Un service porte un prix courant, une catégorie, un état et zéro ou
+     plusieurs champs de saisie configurables.
+F04. Une commande référence son client et son service, conserve le prix et
+     le nom au moment de l’achat, sa quantité, son montant, son statut et
+     ses dates de traitement.
+F05. Une commande peut être traitée manuellement ou liée à un fournisseur.
+F06. Les tentatives fournisseur sont historisées avec résultat, erreur et
+     dates ; les relances ne remplacent pas les tentatives antérieures.
+F07. Une transaction de paiement porte une référence interne unique, un
+     prestataire éventuellement externe, les montants demandés/facturés/
+     crédités, la devise, les frais et son statut.
+F08. Une confirmation de paiement est idempotente : une transaction ne
+     produit au plus qu’un mouvement de crédit.
+F09. Toute opération sur le portefeuille est atomique et réconciliable.
+F10. Les événements webhook reçus peuvent être conservés et dédupliqués.
+F11. Les tickets possèdent des messages distincts et ordonnés.
+F12. Les notifications appartiennent à un utilisateur.
+F13. Les paramètres globaux sont explicitement singleton.
+F14. Les données de formulaire variables sont conservées sous forme de
+     paires typées/JSONB, tandis que leurs définitions restent normalisées.
+
+2.4 Exigences non fonctionnelles
+- Intégrité référentielle par clés étrangères et contraintes SQL.
+- Transactions PostgreSQL pour les écritures financières et la création
+  d’une commande avec débit correspondant.
+- Index sur clés étrangères, références d’idempotence, statuts et dates de
+  traitement utilisés par les tâches planifiées.
+- Montants en NUMERIC, jamais en FLOAT/REAL.
+- Horodatages en TIMESTAMPTZ stockés en UTC.
+- Secrets chiffrés avec gestion de clés hors base (KMS ou secret manager) ;
+  ne jamais stocker de clés en clair dans JSONB ni les inclure dans les
+  exports de migration.
+- Conservation d’une correspondance entre identifiants MongoDB historiques
+  et nouveaux identifiants PostgreSQL.
+
+======================================================================
+3. ANALYSE DE L’EXISTANT
+======================================================================
+
+La persistance active est décrite par des schémas Mongoose/MongoDB. Les
+références « ref » sont des références applicatives ; elles ne garantissent
+pas à elles seules l’intégrité d’une clé étrangère dans MongoDB.
+
+3.1 Entités constatées
+- User : identité, rôle, mot de passe haché, solde, état, code employé et
+  paramètres 2FA.
+- Service : catalogue, prix, catégorie, champs requis, métadonnées et limites
+  de quantité.
+- Order : commande, instantané du service, données client/livraison, montant,
+  statut, fournisseur, erreurs/reprises et dates.
+- Provider : configuration de l’API fournisseur, authentification, mapping
+  des champs/statuts, polling et politique de reprise.
+- ProviderService : association entre un service et un fournisseur, avec
+  code externe, priorité et état.
+- PaymentProvider : prestataire de paiement, clés chiffrées, limites,
+  configuration, méthodes, montants rapides et statistiques.
+- PaymentTransaction : transaction de paiement automatique et détails de
+  confirmation/webhook.
+- Payment : ancien flux de paiement simulé/historique, distinct du flux
+  automatique dans le code actuel.
+- PaymentSettings : réglage singleton du paiement automatique et des frais.
+- Ticket : ticket utilisateur contenant actuellement une liste embarquée
+  de messages.
+- License : licence affectée à un utilisateur.
+- Notification : message destiné à un utilisateur.
+- SystemSettings : réglage singleton du mode maintenance.
+
+3.2 Constats et points à arbitrer
+- User.balance est mis à jour directement. Il n’existe pas de journal
+  exhaustif des mouvements dans les modèles consultés.
+- PaymentTransaction possède internalRef unique, credited et creditedAt ;
+  un journal indépendant des événements webhook n’est pas défini.
+- Order conserve plusieurs objets imbriqués et Map de valeurs dynamiques.
+  Le nom/prix/catégorie recopiés dans serviceDetails sont des instantanés
+  utiles et doivent être préservés.
+- Les informations de tentative fournisseur sont actuellement regroupées
+  sur Order ; plusieurs tentatives successives écraseraient l’historique.
+- Les messages de Ticket sont embarqués ; ils doivent devenir des lignes
+  indépendantes pour la recherche, l’ordre et la modération.
+- Les configurations des prestataires et les secrets sont imbriqués. La
+  cible sépare données descriptives, paramètres opérationnels et secrets.
+- Les rôles connus sont client, admin et utilisateur-employer. Aucun modèle
+  Role autonome n’a été trouvé dans le dossier des modèles ; les permissions
+  fines de l’employé restent à préciser.
+- Le modèle Service utilise le booléen active ; le flux de création de
+  commande consulté teste isActive. Ce décalage doit être résolu avant ou
+  pendant la migration et validé par les règles métier.
+- Le modèle Service contient minQuantity/maxQuantity ; le chemin de commande
+  consulté doit être vérifié pour confirmer leur application côté serveur.
+- La commande débite le solde avant sa création puis compense en cas d’échec.
+  Une transaction PostgreSQL doit rendre débit, écriture de journal et
+  création de commande atomiques.
+- Les statuts contiennent des variantes de casse/langue. Une nomenclature
+  canonique et une table d’historique des statuts sont nécessaires.
+- Les montants sont exprimés notamment en GNF, mais certaines intégrations
+  utilisent une devise prestataire et des conversions. Chaque montant doit
+  avoir une devise explicite et une règle d’arrondi documentée.
+
+======================================================================
+4. REGLES DE GESTION ET ASSOCIATIONS
+======================================================================
+
+RG01. Une adresse e-mail est unique après normalisation (espaces supprimés,
+      casse normalisée selon la règle applicative retenue).
+RG02. Chaque utilisateur a exactement un rôle dans la cible initiale,
+      conformément au champ role actuel ; une évolution multi-rôle devra
+      utiliser une association utilisateur-rôle.
+RG03. Un utilisateur possède zéro ou un compte portefeuille ; un compte
+      portefeuille appartient à un seul utilisateur.
+RG04. Un utilisateur passe zéro ou plusieurs commandes ; une commande
+      appartient à un seul utilisateur et concerne un seul service.
+RG05. Le prix et le nom du service sont figés dans la commande à l’achat ;
+      la modification future du catalogue ne réécrit pas l’historique.
+RG06. Un service a zéro ou plusieurs définitions de champs. Chaque définition
+      est propre à un service et identifiée par son nom dans ce service.
+RG07. Un service est associé à zéro ou plusieurs fournisseurs et un
+      fournisseur à zéro ou plusieurs services. ProviderService matérialise
+      l’association et impose l’unicité du couple service/fournisseur.
+RG08. Une commande peut avoir zéro ou plusieurs tentatives fournisseur ;
+      chaque tentative concerne une seule commande et un seul fournisseur.
+RG09. Une commande a zéro ou plusieurs changements de statut, ordonnés dans
+      le temps ; chaque changement est attribuable à un acteur ou au système.
+RG10. Un utilisateur initie zéro ou plusieurs transactions de paiement ;
+      chaque transaction est rattachée à un seul utilisateur.
+RG11. Une transaction automatique concerne un prestataire de paiement ; une
+      transaction historique/simulée peut ne pas en avoir.
+RG12. Une transaction de paiement confirmée crée au plus une écriture de
+      crédit de portefeuille. Un événement reçu en double ne crédite pas.
+RG13. Une commande payée par portefeuille crée un débit. Un remboursement
+      crée une écriture inverse, sans effacer le débit initial.
+RG14. Un webhook appartient à un prestataire et peut être associé à une
+      transaction après résolution de sa référence.
+RG15. Un utilisateur ouvre zéro ou plusieurs tickets ; un ticket contient
+      zéro ou plusieurs messages, chacun avec un auteur utilisateur.
+RG16. Une licence appartient à un utilisateur ; elle peut être associée à
+      une commande si cette provenance existe dans les données métier.
+RG17. Une notification appartient à un seul utilisateur.
+RG18. Les réglages système et paiement sont des enregistrements singleton
+      avec une clé contrôlée à « global ».
+
+======================================================================
+5. MODELE CONCEPTUEL DES DONNEES (MCD)
+======================================================================
+
+Notation : (min,max) indique le nombre minimum et maximum de participations.
+
+ROLE (0,n) —— attribué à —— (1,1) UTILISATEUR
+UTILISATEUR (0,1) —— possède —— (1,1) COMPTE_PORTEFEUILLE
+UTILISATEUR (0,n) —— passe —— (1,1) COMMANDE
+SERVICE (0,n) —— concerne —— (1,1) COMMANDE
+SERVICE (0,n) —— définit —— (1,1) CHAMP_SERVICE
+CHAMP_SERVICE (0,n) —— propose —— (1,1) OPTION_CHAMP
+SERVICE (0,n) —— est traité par —— (0,n) FOURNISSEUR
+                         association : SERVICE_FOURNISSEUR
+COMMANDE (0,n) —— déclenche —— (1,1) TENTATIVE_FOURNISSEUR
+FOURNISSEUR (0,n) —— reçoit —— (1,1) TENTATIVE_FOURNISSEUR
+COMMANDE (0,n) —— possède —— (1,1) HISTORIQUE_STATUT_COMMANDE
+UTILISATEUR (0,n) —— initie —— (1,1) TRANSACTION_PAIEMENT
+PRESTATAIRE_PAIEMENT (0,n) —— traite —— (0,1) TRANSACTION_PAIEMENT
+TRANSACTION_PAIEMENT (0,1) —— produit —— (0,1) MOUVEMENT_PORTEFEUILLE
+COMMANDE (0,n) —— produit —— (0,1) MOUVEMENT_PORTEFEUILLE
+PRESTATAIRE_PAIEMENT (0,n) —— reçoit —— (1,1) EVENEMENT_WEBHOOK
+UTILISATEUR (0,n) —— ouvre —— (1,1) TICKET
+TICKET (0,n) —— contient —— (1,1) MESSAGE_TICKET
+UTILISATEUR (0,n) —— rédige —— (1,1) MESSAGE_TICKET
+UTILISATEUR (0,n) —— possède —— (1,1) LICENCE
+UTILISATEUR (0,n) —— reçoit —— (1,1) NOTIFICATION
+
+Les associations « produit » matérialisent l’origine du mouvement financier.
+La règle d’intégrité impose une seule origine financière par écriture
+(paiement, commande ou ajustement administratif). Les cardinalités exactes
+des licences par commande, des employés et des remboursements doivent être
+confirmées avec les règles métier avant réalisation.
+
+======================================================================
+6. NORMALISATION ET AFFINAGE
+======================================================================
+
+6.1 Première forme normale (1FN)
+- Une colonne relationnelle contient une valeur atomique, pas une liste de
+  messages, de champs de formulaire, de méthodes de paiement ou de délais.
+- Ticket.messages devient ticket_messages.
+- Service.fieldsRequired devient service_fields ; les options deviennent
+  service_field_options.
+- Provider.fieldMapping, statusMapping et retryDelays deviennent des tables
+  enfants dédiées.
+- Les valeurs libres saisies/livrées restent des lignes clé-valeur dans
+  order_input_values et order_delivery_values ; une valeur réellement
+  structurée peut être JSONB dans une colonne unique.
+
+6.2 Deuxième forme normale (2FN)
+- Chaque table enfant a une clé primaire propre (UUID) ; les contraintes
+  composites sont explicites, par exemple UNIQUE(service_id, field_name),
+  UNIQUE(service_id, provider_id) et UNIQUE(ticket_id, message_sequence).
+- Aucun attribut descriptif dépend seulement d’une partie d’une clé
+  composite. Les noms de services, rôles ou prestataires ne sont pas copiés
+  dans les tables de liaison.
+
+6.3 Troisième forme normale (3FN)
+- Un attribut non-clé dépend de la clé, de toute la clé et de rien d’autre.
+- Les profils et secrets de prestataires sont séparés des tables de liaison
+  et des commandes.
+- Les messages de tickets, les champs de service, les événements webhook,
+  les mouvements et les tentatives sont des entités autonomes.
+- Les instantanés de commande (nom, catégorie, prix unitaire au moment de
+  l’achat) sont une exception volontaire : ils préservent l’historique et
+  ne sont pas des duplications accidentelles du catalogue courant.
+- Les soldes agrégés/statistiques ne sont pas la source de vérité. Le journal
+  des mouvements est la source de vérité ; un solde matérialisé/cache est
+  maintenu dans une transaction et vérifiable par rapprochement.
+
+6.4 Usage maîtrisé de JSONB
+JSONB est conservé pour les contenus réellement variables ou externes :
+réponses brutes de prestataires, payloads webhook, valeurs de formulaire et
+configuration complémentaire propre à un prestataire. Les colonnes
+interrogées, contraintes, indexées ou utilisées dans des jointures doivent
+être des colonnes typées. Aucune clé secrète ne doit être enfouie dans un
+JSONB générique.
+
+======================================================================
+7. MODELE LOGIQUE RELATIONNEL (MLD) PROPOSE
+======================================================================
+
+Convention : PK = clé primaire ; FK = clé étrangère ; UQ = unicité ; NN =
+NOT NULL. Les identifiants proposés sont UUID (générés côté serveur ou par
+gen_random_uuid()). Les montants sont NUMERIC(20,6), les dates TIMESTAMPTZ,
+les charges externes JSONB. Les noms de colonnes sont en snake_case.
+
+7.1 Identité et portefeuille
+
+ROLES(
+  role_code PK, label NN, created_at, updated_at
+)
+Valeurs initiales : client, admin, utilisateur-employer.
+
+USERS(
+  user_id PK, role_code FK->ROLES.role_code NN, full_name NN,
+  email NN UQ, password_hash NN, employee_code UQ NULL,
+  is_active NN, is_maintenance_allowed NN,
+  two_factor_secret_encrypted NULL, two_factor_enabled NN,
+  created_at NN, updated_at NN
+)
+Règle sécurité : password_hash contient un hash approprié, jamais le mot
+de passe ; le secret 2FA est chiffré.
+
+WALLET_ACCOUNTS(
+  wallet_id PK, user_id FK->USERS.user_id NN UQ,
+  currency_code NN, cached_balance NUMERIC(20,6) NN DEFAULT 0,
+  created_at NN, updated_at NN
+)
+
+WALLET_ENTRIES(
+  wallet_entry_id PK, wallet_id FK->WALLET_ACCOUNTS.wallet_id NN,
+  entry_type NN, amount NUMERIC(20,6) NN CHECK(amount > 0),
+  direction NN CHECK(direction IN ('credit','debit')),
+  currency_code NN, payment_transaction_id FK->PAYMENT_TRANSACTIONS NULL,
+  order_id FK->ORDERS NULL, actor_user_id FK->USERS NULL,
+  description NULL, created_at NN
+)
+Contraintes : chaque écriture a une seule origine (paiement, commande ou
+ajustement autorisé) ; unicité d’un crédit par transaction et d’un débit/
+remboursement par commande et type. Les entrées ne sont jamais modifiées ni
+supprimées ; correction par écriture compensatoire.
+
+7.2 Catalogue de services
+
+SERVICES(
+  service_id PK, name NN UQ, description NN, unit_price NUMERIC(20,6) NN,
+  currency_code NN, category_code NN, delivery_time NULL, image_url NULL,
+  instructions NULL, is_active NN, min_quantity NN DEFAULT 1,
+  max_quantity NN DEFAULT 0, metadata JSONB NN DEFAULT '{}',
+  created_at NN, updated_at NN
+)
+CHECK(unit_price >= 0), CHECK(min_quantity >= 1), CHECK(max_quantity >= 0).
+max_quantity=0 signifie illimité si cette convention est confirmée.
+
+SERVICE_FIELDS(
+  service_field_id PK, service_id FK->SERVICES NN, field_name NN,
+  label NN, field_type NN, is_required NN, placeholder NULL,
+  validation_rule NULL, help_text NULL, default_value JSONB NULL,
+  display_order NN, UNIQUE(service_id, field_name)
+)
+
+SERVICE_FIELD_OPTIONS(
+  option_id PK, service_field_id FK->SERVICE_FIELDS NN, option_value NN,
+  display_order NN, UNIQUE(service_field_id, option_value)
+)
+
+7.3 Fournisseurs et automatisation de commande
+
+PROVIDERS(
+  provider_id PK, name NN, slug NN UQ, description NULL, logo_url NULL,
+  is_active NN, created_at NN, updated_at NN
+)
+
+PROVIDER_CONFIGS(
+  provider_id PK/FK->PROVIDERS, base_url NN, auth_type NN,
+  encrypted_api_key NN, auth_header NULL, request_format NN,
+  http_method NN, order_endpoint NN, status_endpoint NULL,
+  environment NN, tracking_mode NN, encrypted_webhook_secret NULL,
+  polling_interval_minutes NN, status_field NN, order_id_field NN,
+  result_field NN, max_retries NN, auto_refund_on_failure NN,
+  updated_at NN
+)
+Les champs variables supplémentaires peuvent être JSONB après validation,
+mais pas les secrets non chiffrés.
+
+PROVIDER_RETRY_DELAYS(
+  provider_id FK->PROVIDERS, attempt_number, delay_seconds NN,
+  PK(provider_id, attempt_number)
+)
+
+PROVIDER_FIELD_MAPPINGS(
+  mapping_id PK, provider_id FK->PROVIDERS NN, site_field NN,
+  provider_field NN, is_required NN, default_value NULL,
+  UNIQUE(provider_id, site_field)
+)
+
+PROVIDER_STATUS_MAPPINGS(
+  status_mapping_id PK, provider_id FK->PROVIDERS NN,
+  provider_status NN, internal_order_status NN,
+  UNIQUE(provider_id, provider_status)
+)
+
+SERVICE_PROVIDERS(
+  service_provider_id PK, service_id FK->SERVICES NN,
+  provider_id FK->PROVIDERS NN, provider_service_code NN,
+  is_primary NN, is_backup NN, priority NN, is_active NN,
+  created_at NN, updated_at NN,
+  UNIQUE(service_id, provider_id)
+)
+
+ORDERS(
+  order_id PK, user_id FK->USERS NN, service_id FK->SERVICES NN,
+  service_name_snapshot NN, category_snapshot NN,
+  unit_price_snapshot NUMERIC(20,6) NN, currency_code NN,
+  quantity INTEGER NN, amount NUMERIC(20,6) NN,
+  status_code NN, transaction_ref NULL UQ,
+  admin_notes NULL, refund_reason NULL, refunded_at NULL,
+  refunded_by FK->USERS NULL, processed_at NULL, completed_at NULL,
+  created_at NN, updated_at NN,
+  CHECK(quantity >= 1), CHECK(amount >= 0)
+)
+
+ORDER_INPUT_VALUES(
+  input_value_id PK, order_id FK->ORDERS NN, field_name NN,
+  label_snapshot NULL, field_type_snapshot NULL, value JSONB NULL,
+  UNIQUE(order_id, field_name)
+)
+
+ORDER_DELIVERY_VALUES(
+  delivery_value_id PK, order_id FK->ORDERS NN, field_name NN,
+  value JSONB NULL, created_at NN, UNIQUE(order_id, field_name)
+)
+
+PROVIDER_ATTEMPTS(
+  provider_attempt_id PK, order_id FK->ORDERS NN,
+  provider_id FK->PROVIDERS NN, attempt_number NN,
+  provider_order_id NULL, provider_status NULL, request_payload JSONB NULL,
+  response_payload JSONB NULL, error_message NULL, started_at NN,
+  completed_at NULL, next_retry_at NULL,
+  UNIQUE(order_id, attempt_number)
+)
+Les payloads doivent être expurgés des secrets d’authentification.
+
+ORDER_STATUS_HISTORY(
+  status_history_id PK, order_id FK->ORDERS NN, status_code NN,
+  changed_by FK->USERS NULL, source NN, note NULL, changed_at NN
+)
+Utiliser des statuts internes canoniques et migrer les anciennes variantes
+par une table de correspondance documentée.
+
+7.4 Paiements et événements externes
+
+PAYMENT_PROVIDERS(
+  payment_provider_id PK, name NN, slug NN UQ, provider_type NN,
+  logo_url NULL, is_active NN, environment NN,
+  min_amount NUMERIC(20,6) NN, max_amount NUMERIC(20,6) NN,
+  currency_code NN, exchange_rate_to_provider NUMERIC(20,8) NN,
+  return_url NULL, cancel_url NULL, extra_config JSONB NN DEFAULT '{}',
+  total_transactions BIGINT NN DEFAULT 0,
+  total_amount NUMERIC(20,6) NN DEFAULT 0, success_rate NUMERIC(7,4) NULL,
+  created_at NN, updated_at NN
+)
+
+PAYMENT_PROVIDER_SECRETS(
+  payment_provider_id PK/FK->PAYMENT_PROVIDERS,
+  encrypted_key_1 NULL, encrypted_key_2 NULL, encrypted_key_3 NULL,
+  encrypted_key_4 NULL, encrypted_webhook_secret NULL, updated_at NN
+)
+
+PAYMENT_PROVIDER_METHODS(
+  payment_provider_id FK->PAYMENT_PROVIDERS, method_code,
+  PK(payment_provider_id, method_code)
+)
+
+PAYMENT_QUICK_AMOUNTS(
+  payment_provider_id FK->PAYMENT_PROVIDERS, display_order,
+  amount NUMERIC(20,6) NN, PK(payment_provider_id, display_order)
+)
+
+PAYMENT_TRANSACTIONS(
+  payment_transaction_id PK, user_id FK->USERS NN,
+  payment_provider_id FK->PAYMENT_PROVIDERS NULL,
+  payment_mode NN, internal_ref NN UQ, provider_ref NULL,
+  provider_order_id NULL, status_code NN,
+  amount_requested NUMERIC(20,6) NN, amount_charged NUMERIC(20,6) NN,
+  amount_credited NUMERIC(20,6) NN, amount_in_provider_currency NULL,
+  currency_code NN, fee_amount NUMERIC(20,6) NN DEFAULT 0,
+  fee_type NULL, fee_percentage NUMERIC(9,6) NULL,
+  fee_fixed_amount NUMERIC(20,6) NULL, payment_url NULL,
+  credited_at NULL, created_at NN, updated_at NN
+)
+Une ancienne ligne Payment simulée devient une transaction de mode legacy,
+avec la référence historique conservée dans la table de correspondance.
+
+PAYMENT_WEBHOOK_EVENTS(
+  webhook_event_id PK, payment_provider_id FK->PAYMENT_PROVIDERS NN,
+  payment_transaction_id FK->PAYMENT_TRANSACTIONS NULL,
+  external_event_id NULL, internal_ref NULL, payload JSONB NN,
+  signature_verified NULL, processing_status NN, received_at NN,
+  processed_at NULL, error_message NULL,
+  UNIQUE(payment_provider_id, external_event_id) quand external_event_id
+  est disponible
+)
+
+PAYMENT_SETTINGS(
+  settings_key PK CHECK(settings_key='global'),
+  automatic_payment_enabled NN, fees_enabled NN, fee_type NN,
+  fee_percentage NUMERIC(9,6) NN, fee_fixed_amount NUMERIC(20,6) NN,
+  applied_to NN, display_to_client NN,
+  updated_by FK->USERS NULL, created_at NN, updated_at NN
+)
+
+7.5 Support, licences, notifications et configuration système
+
+TICKETS(
+  ticket_id PK, user_id FK->USERS NN, subject NN, status_code NN,
+  last_update_at NN, created_at NN, updated_at NN
+)
+
+TICKET_MESSAGES(
+  ticket_message_id PK, ticket_id FK->TICKETS NN,
+  sender_user_id FK->USERS NN, content NN, created_at NN,
+  message_sequence NN, UNIQUE(ticket_id, message_sequence)
+)
+Le rôle de l’auteur se déduit de USERS.role_code ; si l’historique exige le
+rôle au moment de l’envoi, ajouter sender_role_snapshot.
+
+LICENSES(
+  license_id PK, user_id FK->USERS NN, order_id FK->ORDERS NULL,
+  product_name NN, license_key_encrypted NN UQ, expiry_at NN,
+  created_at NN, updated_at NN
+)
+Le chiffrement et la possibilité d’afficher/restituer les clés doivent être
+confirmés ; ne pas journaliser une clé en clair.
+
+NOTIFICATIONS(
+  notification_id PK, user_id FK->USERS NN, title NN, message NN,
+  notification_type NN, is_read NN DEFAULT false, created_at NN
+)
+
+SYSTEM_SETTINGS(
+  settings_key PK CHECK(settings_key='global'), maintenance_mode NN,
+  maintenance_message NN, maintenance_activated_at NULL,
+  maintenance_activated_by FK->USERS NULL, created_at NN, updated_at NN
+)
+
+MIGRATION_ID_MAP(
+  source_collection NN, source_id NN, target_table NN, target_id UUID NN,
+  migrated_at NN, PK(source_collection, source_id),
+  UQ(target_table, target_id)
+)
+Table technique temporaire ou conservée pour tracer les correspondances
+ObjectId -> UUID et faciliter la réconciliation.
+
+======================================================================
+8. TRANSACTIONS ET AUTOMATISATION CIBLES
+======================================================================
+
+8.1 Confirmation d’un paiement
+1. Enregistrer l’événement webhook avec identifiant externe et payload
+   expurgé/contrôlé.
+2. Vérifier signature, prestataire, référence et montant/devise attendus.
+3. Dans une transaction SQL : verrouiller la transaction de paiement,
+   contrôler qu’elle est encore pending, la passer à completed, créer une
+   seule écriture wallet credit et actualiser le solde cache.
+4. Marquer l’événement traité dans la même transaction.
+5. Les doublons sont reconnus par les contraintes uniques et n’entraînent
+   aucun crédit supplémentaire.
+
+8.2 Création d’une commande
+1. Valider service actif, quantité, champs requis et limites de quantité.
+2. Calculer le prix côté serveur, figer prix/catégorie/nom et devise.
+3. Dans une transaction SQL : vérifier/verrouiller le portefeuille, créer
+   la commande, créer l’écriture de débit, actualiser le solde cache et
+   enregistrer l’état initial.
+4. Après commit, publier une tâche d’envoi fournisseur via une outbox
+   transactionnelle ou un mécanisme durable équivalent.
+5. Stocker chaque tentative et chaque transition de statut séparément.
+6. Un échec final crée une écriture de remboursement compensatoire ; aucun
+   mouvement financier antérieur n’est supprimé.
+
+======================================================================
+9. INDEX ET CONTRAINTES RECOMMANDES
+======================================================================
+
+- UQ users(email), UQ users(employee_code) avec null autorisé,
+  UQ services(name), UQ providers(slug), UQ payment_providers(slug).
+- Index orders(user_id, created_at DESC), orders(status_code, created_at),
+  orders(service_id), provider_attempts(next_retry_at) pour les lignes à
+  reprendre, payment_transactions(user_id, created_at DESC),
+  payment_transactions(status_code, created_at),
+  payment_transactions(internal_ref), notifications(user_id, is_read,
+  created_at DESC), tickets(user_id, status_code).
+- Clés étrangères explicites ; choisir RESTRICT pour les données financières
+  et historiques, éviter les suppressions en cascade non maîtrisées.
+- CHECK sur montants positifs/non négatifs, quantités, valeurs enum/code,
+  devise et statut selon les nomenclatures validées.
+- Index GIN JSONB uniquement sur les payloads effectivement interrogés.
+- Contraintes de déduplication pour webhooks, tentatives et écritures de
+  portefeuille.
+
+======================================================================
+10. STRATEGIE DE MIGRATION ET RECETTE
+======================================================================
+
+Etape A — inventaire : extraire compteurs, collections, valeurs de statuts,
+champs manquants, doublons, références orphelines, devises et soldes.
+Etape B — arbitrage : valider cardinalités, rôle employé, statuts canoniques,
+origine des licences, comportement d’annulation/remboursement et devise.
+Etape C — préparation : créer schéma PostgreSQL, contraintes et tables de
+correspondance ; choisir politique d’identifiants et gestion des secrets.
+Etape D — transformation : normaliser dates/valeurs, convertir ObjectId,
+mapper statuts, décomposer tableaux imbriqués et conserver payloads bruts
+strictement nécessaires avec secrets retirés.
+Etape E — chargement : migrer d’abord rôles/utilisateurs/services/providers,
+puis configurations/liaisons, transactions, commandes, mouvements, messages,
+notifications, licences et paramètres.
+Etape F — rapprochement : comparer volumes et sommes par collection, soldes
+recalculés depuis le journal, transactions créditées, commandes et statuts,
+relations et échantillons de payloads.
+Etape G — répétition et bascule : réaliser une répétition complète, geler ou
+répliquer les écritures lors de la bascule, définir un retour arrière et ne
+basculer qu’après validation des critères ci-dessous.
+
+Critères de recette minimaux
+- Chaque ancien identifiant migré possède une correspondance déterministe.
+- Aucune référence obligatoire n’est orpheline.
+- Le solde de chaque utilisateur est égal au solde initial rapproché des
+  mouvements migrés, avec écarts explicitement expliqués.
+- Les transactions complétées ne créent qu’un crédit chacune ; rejouer un
+  webhook ne modifie pas le solde.
+- Toute commande conserve son instantané service/prix/montant et ses données.
+- Un cycle commande automatique couvre succès, attente, échec temporaire,
+  reprise, échec final et remboursement.
+- Les tentatives, transitions, webhooks et tickets sont consultables dans
+  leur ordre temporel.
+- Aucun secret en clair n’apparaît en base, journal, export ou PDF.
+- Les plans d’exécution des recherches de reprise et historiques sont
+  vérifiés sur un volume représentatif.
+
+======================================================================
+11. DECISIONS A OBTENIR AVANT IMPLEMENTATION
+======================================================================
+
+1. Devise du portefeuille : GNF uniquement ou plusieurs devises ?
+2. Les rôles employés doivent-ils avoir des permissions distinctes ?
+3. Les commandes peuvent-elles être routées vers plusieurs fournisseurs
+   simultanément ou un fournisseur primaire/backup est-il choisi ?
+4. Les licences sont-elles toujours issues d’une commande ?
+5. Quel délai et quelle politique de conservation s’appliquent aux payloads
+   de paiement, données de saisie, données de livraison et erreurs ?
+6. Les clés de licence/données de livraison doivent-elles être chiffrées
+   au repos avec accès restreint ?
+7. Les anciennes lignes Payment simulées restent-elles visibles dans
+   l’historique unifié des transactions ? Proposition : oui, avec mode legacy.
+8. Les noms et valeurs de statuts historiques doivent-ils être conservés
+   textuellement en plus du statut canonique ? Proposition : conserver le
+   statut d’origine dans la table de correspondance/audit pendant migration.
+9. Quelle politique d’arrondi et de conversion s’applique par prestataire ?
+10. Quelle stratégie de bascule et fenêtre d’indisponibilité sont acceptables ?
+
+======================================================================
+12. CONCLUSION
+======================================================================
+
+La cible relationnelle sépare les entités stables et jointes par clés
+étrangères, les lignes répétables (messages, champs, mappings, tentatives),
+les écritures financières immuables et les charges externes variables.
+Cette séparation répond mieux aux besoins d’automatisation, d’idempotence,
+d’audit et de réconciliation que la transposition directe des documents
+MongoDB.
+
+Le schéma présenté est un MLD de conception, pas un script SQL prêt à
+exécuter. Les décisions de la section 11, l’inspection des données réelles
+et une répétition de migration sont obligatoires avant la création du schéma
+de production.
+
+Fin du document.
