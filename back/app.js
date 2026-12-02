@@ -147,6 +147,7 @@ app.use((req, res) => {
 
 // ─── Gestionnaire d'erreurs global ───────────────────────────────────────────
 app.use((err, req, res, next) => {
+  // F12 fix : corps JSON invalide — body-parser émet un 400 sans status
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ success: false, message: 'Corps de requête JSON invalide.' });
   }

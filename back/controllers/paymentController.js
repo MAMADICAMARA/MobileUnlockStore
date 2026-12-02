@@ -211,7 +211,7 @@ exports.verifyPaymentStatus = async (req, res) => {
         const { confirmAndCredit } = require('../utils/paymentHelpers');
         const { status } = await service.checkStatus({ transaction, provider, apiKeys });
         if (status !== 'pending') {
-          await confirmAndCredit({ internalRef: transaction.internalRef, providerStatus: status, rawResponse: { source: 'status-check' } });
+          await confirmAndCredit({ internalRef: transaction.internalRef, providerStatus: status, rawResponse: { source: 'status-check' }, providerId: provider._id });
         }
       } catch (err) {
         console.warn('[PAYMENT] Vérification statut échouée (non bloquant):', err.message);
@@ -234,6 +234,7 @@ exports.getMyTransactions = async (req, res) => {
   try {
     const transactions = await PaymentTransaction.find({ userId: req.user._id })
       .populate('providerId', 'name slug type logoUrl')
+      .select('-webhookData -providerResponse')
       .sort({ createdAt: -1 });
     res.json({ success: true, data: transactions });
   } catch (error) {

@@ -65,7 +65,9 @@ const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse, prov
   if (!transaction) return 'not_found';
 
   // F02 fix : vérifier que la transaction appartient bien au provider qui envoie le webhook
-  if (providerId && transaction.providerId?.toString() !== providerId.toString()) {
+  if (providerId && transaction.providerId &&
+      transaction.providerId.toString() !== providerId.toString()) {
+    console.warn(`[SECURITY] confirmAndCredit: provider mismatch pour ${internalRef}`);
     return 'not_found';
   }
 
