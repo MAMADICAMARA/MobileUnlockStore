@@ -8,6 +8,7 @@ import {
   ArrowLeftRight // 🛠️ Ajout de l'icône pour le remboursement
 } from 'lucide-react';
 import adminService from '../../services/adminService';
+import PCBProgressBar from '../../components/PCBProgressBar';
 
 const formatDate = (d) => d ? new Intl.DateTimeFormat('fr-FR', {
   day: '2-digit', month: '2-digit', year: 'numeric',
@@ -229,6 +230,12 @@ const AdminOrderDetailsPage = () => {
           <InfoBox icon={Tag}      label="Catégorie"  value={order.serviceDetails?.category || service.category || 'N/A'} />
         </div>
       </div>
+
+      {/* ── Progression PCB — toujours affiché ── */}
+      <PCBProgressBar
+        providerState={order.providerState}
+        status={order.status}
+      />
 
       {/* ── Informations du client ── */}
       <div className="bg-white dark:bg-slate-800 rounded-xl shadow-lg p-4 sm:p-6 border border-gray-100 dark:border-gray-700">

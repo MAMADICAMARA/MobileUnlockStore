@@ -1,294 +1,292 @@
 // src/pages/auth/RegisterPage.jsx
 import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { FiUser, FiMail, FiLock, FiCheckCircle, FiArrowRight, FiEye, FiEyeOff } from 'react-icons/fi';
-import { HiOutlineSparkles } from 'react-icons/hi';
+import { Eye, EyeOff, UserPlus, Smartphone, User, Mail, Lock, CheckCircle2, Phone, Globe, ArrowLeft } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import authService from '../../services/authService';
-import Header from '../../components/Header';
-import Footer from '../../components/Footer';
 import { useNotification } from '../../context/NotificationContext';
+import CountrySelector from '../../components/ui/CountrySelector';
 
-/**
- * Page d'inscription pour les nouveaux utilisateurs.
- */
 const RegisterPage = () => {
   const navigate = useNavigate();
   const { showNotification } = useNotification();
+  const { t, i18n } = useTranslation();
 
-  // État pour les champs du formulaire
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  const [name, setName]                             = useState('');
+  const [email, setEmail]                           = useState('');
+  const [password, setPassword]                     = useState('');
+  const [confirmPassword, setConfirmPassword]       = useState('');
+  const [phone, setPhone]                           = useState('');
+  const [country, setCountry]                       = useState('');
+  const [language, setLanguage]                     = useState(i18n.language === 'en' ? 'en' : 'fr');
+  const [showPassword, setShowPassword]             = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [error, setError]                           = useState('');
+  const [success, setSuccess]                       = useState('');
+  const [loading, setLoading]                       = useState(false);
 
-  // État pour les erreurs, le succès et le chargement
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
-  const [loading, setLoading] = useState(false);
+  const validateEmail = (v) => /.+@.+\..+/.test(v);
+  const validatePassword = (v) => ({
+    length:    v.length >= 6,
+    uppercase: /[A-Z]/.test(v),
+    number:    /[0-9]/.test(v),
+    match:     v === confirmPassword && v !== '',
+  });
 
-  const validateEmail = (email) => /.+@.+\..+/.test(email);
-  const validatePassword = (password) => {
-    return {
-      length: password.length >= 6,
-      uppercase: /[A-Z]/.test(password),
-      number: /[0-9]/.test(password),
-      match: password === confirmPassword && password !== ''
-    };
-  };
-
-  /**
-   * Gère la soumission du formulaire d'inscription.
-   */
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setLoading(true);
 
     try {
-      if (!validateEmail(email)) {
-        throw new Error('Veuillez entrer un email valide.');
-      }
-      
-      const passwordValidation = validatePassword(password);
-      if (!passwordValidation.length || !passwordValidation.uppercase || !passwordValidation.number) {
-        throw new Error('Le mot de passe doit contenir au moins 6 caractères, une majuscule et un chiffre.');
-      }
-      
-      if (password !== confirmPassword) {
-        throw new Error('Les mots de passe ne correspondent pas.');
-      }
+      if (!validateEmail(email)) throw new Error(t('auth.invalidEmail'));
 
-      const response = await authService.register({ name, email, password });
+      const v = validatePassword(password);
+      if (!v.length || !v.uppercase || !v.number)
+        throw new Error(t('auth.weakPassword'));
 
-      // Version sans code : inscription directe + message succès
-      setSuccess('Inscription réussie ! Vous pouvez maintenant vous connecter.');
-      showNotification('success', 'Inscription réussie ! Vous pouvez maintenant vous connecter.');
-      
-      // Rediriger directement vers login après 2 secondes
-      setTimeout(() => {
-        navigate('/login');
-      }, 2000);
+      if (password !== confirmPassword)
+        throw new Error(t('auth.passwordMismatch'));
+
+      await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
+
+      setSuccess(t('auth.registerSuccess') + ' ! ' + t('auth.registerSuccessMsg'));
+      showNotification('success', t('auth.registerSuccess'));
+      setTimeout(() => navigate('/login'), 2000);
 
     } catch (err) {
-      const errorMessage = err.response?.data?.message || err.message || 'Erreur lors de l\'inscription.';
-      setError(errorMessage);
-      showNotification('error', errorMessage);
+      const msg = err.response?.data?.message || err.message || "Erreur lors de l'inscription.";
+      setError(msg);
+      showNotification('error', msg);
     } finally {
       setLoading(false);
     }
   };
 
   const passwordValidation = validatePassword(password);
+  const checks = [
+    { labelKey: 'auth.check6chars',    ok: passwordValidation.length },
+    { labelKey: 'auth.checkUppercase', ok: passwordValidation.uppercase },
+    { labelKey: 'auth.checkNumber',    ok: passwordValidation.number },
+  ];
 
   return (
-    <div className="flex flex-col min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900">
-      <Header />
-      <main className="flex-grow flex items-center justify-center py-12 px-4 relative overflow-hidden">
-        {/* Éléments décoratifs */}
-        <div className="absolute inset-0 overflow-hidden">
-          <div className="absolute -top-40 -right-40 w-80 h-80 bg-purple-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-blob"></div>
-          <div className="absolute -bottom-40 -left-40 w-80 h-80 bg-cyan-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-blob animation-delay-2000"></div>
-          <div className="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2 w-80 h-80 bg-pink-500 rounded-full mix-blend-multiply filter blur-3xl opacity-20 animate-blob animation-delay-4000"></div>
+    <div className="min-h-screen bg-slate-950 flex flex-col px-4 relative overflow-hidden">
+      {/* Orbes décoratifs */}
+      <div className="absolute top-1/4 -left-32 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+      <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-violet-500/10 rounded-full blur-3xl pointer-events-none" />
+
+      {/* Header minimal */}
+      <nav className="relative z-10 flex items-center justify-between py-5 max-w-6xl mx-auto w-full">
+        <Link to="/" className="flex items-center gap-2 group">
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-white/10 flex items-center justify-center shadow-[0_0_15px_-3px_rgba(34,211,238,0.3)]">
+            <Smartphone className="w-4 h-4 text-cyan-400" />
+          </div>
+          <span className="font-black text-lg text-white tracking-tight">
+            GSM<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">FACILE</span>
+          </span>
+        </Link>
+        <Link to="/" className="flex items-center gap-1.5 text-sm text-slate-400 hover:text-white transition-colors">
+          <ArrowLeft className="w-4 h-4" />
+          {t('common.backHome', 'Accueil')}
+        </Link>
+      </nav>
+
+      <div className="flex-1 flex items-center justify-center py-8">
+      <div className="w-full max-w-md relative">
+        {/* Logo */}
+        <div className="text-center mb-8">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-white/10 mb-5 shadow-[0_0_30px_-5px_rgba(34,211,238,0.3)]">
+            <Smartphone className="w-8 h-8 text-cyan-400" />
+          </div>
+          <h1 className="text-3xl font-black text-white tracking-tight">
+            GSM<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">FACILE</span>
+          </h1>
+          <p className="text-slate-400 text-sm mt-2">{t('auth.register')}</p>
         </div>
 
-        <div className="w-full max-w-md relative">
-          {/* Badge premium */}
-          <div className="absolute -top-4 left-1/2 transform -translate-x-1/2 z-10">
-            <div className="bg-gradient-to-r from-amber-400 to-pink-500 text-white px-4 py-1 rounded-full text-xs font-semibold flex items-center gap-1 shadow-lg">
-              <HiOutlineSparkles className="w-4 h-4" />
-              <span>NOUVEAU COMPTE</span>
-            </div>
+        {/* Carte principale */}
+        <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl">
+
+          {/* Badge */}
+          <div className="flex items-center justify-center mb-6">
+            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20">
+              <UserPlus className="w-3.5 h-3.5" /> {t('auth.newAccount')}
+            </span>
           </div>
 
-          {/* Carte principale */}
-          <div className="backdrop-blur-xl bg-white/10 rounded-2xl shadow-2xl border border-white/20 p-8 space-y-6">
-            {/* En-tête */}
-            <div className="text-center space-y-2">
-              <h1 className="text-4xl font-bold bg-gradient-to-r from-amber-400 via-pink-400 to-cyan-400 text-transparent bg-clip-text">
-                Rejoignez-nous
-              </h1>
-              <p className="text-sm text-white/70">
-                Créez votre compte et commencez l'aventure
-              </p>
+          {error && (
+            <div className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl px-4 py-3 text-sm mb-5">
+              {error}
+            </div>
+          )}
+
+          {success && (
+            <div className="bg-green-500/10 border border-green-500/20 text-green-400 rounded-xl px-4 py-3 text-sm mb-5 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              {success}
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-4">
+            {/* Nom */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">{t('auth.fullName')}</label>
+              <div className="relative group">
+                <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors pointer-events-none" />
+                <input
+                  type="text" value={name} onChange={e => setName(e.target.value)}
+                  placeholder="Jean Dupont" required disabled={loading || !!success}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 disabled:opacity-50 transition-all"
+                />
+              </div>
             </div>
 
-            {/* Message d'erreur */}
-            {error && (
-              <div className="relative p-4 bg-red-500/10 border border-red-500/20 rounded-xl overflow-hidden">
-                <div className="absolute inset-0 bg-gradient-to-r from-red-500/10 to-transparent"></div>
-                <p className="relative text-red-200 text-sm font-medium text-center">
-                  {error}
-                </p>
+            {/* Téléphone */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">{t('auth.phone')}</label>
+              <div className="relative group">
+                <Phone className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors pointer-events-none" />
+                <input
+                  type="tel" value={phone} onChange={e => setPhone(e.target.value)}
+                  placeholder="+33 6 12 34 56 78" disabled={loading || !!success}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 disabled:opacity-50 transition-all"
+                />
+              </div>
+            </div>
+
+            {/* Pays */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                <Globe className="inline w-3.5 h-3.5 mr-1 text-slate-400" />{t('auth.country')}
+              </label>
+              <CountrySelector
+                value={country}
+                onChange={setCountry}
+                placeholder={t('auth.searchCountry')}
+                lang={i18n.language === 'en' ? 'en' : 'fr'}
+              />
+            </div>
+
+            {/* Langue */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">{t('auth.language')}</label>
+              <div className="flex gap-2">
+                {[
+                  { code: 'fr', label: 'Français', flag: '🇫🇷' },
+                  { code: 'en', label: 'English',  flag: '🇬🇧' },
+                ].map(({ code, label, flag }) => (
+                  <button
+                    key={code}
+                    type="button"
+                    onClick={() => { setLanguage(code); i18n.changeLanguage(code); }}
+                    disabled={loading || !!success}
+                    className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-xl border text-sm font-medium transition-all ${
+                      language === code
+                        ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-400'
+                        : 'bg-white/5 border-white/10 text-slate-400 hover:border-white/20 hover:text-white'
+                    }`}
+                  >
+                    <span>{flag}</span> {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Email */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">{t('auth.email')}</label>
+              <div className="relative group">
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors pointer-events-none" />
+                <input
+                  type="email" value={email} onChange={e => setEmail(e.target.value)}
+                  placeholder="exemple@email.com" required disabled={loading || !!success}
+                  className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 disabled:opacity-50 transition-all"
+                />
+              </div>
+            </div>
+
+            {/* Mot de passe */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">{t('auth.password')}</label>
+              <div className="relative group">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors pointer-events-none" />
+                <input
+                  type={showPassword ? 'text' : 'password'} value={password}
+                  onChange={e => setPassword(e.target.value)}
+                  placeholder="••••••••" required disabled={loading || !!success}
+                  className="w-full pl-10 pr-12 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 disabled:opacity-50 transition-all"
+                />
+                <button type="button" onClick={() => setShowPassword(v => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors">
+                  {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Confirmer mot de passe */}
+            <div>
+              <label className="block text-sm font-medium text-slate-300 mb-1.5">{t('auth.confirmPassword')}</label>
+              <div className="relative group">
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-cyan-400 transition-colors pointer-events-none" />
+                <input
+                  type={showConfirmPassword ? 'text' : 'password'} value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••" required disabled={loading || !!success}
+                  className="w-full pl-10 pr-12 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 disabled:opacity-50 transition-all"
+                />
+                <button type="button" onClick={() => setShowConfirmPassword(v => !v)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors">
+                  {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Checklist mot de passe */}
+            {password && (
+              <div className="p-3 bg-white/3 rounded-xl border border-white/10 space-y-1.5">
+                <p className="text-xs text-slate-500 mb-2">{t('auth.passwordRequirements')}</p>
+                {checks.map(({ labelKey, ok }) => (
+                  <div key={labelKey} className="flex items-center gap-2">
+                    <span className={`w-1.5 h-1.5 rounded-full transition-colors ${ok ? 'bg-cyan-400' : 'bg-slate-600'}`} />
+                    <span className={`text-xs transition-colors ${ok ? 'text-cyan-400' : 'text-slate-500'}`}>{t(labelKey)}</span>
+                  </div>
+                ))}
               </div>
             )}
 
-            {/* Message de succès */}
-            {success && (
-              <div className="relative p-4 bg-green-500/10 border border-green-500/20 rounded-xl overflow-hidden">
-                <div className="absolute inset-0 bg-gradient-to-r from-green-500/10 to-transparent"></div>
-                <p className="relative text-green-200 text-sm font-medium text-center">
-                  {success}
-                </p>
-              </div>
-            )}
+            <button
+              type="submit" disabled={loading || !!success}
+              className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold text-base hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_25px_-5px_rgba(34,211,238,0.4)] hover:shadow-[0_0_35px_-5px_rgba(34,211,238,0.6)] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 mt-2"
+            >
+              {loading
+                ? <><span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" /> {t('auth.creating')}</>
+                : <><UserPlus className="w-5 h-5" /> {t('auth.registerBtn')}</>}
+            </button>
+          </form>
 
-            {/* Formulaire */}
-            <form onSubmit={handleSubmit} className="space-y-5">
-              <div className="space-y-4">
-                {/* Champ Nom */}
-                <div className="relative group">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <FiUser className="h-5 w-5 text-white/40 group-focus-within:text-cyan-400 transition-colors" />
-                  </div>
-                  <input
-                    id="name"
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Nom complet"
-                    required
-                    disabled={loading || success}
-                    className="block w-full pl-10 pr-3 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 disabled:opacity-50 transition-all duration-300"
-                  />
-                  <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-400 to-pink-400 opacity-0 group-focus-within:opacity-30 transition-opacity pointer-events-none blur-xl"></div>
-                </div>
-
-                {/* Champ Email */}
-                <div className="relative group">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <FiMail className="h-5 w-5 text-white/40 group-focus-within:text-cyan-400 transition-colors" />
-                  </div>
-                  <input
-                    id="email"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="exemple@email.com"
-                    required
-                    disabled={loading || success}
-                    className="block w-full pl-10 pr-3 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/40 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400 disabled:opacity-50 transition-all duration-300"
-                  />
-                  <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-cyan-400 to-pink-400 opacity-0 group-focus-within:opacity-30 transition-opacity pointer-events-none blur-xl"></div>
-                </div>
-
-                {/* Champ Mot de passe */}
-                <div className="relative group">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <FiLock className="h-5 w-5 text-white/40 group-focus-within:text-pink-400 transition-colors" />
-                  </div>
-                  <input
-                    id="password"
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Mot de passe"
-                    required
-                    disabled={loading || success}
-                    className="block w-full pl-10 pr-10 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/40 focus:outline-none focus:border-pink-400 focus:ring-1 focus:ring-pink-400 disabled:opacity-50 transition-all duration-300"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center"
-                  >
-                    {showPassword ? (
-                      <FiEyeOff className="h-5 w-5 text-white/40 hover:text-white/60 transition-colors" />
-                    ) : (
-                      <FiEye className="h-5 w-5 text-white/40 hover:text-white/60 transition-colors" />
-                    )}
-                  </button>
-                  <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-pink-400 to-amber-400 opacity-0 group-focus-within:opacity-30 transition-opacity pointer-events-none blur-xl"></div>
-                </div>
-
-                {/* Champ Confirmation */}
-                <div className="relative group">
-                  <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                    <FiCheckCircle className="h-5 w-5 text-white/40 group-focus-within:text-amber-400 transition-colors" />
-                  </div>
-                  <input
-                    id="confirm-password"
-                    type={showConfirmPassword ? "text" : "password"}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    placeholder="Confirmer le mot de passe"
-                    required
-                    disabled={loading || success}
-                    className="block w-full pl-10 pr-10 py-3 bg-white/5 border border-white/10 rounded-xl text-white placeholder-white/40 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400 disabled:opacity-50 transition-all duration-300"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    className="absolute inset-y-0 right-0 pr-3 flex items-center"
-                  >
-                    {showConfirmPassword ? (
-                      <FiEyeOff className="h-5 w-5 text-white/40 hover:text-white/60 transition-colors" />
-                    ) : (
-                      <FiEye className="h-5 w-5 text-white/40 hover:text-white/60 transition-colors" />
-                    )}
-                  </button>
-                  <div className="absolute inset-0 rounded-xl bg-gradient-to-r from-amber-400 to-cyan-400 opacity-0 group-focus-within:opacity-30 transition-opacity pointer-events-none blur-xl"></div>
-                </div>
-              </div>
-
-              {/* Validation du mot de passe */}
-              {password && (
-                <div className="space-y-2 p-3 bg-white/5 rounded-lg border border-white/10">
-                  <p className="text-xs text-white/60 mb-2">Le mot de passe doit contenir :</p>
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${passwordValidation.length ? 'bg-green-400' : 'bg-white/20'}`}></div>
-                    <span className={`text-xs ${passwordValidation.length ? 'text-green-400' : 'text-white/40'}`}>6 caractères minimum</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${passwordValidation.uppercase ? 'bg-green-400' : 'bg-white/20'}`}></div>
-                    <span className={`text-xs ${passwordValidation.uppercase ? 'text-green-400' : 'text-white/40'}`}>Une majuscule</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className={`w-2 h-2 rounded-full ${passwordValidation.number ? 'bg-green-400' : 'bg-white/20'}`}></div>
-                    <span className={`text-xs ${passwordValidation.number ? 'text-green-400' : 'text-white/40'}`}>Un chiffre</span>
-                  </div>
-                </div>
-              )}
-
-              {/* Bouton d'inscription */}
-              <button
-                type="submit"
-                disabled={loading || success}
-                className="relative w-full group overflow-hidden rounded-xl bg-gradient-to-r from-cyan-400 via-pink-400 to-amber-400 p-[2px] focus:outline-none focus:ring-2 focus:ring-cyan-400 focus:ring-offset-2 focus:ring-offset-slate-900 disabled:opacity-50"
-              >
-                <div className="relative flex items-center justify-center gap-2 px-6 py-3 font-semibold text-white bg-slate-900 rounded-xl group-hover:bg-opacity-90 transition-all duration-300">
-                  <span>{loading ? 'Création en cours...' : "S'inscrire"}</span>
-                  {!loading && !success && <FiArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />}
-                </div>
-              </button>
-            </form>
-
-            {/* Séparateur */}
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-white/10"></div>
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="px-4 bg-transparent text-white/40">ou</span>
-              </div>
+          <div className="relative my-6">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-white/10" />
             </div>
-
-            {/* Lien de connexion */}
-            <p className="text-center text-sm text-white/60">
-              Déjà un compte ?{' '}
-              <Link 
-                to="/login" 
-                className="font-medium text-white hover:text-cyan-400 transition-colors relative group"
-              >
-                Connectez-vous
-                <span className="absolute -bottom-0.5 left-0 w-0 h-0.5 bg-gradient-to-r from-cyan-400 to-pink-400 group-hover:w-full transition-all duration-300"></span>
-              </Link>
-            </p>
+            <div className="relative flex justify-center text-xs">
+              <span className="px-4 bg-transparent text-slate-500">{t('auth.or')}</span>
+            </div>
           </div>
+
+          <p className="text-center text-sm text-slate-400">
+            {t('auth.hasAccount')}{' '}
+            <Link to="/login" className="text-cyan-400 hover:text-cyan-300 transition-colors font-medium">
+              {t('auth.loginBtn')}
+            </Link>
+          </p>
         </div>
-      </main>
-      <Footer />
+
+        <p className="text-center text-xs text-slate-600 mt-6">
+          © {new Date().getFullYear()} GSMFACILE — {t('auth.secureService')}
+        </p>
+      </div>
+      </div>
     </div>
   );
 };

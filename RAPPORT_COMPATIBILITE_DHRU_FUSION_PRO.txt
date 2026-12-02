@@ -1,0 +1,1267 @@
+RAPPORT TECHNIQUE — COMPATIBILITÉ API DHru / FUSION PRO
+PROJET : MobileUnlockStore
+DATE : 20 novembre 2026
+STATUT : Analyse en lecture seule — aucune modification applicative
+SOURCE ANALYSÉE : Documentation Dhru Fusion Pro Reseller API fournie par l'utilisateur
+
+══════════════════════════════════════════════════════════════════════════════
+1. SYNTHÈSE EXÉCUTIVE
+══════════════════════════════════════════════════════════════════════════════
+
+L'API Dhru Fusion Pro est nettement plus compatible avec l'architecture fournisseur de MobileUnlockStore que l'API UnlockRapide Classic étudiée précédemment.
+
+Points communs facilitant l'intégration :
+
+- authentification Bearer compatible avec apiConfig.authType = bearer;
+- format JSON compatible avec l'architecture axios actuelle;
+- GET et POST disponibles;
+- catalogue par produits;
+- solde par compte;
+- identification unique d'une commande;
+- statut de commande consultable;
+- réponse structurée;
+- callback HTTPS optionnel;
+- commandes multiples possibles;
+- association déjà existante service local ↔ code fournisseur.
+
+Écarts bloquants actuels :
+
+- le corps POST /order n'est pas actuellement construit au format Dhru;
+- fieldMapping produit un objet plat alors que Dhru attend un tableau de produits;
+- Dhru attend fields sous forme de tableau d'objets, avec reference_id obligatoire;
+- le moteur lit directement data[statusField] au lieu de data.status ou data.data.status;
+- le polling lit providerOrderId comme si l'API renvoyait order_id directement;
+- aucun appel /account n'est effectué pour découvrir order_status;
+- aucun vérification du mode polling avant placement ou suivi;
+- aucun respect natif des limites 60 requêtes/60 secondes;
+- aucun support /order_query en lot;
+- aucun support bulk à 1000 IDs;
+- aucun webhook sécurisé sans signature générale;
+- aucun stockage des champs reference_id, order_uuid, capabilities, replay ou product_uuid;
+- aucun catalogue synchronisé;
+- aucun calcul de quantités positives avec limites produit;
+- aucun traitement différent des statuts unavailable, rejected et success;
+- aucun test account/products avant activation.
+
+Verdict : compatibilité conceptuelle 65 % à 75 %, compatibilité opérationnelle actuelle faible, intégration réalisable sans refonte majeure si un adaptateur Dhru dédié est ajouté.
+
+══════════════════════════════════════════════════════════════════════════════
+2. COMPATIBILITÉ ACTUELLE PAR MODULE
+══════════════════════════════════════════════════════════════════════════════
+
+2.1 Modèle Provider
+
+Compatible :
+
+- baseUrl pour https://WORKSPACE/api/reseller/v1;
+- authType bearer;
+- apiKey stockée chiffrée;
+- httpMethod POST ou GET;
+- orderEndpoint;
+- statusEndpoint;
+- mode polling, webhook ou both;
+- mapping de champs;
+- mapping de statuts;
+- config de retry;
+- remboursement automatique.
+
+Non compatible immédiatement :
+
+- apiKey représente une seule valeur API token;
+- aucune integrationType pour choisir dhru_fusion_pro;
+- aucun cache de capabilities;
+- aucun champ pour baseUrl/account/catalogue/status;
+- aucune distinction entre 60-second budget, 1000 IDs, 256 KiB, 8 MiB;
+- aucun mode feedback_url;
+- aucun champ pour polling capability version 1;
+- aucune définition de type de produit et limites;
+- aucun product_uuid.
+
+2.2 Modèle ProviderService
+
+Compatible :
+
+- association service local ↔ fournisseur;
+- fournisseur principal;
+- fournisseur de secours;
+- isActive;
+- priority;
+- providerServiceCode.
+
+Adaptations nécessaires :
+
+- providerServiceCode doit pouvoir contenir product_id numérique ou product_uuid;
+- l'interface doit distinguer l'identifiant produit numérique de l'identifiant UUID;
+- la sauvegarde doit conserver le type d'identifiant choisi;
+- un seul code fournisseur peut devenir insuffisant lorsqu'un produit accepte plusieurs champs dynamiques.
+
+2.3 Modèle Order
+
+Compatible :
+
+- providerId;
+- providerOrderId;
+- providerStatus;
+- providerResponse;
+- userSubmittedData;
+- deliveryData;
+- retryCount;
+- nextRetryAt;
+- sentToProviderAt;
+- notifications;
+- remboursement.
+
+Champs à ajouter :
+
+- providerReferenceId;
+- providerOrderUuid;
+- providerProductId;
+- providerProductUuid;
+- providerCurrency;
+- providerAmount;
+- providerReplay;
+- providerState;
+- providerPaymentStatus;
+- providerWorkflow;
+- providerFeedbackUrl;
+- providerPollingReady;
+- providerCapabilityVersion;
+- providerLastStatusAt;
+- providerStatusUnavailable;
+- providerTerminalStatusAt;
+- providerRequestPayloadHash;
+- providerInputHash;
+- providerAcceptedAt.
+
+2.4 providerService
+
+Compatible partiellement :
+
+- Bearer Authorization;
+- axios;
+- timeout configurable;
+- réponse et statut enregistrés;
+- notification;
+- retry;
+- remboursement;
+- mapping générique.
+
+Incompatible :
+
+- construction objet JSON plat;
+- manque structure top-level en tableau;
+- manque fields en tableau;
+- manque reference_id;
+- manque quantity;
+- manque feedback_url;
+- manque X-Dhru-Feedback-Mode;
+- manque extraction nested data;
+- aucune vérification HTTP/code/status;
+- aucune distinction placement unknown;
+- aucun acknowledgement après timeout;
+- aucune lecture account avant placement si polling requis;
+- aucune validation de champ produit;
+- aucune protection contre répétition du paid POST.
+
+2.5 pollingService
+
+Compatible partiellement :
+
+- recherche périodique des commandes;
+- lecture du provider actif;
+- intervalle configurable;
+- mise à jour du statut;
+- notification;
+- arrêt possible sur statut terminal local.
+
+Incompatible :
+
+- intervalle global initial de 300000 ms, trop lent pour une intégration adaptative mais compatible avec les exigences si raisonnablement augmenté;
+- GET direct à statusEndpoint au lieu de GET /order?order_uuid=;
+- absence POST /order_query pour lots;
+- absence discovery /account;
+- absence cache de capabilities;
+- absence vérification max_items;
+- absence budget 60 requêtes/60 secondes;
+- absence Retry-After;
+- absence gestion HTTP 503/429/413;
+- absence distinction unavailable;
+- absence arrêt sur success/rejected;
+- absence respect de la rétention terminale de sept jours.
+
+══════════════════════════════════════════════════════════════════════════════
+3. CONTRAT API DHRU/FUSION PRO
+══════════════════════════════════════════════════════════════════════════════
+
+3.1 Base URL
+
+https://YOUR-WORKSPACE-DOMAIN/api/reseller/v1
+
+Exemple de baseUrl local :
+
+https://unlockrapide.com/api/reseller/v1
+
+Cette adresse doit être le baseUrl complet du fournisseur. Les endpoints peuvent être concaténés comme :
+
+GET /account
+GET /products
+POST /order
+GET /order?order_uuid=...
+POST /order_query
+
+3.2 Authentification
+
+Headers communs :
+
+Authorization: Bearer API_TOKEN
+Accept: application/json
+
+Pour POST JSON :
+
+Content-Type: application/json
+
+La clé est différente d'une API key éventuelle. Il faut utiliser le token API généré sur la page API Access. Elle doit rester côté serveur.
+
+Le token est lié à :
+
+- une devise de wallet;
+- une liste d'IP autorisées;
+- une expiration;
+- les droits du compte API.
+
+3.3 Account
+
+GET /account doit fournir au moins :
+
+- le solde du compte;
+- la devise du token;
+- les capabilities disponibles;
+- la capacité order_status si présente.
+
+La capacité order_status doit être vérifiée avant tout placement sans feedback ou en mode polling.
+
+Le compte ne doit pas être appelé avant chaque polling. La discovery doit être mise en cache pour la durée de vie du service ou jusqu'à changement de base URL.
+
+3.4 Catalogue
+
+GET /products retourne les catégories et produits.
+
+GET /products?product_id=... permet un produit unique par ID numérique ou UUID.
+
+Chaque enregistrement complet doit contenir :
+
+- identifiant numérique;
+- product_uuid;
+- nom;
+- catégorie;
+- fields;
+- limites de quantité;
+- devise/prix éventuels selon les données réellement fournies par le workspace.
+
+Les champs ne doivent pas être devinés. Ils doivent être construits à partir du schéma fields du produit.
+
+3.5 Place order
+
+POST /order attend un tableau :
+
+[
+  {
+    "product_id": 123,
+    "fields": [
+      {
+        "IMEI": "490154203237518",
+        "reference_id": "merchant-order-1001",
+        "Quantity": 1
+      }
+    ]
+  }
+]
+
+La validation doit exiger :
+
+- reference_id obligatoire;
+- 1 à 50 caractères ASCII;
+- caractères autorisés : lettres, chiffres et tirets;
+- générer une référence unique par commande prévue;
+- conserver cette référence pour reconciliation;
+- Quantity positive et entière;
+- Quantity dans les limites du produit;
+- tous les champs obligatoires du schéma produit;
+- styles d'identifiants constants dans une requête multi-produits.
+
+Un product_uuid peut remplacer product_id. Il est recommandé de conserver un seul style dans une requête donnée.
+
+3.6 Workflow placement
+
+Sans X-Dhru-Feedback-Mode :
+
+- toutes les commandes ont feedback_url → callback;
+- aucune commande n'a feedback_url → polling lorsque capability ready;
+- un mélange feedback_url/absence → HTTP 400;
+- split en deux requêtes pour éviter le mélange.
+
+Avec callback :
+
+- X-Dhru-Feedback-Mode: callback;
+- chaque commande doit avoir feedback_url;
+- URL HTTPS valide obligatoire.
+
+Avec polling :
+
+- X-Dhru-Feedback-Mode: polling;
+- capability order_status doit avoir été confirmée;
+- aucune callback même si une URL est incluse.
+
+Pour MobileUnlockStore, le mode polling est probablement plus simple à intégrer que les callbacks pour commencer, à condition de disposer de la capability sur le workspace.
+
+3.7 Réponse placement
+
+Réponse normale :
+
+{
+  "status": "success",
+  "message": "1 Order submitted",
+  "code": 200,
+  "data": [[{
+    "order_uuid": "D25040311111228272516",
+    "amount": 1.25,
+    "currency_code": "USD",
+    "reference_id": "merchant-order-1001"
+  }]]
+}
+
+Le champ amount est le total monétaire facturé, pas nécessairement Quantity. currency_code doit être enregistré séparément de la devise locale GNF.
+
+Un 2xx ne garantit pas un succès. Il faut vérifier response.status, response.status? JSON status, JSON code et le contenu data.
+
+3.8 Timeout placement
+
+Si le POST retourne une timeout ou une réponse perdue :
+
+- ne pas renvoyer automatiquement POST /order;
+- ne pas créer une nouvelle commande payée;
+- conserver reference_id;
+- conserver workflow;
+- conserver feedback_url;
+- rechercher l'UUID par reconciliation/acknowledgement si disponible;
+- consulter l'historique du workspace avant toute autre commande;
+- marquer l'état local comme unknown et non comme failed.
+
+Reference_id n'est pas une garantie d'idempotence absolue.
+
+Une réponse perdue peut correspondre à une commande déjà acceptée et débitée.
+
+3.9 Callback
+
+Le fournisseur peut envoyer POST JSON à feedback_url quand une commande devient success ou rejected :
+
+{
+  "reference_id": "merchant-order-1001",
+  "order_id": "D25040311111228272516",
+  "status": "success",
+  "replay": "UHJvY2VzcyBjb21wbGV0ZWQ="
+}
+
+Points importants :
+
+- il n'y a pas de signature cryptographique générale;
+- replay est encodé en Base64 et doit être décodé comme texte non fiable;
+- callback ne suffit pas seul pour livrer un produit sans vérification;
+- l'état final doit être vérifié via GET /order ou /order_query si disponible;
+- les événements doivent être persistés de manière idempotente;
+- HTTP 200 doit être retourné rapidement après acknowledgement;
+- le callback ne peut pas être considéré comme preuve forte d'authenticité.
+
+3.10 Suivi direct
+
+GET /order?order_uuid=... retourne :
+
+{
+  "status": "success",
+  "message": "Order Details",
+  "code": 200,
+  "data": {
+    "quantity": 1,
+    "replay": "Process completed",
+    "status": "success",
+    "date_completed": "2025-04-03 11:25:35",
+    "date": "2025-04-03 11:11:12"
+  }
+}
+
+Ici replay est du texte en clair, contrairement au callback.
+
+3.11 Suivi bulk
+
+POST /order_query avec :
+
+{
+  "schema": 1,
+  "lookup": "order_uuid",
+  "ids": ["D25040311111228272516", "missing-order-1002"]
+}
+
+Limites :
+
+- 1000 IDs distincts maximum;
+- 256 KiB de JSON maximum;
+- 8 MiB de réponse maximum;
+- utiliser des lots plus petits si nécessaire;
+- HTTP 413 signifie réduire la taille;
+- HTTP 429 signifie attendre Retry-After;
+- HTTP 503 signifie résultat temporairement indisponible.
+
+La réponse contient data.items indexés par identifiant.
+
+Un item trouvé contient :
+
+- state = found;
+- identité commande/référence/produit;
+- quantity;
+- input hash;
+- payment/status;
+- dates;
+- replay en texte clair.
+
+Un item manquant peut contenir :
+
+{"state":"unavailable","order_uuid":"missing-order-1002"}
+
+3.12 Statuts fournisseur
+
+Statuts pris en charge :
+
+- new;
+- pre-checking;
+- accepted;
+- in-process;
+- pending;
+- verify;
+- success;
+- rejected.
+
+Mapping local recommandé :
+
+new → En attente;
+pre-checking → En attente ou En cours;
+accepted → En cours;
+in-process → En cours;
+pending → En cours;
+verify → En cours;
+success → Terminé;
+rejected → Rejeté puis Remboursé si la règle est activée.
+
+state unavailable n'est pas un statut fournisseur terminal.
+
+Unavailable ne prouve pas :
+
+- que la commande n'existe pas;
+- que la commande n'a pas été acceptée;
+- que l'ordre peut être repassé;
+- que le remboursement est nécessaire.
+
+Il faut attendre un retry ou une projection disponible. Ne jamais acheter automatiquement après unavailable.
+
+3.13 Rétention
+
+Les résultats success/rejected sont conservés pendant sept jours après le changement terminal.
+
+Polling pending n'a pas d'expiration terminale décrite.
+
+Le polling ne prolonge pas la période de rétention terminale.
+
+La projection unavailable ne tombe pas automatiquement sur l'historique principal.
+
+Une commande devenue unavailable après sept jours ne peut pas déclencher une vente automatique ou un remboursement automatique sans procédure manuelle de reconciliation.
+
+3.14 Limites status
+
+Budget : jusqu'à 60 requêtes par 60 secondes par client et emplacement.
+
+Plusieurs tokens du même client peuvent partager ce budget.
+
+Il faut :
+
+- respecter HTTP 429;
+- lire Retry-After;
+- arrêter les boucles;
+- utiliser le bulk pour plusieurs commandes;
+- ne pas dépasser 1000 IDs;
+- ne pas renvoyer le polling sur une commande déjà terminale.
+
+3.15 Erreurs HTTP
+
+Vérifier systématiquement :
+
+- HTTP status;
+- JSON status;
+- JSON code;
+- item.status;
+- item.state;
+- message;
+- Retry-After.
+
+Erreurs possibles :
+
+- 400 invalid request;
+- 401/402 authentication failure;
+- 413 response/request too large;
+- 429 status or placement rate limit;
+- 503 temporarily unavailable;
+- 201 avec status error sur certains hébergeurs existants.
+
+Le placement ne doit pas être retry automatiquement sur timeout.
+
+Le read-only /order_query peut être retry selon Retry-After, sans ressembler à une nouvelle commande payée.
+
+══════════════════════════════════════════════════════════════════════════════
+4. ÉCARTS EXACTS AVEC LE CODE ACTUEL
+══════════════════════════════════════════════════════════════════════════════
+
+4.1 Headers Bearer
+
+Le helper buildAuthHeaders supporte déjà Bearer.
+
+Impact : faible.
+
+Action : configurer authType=bearer. Ajouter Content-Type=application/json pour /order et /order_query.
+
+4.2 Base URL
+
+Le projet construit baseUrl + endpoint.
+
+Impact : faible si baseUrl contient exactement /api/reseller/v1.
+
+Action : normaliser les slash pour éviter /v1//order.
+
+4.3 Corps POST placement
+
+Le body actuel provient de buildRequestBody et est plat.
+
+Pour Dhru, il faut produire :
+
+[
+  {
+    "product_id": PROVIDER_SERVICE_CODE,
+    "fields": [
+      {
+        ...données dynamiques,
+        "reference_id": reference stable,
+        "Quantity": quantity
+      }
+    ]
+  }
+]
+
+Impact : bloquant.
+
+4.4 reference_id
+
+Le modèle Order n'a actuellement aucune référence fournisseur obligatoire.
+
+Impact : bloquant.
+
+Action : générer MUS-{ORDER_ID}-{ATTEMPT}. Valider 1 à 50 ASCII [A-Za-z0-9-]. Persister avant le POST payant.
+
+Un format avec underscore doit être évité. Les tirets sont sûrs.
+
+4.5 Quantity
+
+Le code local possède quantity, mais buildRequestBody ne garantit pas son placement dans fields.
+
+Impact : bloquant pour les produits à quantités.
+
+Action : ajouter Quantity avec une copie entière positive. Valider min/max issus du produit.
+
+4.6 Catalogue dynamique
+
+Les champs du site sont fournis via fieldMapping administrateur.
+
+Dhru impose les champs exacts du produit retournés par /products.
+
+Impact : bloquant pour de nombreux services.
+
+Action : synchroniser catalogue et construire le formulaire dynamiquement ou fournir un mapping validé depuis le schéma.
+
+4.7 ID commande
+
+La réponse placement utilise data[0][0].order_uuid.
+
+Le code actuel cherche data[orderIdField], ce qui échoue pour cette structure.
+
+Impact : bloquant.
+
+Action : extraire order_uuid puis enregistrer providerOrderUuid et providerOrderId.
+
+4.8 Statut placement
+
+Le code actuel lit response.data[statusField], habituellement status direct.
+
+Dhru placement peut contenir status=success avec data imbriquée.
+
+Action : distinguer le statut HTTP d'une commande fournisseur. Le placement success signifie "commande soumise", pas livraison finale.
+
+4.9 Suivi direct
+
+L'URL actuelle doit devenir :
+
+GET /order?order_uuid=UUID
+
+La réponse suit data.status et data.replay.
+
+Impact : moyen à élevé.
+
+Action : adapter pollingService pour lire data.data.status.
+
+4.10 Suivi bulk
+
+Le moteur ne supporte aucune requête batch.
+
+Impact : moyen.
+
+Action : ajouter un worker bulk avec lots <=1000 IDs. Prévoir un fallback direct pour une seule commande.
+
+4.11 Capability
+
+L'API peut ne pas publier order_status.
+
+Impact : bloquant si polling est choisi.
+
+Action : faire GET /account une fois à la configuration. N'utiliser polling que si data.capabilities.order_status existe. Ajouter capabilityReady=false par défaut.
+
+4.12 Callback
+
+Le routeur actuel attend une signature HMAC sur un secret arbitraire.
+
+Dhru callback n'a pas de signature générale fournie.
+
+Impact : bloquant pour callback par le mécanisme actuel.
+
+Action : ne pas exiger HMAC pour Dhru. Valider payload, référence, order_id et statut. Vérifier ensuite le statut authentifié via API Bearer.
+
+4.13 Replay
+
+Callback replay est base64, status replay est texte clair.
+
+Le code actuel copie un champ de résultat dans unlockCode sans contexte.
+
+Impact : élevé.
+
+Action : décoder seulement les callbacks après vérification, utiliser replay en texte clair pour polling/bulk, ne jamais livrer sans statut terminal success.
+
+4.14 États unavailable
+
+Le modèle considère souvent tout état absent ou inconnu comme En cours.
+
+Dhru state unavailable ne doit pas être terminal.
+
+Impact : risque remboursement faux.
+
+Action : classe unavailable séparée et retry avec backoff. Ne jamais passer Rejeté, Remboursé ou Terminé.
+
+4.15 Statut terminal
+
+success/rejected sont les seuls choix décrits comme delivery feedback terminal.
+
+Action : success uniquement Terminé. rejected uniquement Rejeté puis Remboursé selon règle locale après reconciliation.
+
+4.16 Tests et validation
+
+Le test actuel fait GET baseUrl sans /account.
+
+Impact : moyen.
+
+Action : GET /account avec timeout 30 secondes, puis vérifier HTTP, JSON status/code, account identity, currency et capability.
+
+══════════════════════════════════════════════════════════════════════════════
+5. POSSIBILITÉ D'INTÉGRATION
+══════════════════════════════════════════════════════════════════════════════
+
+5.1 Faisabilité
+
+L'intégration est entièrement faisable.
+
+Elle peut être réalisée comme une intégration dédiée derrière une interface commune :
+
+DhruProvider:
+- getAccount()
+- getCatalog()
+- getProduct(productId)
+- createOrder(order, providerLink)
+- getOrderStatus(orderUuid)
+- getOrderStatuses(orderUuids)
+- handleFeedback(payload)
+- reconcileReference(referenceId)
+
+5.2 Architecture recommandée
+
+Création proposée :
+
+back/services/providers/dhruFusionPro.js
+back/services/providers/dhruAdapter.js
+back/services/providerCatalogService.js
+back/services/providerPollingService.js
+
+Le fichier dhruFusionPro doit centraliser :
+
+- account;
+- products;
+- placement;
+- polling direct;
+- polling bulk;
+- callback verification;
+- limites;
+- parsing de statuts;
+- rate-limit handling.
+
+Le moteur existant providerService.js peut rester comme façade commune.
+
+5.3 Workflow commande recommandé
+
+1. Le client crée une commande locale.
+2. Le site trouve ProviderService principal.
+3. Le fournisseur Dhru est confirmé actif.
+4. La capability du workspace est chargée depuis le cache.
+5. Le catalogue produit a été synchronisé.
+6. Les champs requis sont validés.
+7. Quantity est validée.
+8. providerReferenceId stable est généré.
+9. providerReferenceId est enregistré avant POST.
+10. POST /order est envoyé une seule fois.
+11. Une réponse data[0][0].order_uuid est enregistrée.
+12. providerWorkflow est enregistré comme polling ou callback.
+13. L'état local passe En cours.
+14. Le polling ou callback commence.
+15. Chaque état est enregistré sans livraison prématurée.
+16. success déclenche Terminé et livrer replay.
+17. rejected déclenche Remboursé selon règle après vérification.
+18. unavailable reste non terminal avec retry.
+
+5.4 Workflow callback recommandé
+
+1. Recevoir payload sans journaliser customer fields.
+2. Valider JSON et champs obligatoires.
+3. Trouver la commande par order_id/providerOrderUuid ou reference_id.
+4. Ne pas faire confiance au statut callback seul.
+5. Faire GET /order?order_uuid=... avec Bearer.
+6. Vérifier le statut data.status.
+7. Persist event idempotent.
+8. Répondre HTTP 200 rapidement.
+9. success : livrer replay seulement après validation authenticated.
+10. rejected : Remboursé/Rejected selon politique locale.
+
+L'authentification du callback repose sur la portée du réseau, la référence connue et la revalidation API, puisque la documentation ne fournit pas de signature générale.
+
+5.5 Workflow polling recommandé
+
+Mode direct :
+
+GET /order?order_uuid=...
+
+Mode bulk :
+
+POST /order_query avec ids.
+
+Pour l'échelle :
+
+- activer bulk dès plusieurs commandes dues;
+- maximum 1000 IDs distincts;
+- segments inferieurs si réponse probable trop grande;
+- respecter 60 requêtes/60 secondes;
+- respecter Retry-After;
+- arrêter les commandes success/rejected;
+- ne jamais repasser une commande unavailable à refunded.
+
+5.6 Catalogue proposé
+
+Ajouter un modèle ProviderCatalogItem :
+
+- providerId;
+- productId;
+- productUuid;
+- name;
+- category;
+- fieldsSchema;
+- quantityLimits;
+- credit;
+- currency;
+- isAvailable;
+- lastSyncedAt;
+- removedAt;
+- rawSchemaHash.
+
+Le catalogue ne doit pas écraser les services locaux, mais produire des propositions de mapping dans l'administration.
+
+5.7 Chiffrement
+
+Le Bearer token doit rester :
+
+- hors frontend;
+- hors URL;
+- hors logs;
+- hors export Postman;
+- chiffré dans MongoDB;
+- déchiffré seulement dans le backend;
+- masqué dans les réponses admin.
+
+L'implémentation actuelle satisfait déjà une partie via encrypt/decrypt.
+
+5.8 Journalisation
+
+Loguer :
+
+- timestamp;
+- providerId;
+- orderId;
+- providerReferenceId;
+- providerOrderUuid;
+- HTTP status;
+- API status/code;
+- capability;
+- Retry-After;
+- durée;
+- résultat state.
+
+Ne jamais loguer :
+
+- Bearer token;
+- payload callback complet;
+- données client sensibles;
+- feedback URL avec credentials éventuels;
+- champs IMEI complets si inutiles.
+
+══════════════════════════════════════════════════════════════════════════════
+6. MODIFICATIONS DU SITE RECOMMANDÉES
+══════════════════════════════════════════════════════════════════════════════
+
+6.1 Ajouter integrationType
+
+Dans apiConfig :
+
+integrationType: dhru_fusion_pro
+
+Valeurs possibles :
+
+- dhru_fusion_pro;
+- unlockrapide_classic;
+- unlockrapide_pro;
+- generic_rest.
+
+Cela permet d'activer un adaptateur dédié au lieu d'un corps générique.
+
+6.2 Ajouter capability cache
+
+Dans Provider ou SystemSettings :
+
+- orderStatusAvailable;
+- orderStatusVersion;
+- orderStatusPath;
+- orderStatusLookup;
+- orderStatusMaxItems;
+- orderStatusMaxBodyBytes;
+- orderStatusMaxResponseBytes;
+- unavailableState;
+- capabilityDiscoveredAt;
+- capabilityBaseUrl.
+
+Le cache est lié à la baseUrl.
+
+6.3 Ajouter workflow
+
+Dans trackingConfig :
+
+- polling;
+- callback;
+- both lorsque callbacks plus polling verification;
+- feedbackUrl;
+- feedbackMode;
+- initialPollingSeconds;
+- pollingSeconds;
+- terminalStatuses;
+- unavailableBackoffSeconds.
+
+6.4 Ajouter champs Order
+
+Voir section 2.3.
+
+6.5 Interface administrateur
+
+Ajouter :
+
+- bouton Tester /account;
+- bouton Synchroniser /products;
+- affichage capability order_status;
+- affichage devise wallet;
+- solde fournisseur;
+- sélection product_id ou product_uuid;
+- aperçu des fields du produit;
+- champs obligatoires;
+- limites Quantity;
+- workflow polling/callback;
+- URL feedback;
+- état polling ready.
+
+6.6 Interface fournisseur
+
+La liste des providers doit afficher :
+
+- workspace;
+- devise;
+- solde;
+- capability polling;
+- date de synchronisation;
+- nombre de produits;
+- nombre indisponibles;
+- limite status; 
+- dernière erreur API.
+
+══════════════════════════════════════════════════════════════════════════════
+7. PLAN D'IMPLÉMENTATION
+══════════════════════════════════════════════════════════════════════════════
+
+PHASE 1 — Fondations
+
+- intégrationType Dhru;
+- Bearer header;
+- test /account;
+- cache capability;
+- logs sécurisés;
+- configuration baseUrl;
+- timeout placement/read;
+- reference_id generator.
+
+PHASE 2 — Catalogue
+
+- appel /products;
+- stockage catalogue;
+- mapping product_id/product_uuid;
+- champs dynamiques;
+- validation Quantity;
+- synchronisation manuelle puis automatique;
+- désactivation retraités.
+
+PHASE 3 — Placement
+
+- corps JSON tableau;
+- fields tableau;
+- reference_id;
+- Quantity;
+- feedback_url;
+- X-Dhru-Feedback-Mode;
+- extraction order_uuid;
+- stockage amount/currency;
+- protection timeout.
+
+PHASE 4 — Polling
+
+- GET direct par UUID;
+- bulk /order_query;
+- respect des statuts;
+- budget 60/60;
+- Retry-After;
+- HTTP 503/429/413;
+- unavailable non terminal;
+- arrêt success/rejected;
+- cache capability.
+
+PHASE 5 — Callback
+
+- route publique dédiée;
+- payload validation;
+- lookup local;
+- status revalidation;
+- base64 replay decoding;
+- event idempotency;
+- HTTP 200;
+- pas de HMAC exigé pour Dhru.
+
+PHASE 6 — Reconciliation
+
+- timeout unknown;
+- lookup référence si feature disponible;
+- alert admin;
+- jamais repurchase automatique;
+- terminal retention awareness;
+- manuel reconciliation admin.
+
+PHASE 7 — Tests
+
+Unitaires :
+
+- Bearer headers;
+- account capability parsing;
+- product catalog parsing;
+- reference_id validation;
+- quantity limits;
+- placement payload;
+- order_uuid extraction;
+- direct status parsing;
+- bulk status parsing;
+- unavailable handling;
+- success/rejected mapping;
+- base64 callback replay;
+- plain text status replay;
+- HTTP 429/503/413;
+- Retry-After.
+
+Intégration loopback :
+
+- fake /account;
+- fake /products;
+- fake /order;
+- fake /order?order_uuid;
+- fake /order_query;
+- fake callback;
+- timeout placement;
+- duplicate reference no paid retry;
+- unavailable item;
+- expired status;
+- callback after success;
+- callback rejected.
+
+Ne jamais effectuer de test payant sur le workspace réel sans commande de faible valeur expressément autorisée.
+
+══════════════════════════════════════════════════════════════════════════════
+8. SCÉNARIOS À TESTER SUR L'API RÉELLE
+══════════════════════════════════════════════════════════════════════════════
+
+Scénario 1 — Account
+
+- /account via Bearer;
+- vérifier solde;
+- vérifier currency;
+- vérifier capability order_status;
+- vérifier max_items;
+- vérifier max_body_bytes;
+- vérifier unavailable_state.
+
+Scénario 2 — Catalogue
+
+- /products;
+- vérifier catégories;
+- récupérer produit;
+- vérifier fields;
+- vérifier quantity limits;
+- vérifier product_uuid;
+- choisir ID numérique.
+
+Scénario 3 — Placement minimal
+
+- produit faible coût;
+- reference_id unique;
+- Quantity=1;
+- aucun feedback_url;
+- mode polling si capability ready;
+- vérifier data[0][0].order_uuid;
+- ne pas repasser /order.
+
+Scénario 4 — Placement callback
+
+- feedback_url HTTPS accessible;
+- mode callback;
+- recevoir callback;
+- valider order_id/reference_id;
+- revalider statut via API;
+- livrer uniquement success.
+
+Scénario 5 — Placement timeout
+
+- simuler timeout local;
+- conserver reference_id;
+- ne pas créer un second POST;
+- vérifier reconciliation disponible;
+- marquer unknown;
+- alerter administrateur.
+
+Scénario 6 — Polling direct
+
+- vérifier GET /order;
+- new puis accepted puis success;
+- vérifier replay;
+- arrêter au success;
+- ne pas poll au-delà de 7 jours terminal;
+- tester unavailable.
+
+Scénario 7 — Bulk polling
+
+- 2 ou plusieurs UUID;
+- POST /order_query;
+- vérifier schema=1;
+- vérifier lookup=order_uuid;
+- vérifier found/unavailable;
+- ne jamais transformer unavailable en rejet.
+
+Scénario 8 — Rate limit
+
+- HTTP 429;
+- lire Retry-After;
+- arrêter boucle;
+- reprendre après délai;
+- ne pas effectuer placement automatique pendant le rate limit.
+
+Scénario 9 — Rejet
+
+- rejected;
+- vérifier via status API;
+- passer Rejeté;
+- effectuer remboursement unique;
+- aucune répétition par webhook/polling.
+
+══════════════════════════════════════════════════════════════════════════════
+9. COMPARAISON AVEC UNLOCKRAPIDE CLASSIC
+══════════════════════════════════════════════════════════════════════════════
+
+UnlockRapide Classic est orienté action/form-urlencoded/XML/CUSTOMFIELD.
+
+Dhru/Fusion Pro est orienté REST/Bearer/JSON/product fields/reference_id/order_uuid.
+
+Fusion Pro est plus facile à intégrer pour le moteur actuel car :
+
+- Bearer est déjà supporté;
+- JSON est déjà supporté;
+- le projet possède déjà retry, polling et mappings;
+- le suivi peut être direct;
+- les statuts sont structurés;
+- le catalogue peut être synchronisé;
+- les réponses sont moins profondément customisées que le format XML Classic.
+
+Fusion Pro reste incompatible en mode generic si :
+
+- on ne construit pas le tableau POST;
+- on ne vérifie pas la capability;
+- on ne traite pas unavailable;
+- on ne stocke pas reference_id;
+- on ne gère pas timeout placement;
+- on suppose qu'une absence de replay signifie rejet.
+
+══════════════════════════════════════════════════════════════════════════════
+10. RISQUES SPÉCIFIQUES
+══════════════════════════════════════════════════════════════════════════════
+
+10.1 Achat payé involontaire
+
+Risque : répétition POST /order après timeout.
+
+Mesure : jamais retry paid placement. Identifier unknown, référence, reconciliation, arrêt jusqu'à validation manuelle/API.
+
+10.2 Faux Terminé
+
+Risque : placement reçu success est interprété comme livraison.
+
+Mesure : placement success signifie soumission. Seul supplier status success ou callback revalidé peut Terminer.
+
+10.3 Faux remboursement
+
+Risque : unavailable ou HTTP 503 est traduit en rejected.
+
+Mesure : unavailable non terminal. Rejected seulement après statut confirmé.
+
+10.4 Double remboursement
+
+Risque : callback puis polling puis bulk voient tous rejected.
+
+Mesure : transition atomique vers Remboursé une seule fois. Traiter les événements selon providerOrderUuid.
+
+10.5 Fuite Bearer token
+
+Risque : logs, URL, frontend ou collection exportée.
+
+Mesure : chiffrer, masquer, ne jamais GET avec token dans URL.
+
+10.6 Callback spoofé
+
+Risque : payload rejeté ou success envoyé par un tiers.
+
+Mesure : identifier l'UUID connu, revalider via GET API authentifiée, ne pas utiliser replay seul comme preuve.
+
+10.7 Polling excessif
+
+Risque : dépassement 60 requêtes/60 secondes.
+
+Mesure : bulk, cache capability, 429 handling, stop terminal.
+
+10.8 Polling hors capability
+
+Risque : placer ou suivre une commande sur workspace qui ne supporte pas polling.
+
+Mesure : fail closed; use callback or stop placement until admin configuration is resolved.
+
+10.9 Livraison après rétention expirée
+
+Risque : unavailable après sept jours.
+
+Mesure : reconciliation manuelle avec historique fournisseur, pas achat automatique, pas remboursement automatique sans preuve.
+
+10.10 Replay non fiable
+
+Risque : livrer un callback base64 sans vérifier la fin.
+
+Mesure : status success authentifié requis avant deliveryData.unlockCode.
+
+══════════════════════════════════════════════════════════════════════════════
+11. MATRICE DE COMPATIBILITÉ FINALE
+══════════════════════════════════════════════════════════════════════════════
+
+Authentification Bearer : Compatible après configuration
+Format JSON : Compatible
+GET account : À implémenter côté adaptateur
+GET products : À implémenter
+POST order : À adapter fortement
+Top-level array fields : À adapter
+reference_id : À ajouter obligatoirement
+Quantity : À ajouter et valider
+feedback_url : À rendre optionnel
+X-Dhru-Feedback-Mode : À ajouter
+order_uuid : À extraire
+GET status : À adapter
+POST order_query : À implémenter
+Capability discovery : À implémenter
+Rate limit : À implémenter
+Unavailable handling : À implémenter
+Callback : À remplacer HMAC par validation API
+Replay callback base64 : À décoder en texte non fiable
+Replay status plain text : À intégrer comme livraison
+Success/rejected mapping : À implémenter
+Automatic refund : Compatible mais doit être sécurisé atomiquement
+Provider catalog : À synchroniser
+Dynamic fields : À synchroniser
+Test connection : À remplacer
+No app code change yet : Conforme
+
+══════════════════════════════════════════════════════════════════════════════
+12. RECOMMANDATION FINALE
+══════════════════════════════════════════════════════════════════════════════
+
+L'intégration Dhru/Fusion Pro est recommandée comme adaptateur dédié.
+
+Le choix recommandé pour une première version est :
+
+- Bearer token;
+- GET /account avec discovery;
+- GET /products avec catalogue;
+- POST /order avec JSON;
+- polling direct et bulk lorsque capability disponible;
+- callback optionnel ultérieurement;
+- aucune nouvelle commande après timeout;
+- unavailable non terminal;
+- success seulement pour livraison;
+- rejected confirmé seulement pour remboursement;
+- bulk polling progressif;
+- feedback revalidated via Bearer status API.
+
+Ne pas brancher Dhru directement sur buildRequestBody actuel sans adaptations.
+
+Un adaptateur Dhru constitue une intégration réaliste en quelques phases sans remplacer l'ensemble du flux fournisseur du site.
+
+Après développement, la compatibilité globale serait élevée :
+
+- 90 %+ pour catalogue;
+- 90 %+ pour placement standard;
+- 85 %+ pour polling;
+- 80 %+ pour callback;
+- 95 %+ pour les statuts locaux courants;
+- 80 %+ pour reconciliation des incidents, selon les features disponibles sur le workspace.
+
+La priorité doit être donnée à la phase account/catalogue/placement/polling avant les callbacks.
+
+FIN DU RAPPORT

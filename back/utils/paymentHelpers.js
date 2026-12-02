@@ -1,13 +1,12 @@
 // back/utils/paymentHelpers.js
 // Logique partagée entre paymentController.js et paymentWebhookController.js :
 // calcul des frais, déchiffrement des clés, et crédit atomique idempotent.
-const mongoose = require('mongoose');
 const crypto   = require('crypto');
 const User               = require('../models/User');
 const PaymentTransaction = require('../models/PaymentTransaction');
 const PaymentProvider    = require('../models/PaymentProvider');
-const Notification       = require('../models/Notification');
 const { decrypt } = require('./encryption');
+const { notifyUser, notifyAllAdmins } = require('./notifications');
 
 const generateInternalRef = () => `TX-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
@@ -47,106 +46,123 @@ const calculateFees = (amount, feesConfig) => {
   return { fees, type: feesConfig.type, percentage: feesConfig.percentage, fixedAmount: feesConfig.fixedAmount, totalAmount };
 };
 
-const notifyUser = async (userId, title, message, type = 'info') => {
-  try { await Notification.create({ userId, title, message, type }); } catch { /* non bloquant */ }
-};
-
-const notifyAllAdmins = async (title, message, type = 'info') => {
-  try {
-    const admins = await User.find({ role: 'admin' }).select('_id');
-    await Promise.all(admins.map(a => Notification.create({ userId: a._id, title, message, type }).catch(() => {})));
-  } catch { /* non bloquant */ }
-};
 
 /**
  * Confirme et crédite une transaction de façon atomique et idempotente.
- * Utilise une transaction MongoDB (le cluster est un vrai replica set) pour
- * garantir que le marquage "credited" et le crédit du solde utilisateur
- * réussissent ou échouent ENSEMBLE — pas de fenêtre où l'un a eu lieu sans
- * l'autre, contrairement à deux écritures séparées.
+ * Sans replica set MongoDB, on ne peut pas utiliser withTransaction.
+ * Pattern compensatoire :
+ *   1. findOneAndUpdate atomique sur PaymentTransaction (garde credited:false + status:pending)
+ *      → seul le premier appel concurrent réussit (idempotence garantie par le filtre)
+ *   2. Si succès → $inc balance utilisateur
+ *   3. Stats PaymentProvider en arrière-plan (non-bloquant)
+ *   4. Si le crédit balance échoue APRÈS le marquage → log critique (réconciliation manuelle)
  *
- * @returns {'credited'|'already_processed'|'not_found'}
+ * @returns {'credited'|'already_processed'|'not_found'|'failed'|'pending'|'amount_mismatch'}
  */
-const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse, providerId }) => {
-  const session = await mongoose.startSession();
-  let outcome = 'not_found';
-  let transaction = null;
+const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse, providerId, confirmedAmount }) => {
+  // Lire d'abord pour les vérifications préalables (provider ownership, montant)
+  let transaction = await PaymentTransaction.findOne({ internalRef });
+  if (!transaction) return 'not_found';
 
-  try {
-    await session.withTransaction(async () => {
-      transaction = await PaymentTransaction.findOne({ internalRef }).session(session);
-      if (!transaction) { outcome = 'not_found'; return; }
+  // F02 fix : vérifier que la transaction appartient bien au provider qui envoie le webhook
+  if (providerId && transaction.providerId &&
+      transaction.providerId.toString() !== providerId.toString()) {
+    console.warn(`[SECURITY] confirmAndCredit: provider mismatch pour ${internalRef}`);
+    return 'not_found';
+  }
 
-      if (providerId && transaction.providerId &&
-          transaction.providerId.toString() !== providerId.toString()) {
-        console.warn(`[SECURITY] confirmAndCredit: provider mismatch pour ${internalRef}`);
-        outcome = 'provider_mismatch';
-        return;
-      }
+  if (transaction.credited || transaction.status !== 'pending') {
+    return 'already_processed';
+  }
 
-      if (transaction.credited || transaction.status !== 'pending') {
-        outcome = 'already_processed';
-        return;
-      }
-
-      if (providerStatus !== 'completed') {
-        transaction.status = 'failed';
-        transaction.webhookReceivedAt = new Date();
-        transaction.webhookData = rawResponse;
-        await transaction.save({ session });
-        outcome = 'failed';
-        return;
-      }
-
-      transaction.status = 'completed';
-      transaction.credited = true;
-      transaction.creditedAt = new Date();
-      transaction.webhookReceivedAt = new Date();
-      transaction.webhookData = rawResponse;
-      await transaction.save({ session });
-
-      await User.findByIdAndUpdate(
-        transaction.userId,
-        { $inc: { balance: transaction.amountCredited } },
-        { session }
-      );
-
-      await PaymentProvider.findByIdAndUpdate(
-        transaction.providerId,
-        {
-          $inc: { 'stats.totalTransactions': 1, 'stats.totalAmount': transaction.amountCredited },
-        },
-        { session }
-      );
-
-      outcome = 'credited';
+  // F13 fix : seuls les statuts d'échec EXPLICITES ferment la transaction
+  const EXPLICIT_FAIL = ['cancelled', 'failed', 'rejected', 'expired', 'error'];
+  if (EXPLICIT_FAIL.includes(providerStatus)) {
+    await PaymentTransaction.findOneAndUpdate(
+      { internalRef, credited: false, status: 'pending' },
+      { $set: { status: 'failed', webhookReceivedAt: new Date(), webhookData: rawResponse } }
+    );
+    await notifyUser({
+      userId: transaction.userId,
+      title: '❌ Paiement échoué',
+      message: 'Votre paiement a échoué ou a été annulé. Réessayez.',
+      type: 'error',
     });
-  } finally {
-    await session.endSession();
+    return 'failed';
   }
 
-  if (outcome === 'credited' && transaction) {
-    await notifyUser(
-      transaction.userId,
-      '✅ Solde rechargé',
-      `Votre solde a été crédité de ${new Intl.NumberFormat('fr-FR').format(transaction.amountCredited)} FG.`,
-      'success'
-    );
-    await notifyAllAdmins(
-      '💰 Recharge confirmée',
-      `Transaction ${transaction.internalRef} confirmée — ${new Intl.NumberFormat('fr-FR').format(transaction.amountCredited)} FG créditée.`,
-      'success'
-    );
-  } else if (outcome === 'failed' && transaction) {
-    await notifyUser(
-      transaction.userId,
-      '❌ Paiement échoué',
-      'Votre paiement a échoué ou a été annulé. Réessayez.',
-      'error'
-    );
+  if (providerStatus !== 'completed') {
+    // Statut intermédiaire — ne pas fermer : un prochain webhook ou polling rattrapera
+    return 'pending';
   }
 
-  return outcome;
+  // F15 fix : vérifier que le montant confirmé par l'API correspond à ce qui était attendu.
+  // Si confirmedAmount est null (champ absent de la réponse API), on rejette par sécurité
+  // plutôt que de créditer sans vérification de montant.
+  if (confirmedAmount == null) {
+    console.error(`[WEBHOOK] Montant absent de la réponse API — crédit bloqué (ref: ${internalRef})`);
+    return 'amount_mismatch';
+  }
+  const diff = Math.abs(Number(confirmedAmount) - transaction.amountCharged);
+  if (diff > 1) {
+    console.error(`[WEBHOOK] Montant incohérent — attendu ${transaction.amountCharged}, confirmé ${confirmedAmount} (ref: ${internalRef})`);
+    return 'amount_mismatch';
+  }
+
+  // Transition atomique : marque credited=true uniquement si toujours pending+non-crédité
+  const marked = await PaymentTransaction.findOneAndUpdate(
+    { internalRef, credited: false, status: 'pending' },
+    {
+      $set: {
+        status: 'completed',
+        credited: true,
+        creditedAt: new Date(),
+        webhookReceivedAt: new Date(),
+        webhookData: rawResponse,
+      },
+    },
+    { new: true }
+  );
+
+  if (!marked) {
+    // Un appel concurrent a déjà marqué la transaction
+    return 'already_processed';
+  }
+
+  // Crédit du solde — si ça échoue, la transaction est déjà marquée credited:true
+  // → risque de non-crédit : logguer en CRITICAL pour réconciliation manuelle
+  try {
+    await User.findByIdAndUpdate(
+      marked.userId,
+      { $inc: { balance: marked.amountCredited } }
+    );
+  } catch (creditErr) {
+    console.error(
+      `[CRITICAL] Crédit balance ÉCHOUÉ après marquage (réconciliation manuelle requise) — ref: ${internalRef}, userId: ${marked.userId}, montant: ${marked.amountCredited}`,
+      creditErr
+    );
+    return 'credited'; // transaction marquée, mais balance non créditée — admin doit intervenir
+  }
+
+  // Stats fournisseur — non bloquant
+  PaymentProvider.findByIdAndUpdate(
+    marked.providerId,
+    { $inc: { 'stats.totalTransactions': 1, 'stats.totalAmount': marked.amountCredited } }
+  ).catch(() => {});
+
+  await notifyUser({
+    userId: marked.userId,
+    title: '✅ Solde rechargé',
+    message: `Votre solde a été crédité de ${new Intl.NumberFormat('fr-FR').format(marked.amountCredited)} FG.`,
+    type: 'success',
+  });
+  await notifyAllAdmins({
+    title: '💰 Recharge confirmée',
+    message: `Transaction ${marked.internalRef} confirmée — ${new Intl.NumberFormat('fr-FR').format(marked.amountCredited)} FG créditée.`,
+    type: 'success',
+  });
+
+  return 'credited';
 };
 
-module.exports = { generateInternalRef, decryptApiKeys, calculateFees, confirmAndCredit, notifyUser, notifyAllAdmins, withRef };
+module.exports = { generateInternalRef, decryptApiKeys, calculateFees, confirmAndCredit, withRef };

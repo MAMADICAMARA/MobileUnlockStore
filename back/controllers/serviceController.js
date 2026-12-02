@@ -1,5 +1,6 @@
 // back/controllers/serviceController.js
 const Service = require('../models/Service');
+const { translateServiceFields } = require('../utils/translateService');
 
 exports.createService = async (req, res) => {
   try {
@@ -15,7 +16,8 @@ exports.createService = async (req, res) => {
     if (existingService) {
       return res.status(400).json({ success: false, message: 'Un service avec ce nom existe déjà' });
     }
-    const service = await Service.create({ name, description, price: parseFloat(price), category, active: true });
+    const autoTranslations = await translateServiceFields(name, description);
+    const service = await Service.create({ name, description, price: parseFloat(price), category, active: true, ...autoTranslations });
     res.status(201).json({ success: true, message: 'Service créé avec succès', data: service });
   } catch (error) {
     console.error('❌ Erreur createService:', error);
@@ -39,6 +41,16 @@ exports.updateService = async (req, res) => {
       service.category = category;
     }
     if (active !== undefined) service.active = active;
+
+    // Re-translate si name ou description ont changé
+    if (name !== undefined || description !== undefined) {
+      const autoTranslations = await translateServiceFields(
+        name        !== undefined ? name        : service.name,
+        description !== undefined ? description : service.description
+      );
+      if (autoTranslations.translations) service.translations = autoTranslations.translations;
+    }
+
     await service.save();
     res.status(200).json({ success: true, message: 'Service mis à jour avec succès', data: service });
   } catch (error) {

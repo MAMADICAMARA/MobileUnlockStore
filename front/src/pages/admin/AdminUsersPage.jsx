@@ -1,6 +1,7 @@
 // src/pages/admin/AdminUsersPage.jsx
 import { useState, useEffect, useMemo } from 'react';
-import { Search, Eye, User, Mail, Calendar, CreditCard, Shield, Hash, XCircle, Lock, Unlock, Wrench, ChevronLeft, ChevronRight } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
+import { Search, Eye, User, Mail, Calendar, CreditCard, Shield, Hash, XCircle, Lock, Unlock, Wrench, ChevronLeft, ChevronRight, Activity } from 'lucide-react';
 import adminService from '../../services/adminService';
 
 const formatDate = (d) => d
@@ -20,6 +21,7 @@ const ROLE_LABELS = {
 const roleConfig = (role) => ROLE_LABELS[role] || { label: role || 'N/A', color: 'bg-gray-100 text-gray-700' };
 
 const AdminUsersPage = () => {
+  const navigate = useNavigate();
   const [users, setUsers]               = useState([]);
   const [orders, setOrders]             = useState([]);
   const [loading, setLoading]           = useState(true);
@@ -193,6 +195,11 @@ const AdminUsersPage = () => {
                           <button onClick={() => handleViewDetails(user)}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition">
                             <Eye className="w-3.5 h-3.5" /> Détails
+                          </button>
+                          {/* Activité */}
+                          <button onClick={() => navigate(`/admin/activity?userId=${user._id}`)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-violet-600 bg-violet-50 rounded-lg hover:bg-violet-100 transition">
+                            <Activity className="w-3.5 h-3.5" /> Activité
                           </button>
                           {/* Bloquer */}
                           <button onClick={e => handleToggleBlock(user._id, e)} disabled={isAdmin}

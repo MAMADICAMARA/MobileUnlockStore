@@ -1,376 +1,536 @@
-// src/pages/HomePage.jsx
+﻿// src/pages/HomePage.jsx
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { 
-  Shield, 
-  Zap, 
-  Headphones, 
-  Star, 
-  ChevronRight, 
-  Lock, 
-  Smartphone, 
-  CheckCircle,
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  ChevronRight,
   ArrowRight,
   Sparkles,
-  Phone,
-  Tablet,
-  Laptop,
-  Clock,
-  Users,
-  Award,
   Play,
-  Pause
+  Pause,
+  Smartphone,
+  CreditCard,
+  Layers,
+  Zap,
+  CheckCircle,
+  Search,
 } from 'lucide-react';
+import { useTranslation } from 'react-i18next';
 import Header from '../components/Header';
 import Footer from '../components/Footer';
+import BackgroundSignal from '../components/BackgroundSignal';
+import WorldCoverageMap from '../components/WorldCoverageMap';
+import ServiceSlider from '../components/ServiceSlider';
+import serviceService, { getPopularServices } from '../services/serviceService';
 
-// Données fictives pour les témoignages
-
-
-const sliderImages = [
-  {
-    url: "https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80",
-    title: "Déblocage iPhone",
-    subtitle: "iCloud, MDM, Mot de passe oublié"
-  },
-  {
-    url: "https://images.unsplash.com/photo-1610792516307-ea5acd9c3b00?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80",
-    title: "Déblocage Android",
-    subtitle: "FRP, Écran verrouillé, Compte Google"
-  },
-  {
-    url: "https://images.unsplash.com/photo-1512941937669-90a1b58e7e9c?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80",
-    title: "Solutions MDM",
-    subtitle: "Déblocage entreprise et institutionnel"
-  },
-  {
-    url: "https://images.unsplash.com/photo-1585060544812-6b45742d762f?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80",
-    title: "Support 24/7",
-    subtitle: "Assistance en direct toute l'année"
-  }
+/* ─── Static data (non-translatable parts) ──────────────────────── */
+const SLIDE_URLS = [
+  'https://images.unsplash.com/photo-1592899677977-9c10ca588bbd?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80',
+  'https://images.unsplash.com/photo-1610792516307-ea5acd9c3b00?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80',
+  'https://tse1.mm.bing.net/th/id/OIP.NFC5ehHf0qaiEdfVp6XwygAAAA?r=0&rs=1&pid=ImgDetMain&o=7&rm=3',
+  'https://images.unsplash.com/photo-1585060544812-6b45742d762f?ixlib=rb-4.0.3&auto=format&fit=crop&w=1920&q=80',
 ];
 
-const stats = [
-  { icon: Users, value: '10K+', label: 'Clients satisfaits', color: 'from-blue-400 to-cyan-400' },
-  { icon: Clock, value: '< 15min', label: 'Délai moyen', color: 'from-purple-400 to-pink-400' },
-  { icon: Award, value: '99.9%', label: 'Taux de réussite', color: 'from-green-400 to-emerald-400' },
-  { icon: Smartphone, value: '50K+', label: 'Appareils débloqués', color: 'from-orange-400 to-amber-400' },
+const CATEGORY_META = [
+  { key: 'imei',   icon: Smartphone, glow: 'group-hover:shadow-[0_0_30px_-5px_rgba(34,211,238,0.4)]',  gradient: 'from-cyan-500 to-blue-600'    },
+  { key: 'server', icon: CreditCard, glow: 'group-hover:shadow-[0_0_30px_-5px_rgba(139,92,246,0.4)]', gradient: 'from-violet-500 to-purple-600' },
+  { key: 'rental', icon: Layers,     glow: 'group-hover:shadow-[0_0_30px_-5px_rgba(34,211,238,0.4)]', gradient: 'from-teal-500 to-cyan-600'     },
+  { key: 'credit', icon: CreditCard, glow: 'group-hover:shadow-[0_0_30px_-5px_rgba(245,158,11,0.4)]', gradient: 'from-amber-500 to-orange-600'  },
 ];
 
-const services = [
-  {
-    icon: Smartphone,
-    title: 'Déblocage iPhone',
-    description: 'iCloud, MDM, mot de passe oublié - Tous modèles',
-    price: 'À partir de 29.99 FG',
-    color: 'from-blue-500 to-cyan-500',
-    features: ['iPhone 6 à 15', 'iCloud Activation', 'MDM Enterprise']
-  },
-  {
-    icon: Phone,
-    title: 'Déblocage Android',
-    description: 'FRP, verrouillage écran, compte Google',
-    price: 'À partir de 19.99 FG',
-    color: 'from-purple-500 to-pink-500',
-    features: ['Samsung, Huawei, Xiaomi', 'FRP Bypass', 'Compte Google']
-  },
-  {
-    icon: Tablet,
-    title: 'Déblocage Tablette',
-    description: 'iPad, Samsung Tab, Huawei MediaPad',
-    price: 'À partir de 24.99 FG',
-    color: 'from-green-500 to-emerald-500',
-    features: ['Toutes marques', 'iCloud iPad', 'FRP Tablette']
-  },
-  {
-    icon: Laptop,
-    title: 'Solutions Entreprise',
-    description: 'MDM, déploiement masse, gestion parc',
-    price: 'Sur devis',
-    color: 'from-orange-500 to-amber-500',
-    features: ['Parc d\'entreprise', 'Déploiement', 'Support dédié']
-  }
-];
+const STEP_ICONS = [Search, CreditCard, CheckCircle];
 
-/**
- * Composant pour la page d'accueil.
- * Présente le service avec une bannière, les avantages et des témoignages.
- */
-const HomePage = () => {
-  const navigate = useNavigate();
-  const [current, setCurrent] = useState(0);
-  const [isAutoPlay, setIsAutoPlay] = useState(true);
-  const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
+const fmtNum = (n) => n >= 1000
+  ? n.toLocaleString('fr-FR').replace(/\s/g, ' ') + '+'
+  : String(n) + '+';
 
-  useEffect(() => {
-    let interval;
-    if (isAutoPlay) {
-      interval = setInterval(() => {
-        setCurrent(prev => (prev + 1) % sliderImages.length);
-      }, 5000);
-    }
-    return () => clearInterval(interval);
-  }, [isAutoPlay]);
+/* ─── Mobile hero fan card ───────────────────────────────────────── */
+const FanCard = ({ item, position }) => {
+  const isCenter = position === 0;
+  const isLeft   = position === -1;
 
-  // Effet de parallaxe sur le slider
-  useEffect(() => {
-    const handleMouseMove = (e) => {
-      setMousePosition({
-        x: (e.clientX / window.innerWidth - 0.5) * 20,
-        y: (e.clientY / window.innerHeight - 0.5) * 20
-      });
-    };
-    window.addEventListener('mousemove', handleMouseMove);
-    return () => window.removeEventListener('mousemove', handleMouseMove);
-  }, []);
+  const style = isCenter
+    ? { background: '#f8fafc', color: '#0f172a', zIndex: 2, width: 140 }
+    : {
+        background: 'rgba(15,23,42,0.85)',
+        border: '1px solid rgba(255,255,255,0.1)',
+        zIndex: 1,
+        width: 128,
+        transform: `rotate(${isLeft ? -8 : 8}deg) translateY(26px)`,
+      };
 
-  const nextSlide = () => setCurrent((prev) => (prev + 1) % sliderImages.length);
-  const prevSlide = () => setCurrent((prev) => (prev - 1 + sliderImages.length) % sliderImages.length);
+  const Icon = item.icon;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-gray-50 to-white dark:from-slate-900 dark:to-slate-800">
+    <div
+      className="absolute flex flex-col rounded-xl p-3 shadow-xl"
+      style={{ ...style, top: 0, ...( isLeft ? { left: '5%' } : isCenter ? { left: '50%', transform: 'translateX(-50%)' } : { right: '5%' }) }}
+    >
+      <div className={`w-7 h-7 rounded-lg bg-gradient-to-br ${item.gradient} flex items-center justify-center mb-2 flex-shrink-0`}>
+        <Icon className="w-3.5 h-3.5 text-white" />
+      </div>
+      <p className={`text-xs font-bold leading-tight mb-1 ${isCenter ? 'text-slate-800' : 'text-white'}`}>
+        {item.title}
+      </p>
+      <p className={`text-[10px] leading-snug mb-2 ${isCenter ? 'text-slate-500' : 'text-slate-400'}`}>
+        {item.text.slice(0, 55)}&hellip;
+      </p>
+      <div
+        className="mt-auto rounded-md px-2 py-0.5 text-[9px] font-bold text-center"
+        style={
+          isCenter
+            ? { background: 'rgba(22,163,74,0.12)', color: '#15803d' }
+            : { background: 'rgba(96,165,250,0.15)', color: '#60a5fa' }
+        }
+      >
+        {item.badge}
+      </div>
+    </div>
+  );
+};
+
+/* ─── Component ─────────────────────────────────────────────────── */
+const HomePage = () => {
+  const navigate = useNavigate();
+  const { t } = useTranslation();
+
+  const [current, setCurrent]           = useState(0);
+  const [isAutoPlay, setIsAutoPlay]     = useState(true);
+  const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
+  const [fanIdx, setFanIdx]             = useState(0);
+  const [popularServices, setPopularServices] = useState([]);
+  const [newServices, setNewServices]   = useState([]);
+
+  /* Translated data — rebuilt on language change */
+  const sliderImages = SLIDE_URLS.map((url, i) => ({
+    url,
+    title:    t(`home.slide${i}_title`),
+    subtitle: t(`home.slide${i}_subtitle`),
+  }));
+
+  const categories = CATEGORY_META.map(({ key, icon, glow, gradient }) => ({
+    key, icon, glow, gradient,
+    title: t(`home.cat_${key}_title`),
+    text:  t(`home.cat_${key}_text`),
+    badge: t(`home.cat_${key}_badge`),
+  }));
+
+  const steps = STEP_ICONS.map((icon, i) => ({
+    num:   String(i + 1).padStart(2, '0'),
+    icon,
+    title: t(`home.step${i + 1}_title`),
+    text:  t(`home.step${i + 1}_text`),
+  }));
+
+  /* Desktop hero slider */
+  useEffect(() => {
+    if (!isAutoPlay) return;
+    const id = setInterval(() => setCurrent((p) => (p + 1) % sliderImages.length), 5000);
+    return () => clearInterval(id);
+  }, [isAutoPlay, sliderImages.length]);
+
+  /* Parallax */
+  useEffect(() => {
+    const onMove = (e) => setMousePosition({
+      x: (e.clientX / window.innerWidth  - 0.5) * 20,
+      y: (e.clientY / window.innerHeight - 0.5) * 20,
+    });
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, []);
+
+  /* Mobile fan rotation */
+  useEffect(() => {
+    const id = setInterval(() => setFanIdx((p) => (p + 1) % categories.length), 3000);
+    return () => clearInterval(id);
+  }, [categories.length]);
+
+  /* Popular & new services + live stats */
+  useEffect(() => {
+    getPopularServices()
+      .then((res) => setPopularServices(res?.data?.services || []))
+      .catch(() => {});
+
+    serviceService
+      .getServices({ limit: 1000 })
+      .then((res) => {
+        const list = (res?.data?.services || res?.data || [])
+          .slice()
+          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
+          .slice(0, 20);
+        setNewServices(list);
+      })
+      .catch(() => {});
+
+  }, []);
+
+  const nextSlide = () => setCurrent((p) => (p + 1) % sliderImages.length);
+  const prevSlide = () => setCurrent((p) => (p - 1 + sliderImages.length) % sliderImages.length);
+
+  /* Fan helper: pick 3 cards around fanIdx */
+  const fanItems = [
+    categories[(fanIdx - 1 + categories.length) % categories.length],
+    categories[fanIdx],
+    categories[(fanIdx + 1) % categories.length],
+  ];
+
+  return (
+    <div className="relative isolate w-full min-h-screen bg-[#070b1a]">
+      <BackgroundSignal intensity={1.5} />
       <Header />
-      
-      <main className="overflow-hidden">
-        {/* Section Héro avec Slider - Ultra moderne */}
-        <section className="relative h-[90vh] min-h-[600px] flex items-center justify-center overflow-hidden">
-          {/* Slider d'images en background avec effet parallaxe */}
+
+      <main className="w-full overflow-x-hidden">
+
+        {/* ═══════════════════════════════════════════════
+            HERO — desktop (hidden on mobile ≤768px)
+        ══════════════════════════════════════════════════ */}
+        <section className="hidden md:flex relative w-full h-screen min-h-[640px] items-center overflow-hidden">
+          {/* Slider images */}
           <div className="absolute inset-0 w-full h-full">
-            
             {sliderImages.map((img, idx) => (
               <div
                 key={idx}
-                className="absolute inset-0 transition-all duration-1000 ease-out"
+                className="absolute inset-0 w-full h-full transition-all duration-1000 ease-out"
                 style={{
                   opacity: current === idx ? 1 : 0,
-                  transform: current === idx ? `translate(${mousePosition.x}px, ${mousePosition.y}px)` : 'none',
-                  scale: current === idx ? 1.1 : 1,
+                  transform: current === idx
+                    ? `translate(${mousePosition.x}px, ${mousePosition.y}px) scale(1.08)`
+                    : 'scale(1)',
                 }}
               >
-                <img
-                  src={img.url}
-                  alt={img.title}
-                  className="w-full h-full object-cover"
-                />
-                {/* Overlay gradient dynamique */}
-                <div className="absolute inset-0 bg-gradient-to-r from-slate-900/95 via-slate-900/80 to-transparent"></div>
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-900 via-transparent to-transparent"></div>
+                <img src={img.url} alt={img.title} className="w-full h-full object-cover" />
               </div>
             ))}
+            <div className="absolute inset-0 bg-gradient-to-r from-[#070b1a]/97 via-[#070b1a]/80 to-[#070b1a]/40" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#070b1a] via-transparent to-transparent" />
           </div>
 
-          {/* Contenu du slider */}
-          <div className="relative z-10 container mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="max-w-3xl">
-              {/* Badge animé */}
-              <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 text-white mb-6 animate-fadeIn">
-                <Sparkles className="w-4 h-4 text-yellow-400" />
-                <span className="text-sm font-medium">Déblocage instantané - 100% sécurisé</span>
+          {/* Orbs */}
+          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+          <div className="absolute bottom-1/4 right-1/3 w-80 h-80 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
+
+          {/* Content */}
+          <div className="relative z-10 w-full px-4 sm:px-6 lg:px-12 xl:px-20">
+            <div className="max-w-2xl">
+              {/* Badge */}
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20 mb-6">
+                <Zap className="w-3.5 h-3.5" />
+                <span>{t('home.heroBadge')}</span>
               </div>
 
-              {/* Titre avec animation */}
-              <h1 className="text-5xl md:text-7xl font-bold text-white mb-6 animate-slideUp">
-                {sliderImages[current].title}
+              {/* Title */}
+              <h1 className="text-5xl sm:text-6xl md:text-7xl font-black tracking-tight text-white mb-4 leading-none">
+                {sliderImages[current].title.split(' ').map((word, i) =>
+                  i === 0 ? (
+                    <span key={i} className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">
+                      {word}{' '}
+                    </span>
+                  ) : (
+                    <span key={i}>{word} </span>
+                  )
+                )}
               </h1>
-              
-              {/* Sous-titre */}
-              <p className="text-xl md:text-2xl text-white/80 mb-8 animate-slideUp animation-delay-200">
-                {sliderImages[current].subtitle}
-              </p>
+              <p className="text-lg sm:text-xl text-slate-300 mb-8 max-w-xl">{sliderImages[current].subtitle}</p>
 
-              {/* Boutons CTA */}
-              <div className="flex flex-wrap gap-4 animate-slideUp animation-delay-400">
+              {/* CTAs */}
+              <div className="flex flex-wrap gap-4 mb-8">
                 <button
                   onClick={() => navigate('/services')}
-                  className="group relative px-8 py-4 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-xl font-semibold text-lg overflow-hidden transition-all duration-300 hover:shadow-2xl hover:shadow-blue-500/30 hover:scale-105"
+                  className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold text-lg hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_30px_-5px_rgba(34,211,238,0.5)] hover:shadow-[0_0_40px_-5px_rgba(34,211,238,0.7)] hover:scale-105"
                 >
-                  <span className="relative z-10 flex items-center gap-2">
-                    Découvrir nos services
-                    <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-                  </span>
-                  <div className="absolute inset-0 bg-gradient-to-r from-blue-600 to-purple-700 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+                  {t('home.discoverServices')}
+                  <ArrowRight className="w-5 h-5" />
                 </button>
-                
                 <button
-                  onClick={() => navigate('/contact')}
-                  className="px-8 py-4 bg-white/10 backdrop-blur-sm border border-white/20 text-white rounded-xl font-semibold text-lg hover:bg-white/20 transition-all duration-300 hover:scale-105"
+                  onClick={() => navigate('/register')}
+                  className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl border border-white/20 bg-white/5 backdrop-blur-sm text-white font-bold text-lg hover:bg-white/10 hover:border-white/30 transition-all duration-300"
                 >
-                  Contacter le support
+                  {t('home.createAccount')}
                 </button>
+              </div>
+
+              {/* World coverage map */}
+              <div className="max-w-lg">
+                <WorldCoverageMap />
               </div>
             </div>
           </div>
 
-          {/* Contrôles du slider */}
-          <div className="absolute bottom-8 left-1/2 transform -translate-x-1/2 z-20 flex items-center gap-4">
-            <button
-              onClick={prevSlide}
-              className="p-3 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 text-white hover:bg-white/20 transition-all"
-              aria-label="Précédent"
-            >
+          {/* Slider controls */}
+          <div className="absolute bottom-8 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3">
+            <button onClick={prevSlide} className="p-2.5 rounded-full bg-white/5 backdrop-blur-sm border border-white/10 text-white hover:bg-white/15 hover:border-cyan-500/40 transition-all" aria-label="Prev">
               <ChevronRight className="w-5 h-5 rotate-180" />
             </button>
-            
-            {/* Indicateurs */}
             <div className="flex gap-2">
-              {sliderImages.map((_, idx) => (
-                <button
-                  key={idx}
-                  onClick={() => setCurrent(idx)}
-                  className={`h-2 rounded-full transition-all duration-300 ${
-                    current === idx 
-                      ? 'w-8 bg-white' 
-                      : 'w-2 bg-white/50 hover:bg-white/80'
-                  }`}
-                  aria-label={`Aller à la slide ${idx + 1}`}
-                />
+              {sliderImages.map((_, i) => (
+                <button key={i} onClick={() => setCurrent(i)} className={`h-1.5 rounded-full transition-all duration-300 ${current === i ? 'w-8 bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]' : 'w-2 bg-white/30 hover:bg-white/60'}`} aria-label={`Slide ${i + 1}`} />
               ))}
             </div>
-            
-            <button
-              onClick={nextSlide}
-              className="p-3 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 text-white hover:bg-white/20 transition-all"
-              aria-label="Suivant"
-            >
+            <button onClick={nextSlide} className="p-2.5 rounded-full bg-white/5 backdrop-blur-sm border border-white/10 text-white hover:bg-white/15 hover:border-cyan-500/40 transition-all" aria-label="Next">
               <ChevronRight className="w-5 h-5" />
             </button>
-
-            {/* Bouton pause/play */}
-            <button
-              onClick={() => setIsAutoPlay(!isAutoPlay)}
-              className="p-3 rounded-full bg-white/10 backdrop-blur-sm border border-white/20 text-white hover:bg-white/20 transition-all ml-4"
-              aria-label={isAutoPlay ? "Pause" : "Lecture"}
-            >
+            <button onClick={() => setIsAutoPlay(!isAutoPlay)} className="p-2.5 rounded-full bg-white/5 backdrop-blur-sm border border-white/10 text-white hover:bg-white/15 transition-all ml-2" aria-label={isAutoPlay ? 'Pause' : 'Play'}>
               {isAutoPlay ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
             </button>
           </div>
+        </section>
 
-          {/* Scroll indicator */}
-          <div className="absolute bottom-8 right-8 z-20 hidden lg:block animate-bounce">
-            <div className="w-6 h-10 rounded-full border-2 border-white/30 flex justify-center">
-              <div className="w-1 h-2 bg-white rounded-full mt-2 animate-scroll"></div>
-            </div>
+        {/* ═══════════════════════════════════════════════
+            HERO — mobile (≤ 768px only)
+        ══════════════════════════════════════════════════ */}
+        <section
+          className="md:hidden relative mx-4 mt-4 mb-2 overflow-hidden"
+          style={{
+            borderRadius: 20,
+            padding: '24px 16px 28px',
+            background: 'linear-gradient(180deg, #0b1a3a, #071126 60%, #060b18)',
+            border: '1px solid rgba(96,165,250,0.15)',
+          }}
+        >
+          {/* Radial gradient overlay */}
+          <div
+            className="absolute inset-0 pointer-events-none"
+            style={{
+              background: 'radial-gradient(ellipse 90% 55% at 50% 0%, rgba(59,130,246,0.28), transparent 70%)',
+            }}
+          />
+
+          {/* Fan of 3 cards */}
+          <div className="relative h-[210px] mb-5">
+            {fanItems.map((item, i) => (
+              <FanCard key={item.key} item={item} position={i - 1} />
+            ))}
+          </div>
+
+          {/* Title */}
+          <h1 className="text-[30px] font-black text-white leading-tight mb-2 relative z-10" style={{ textAlign: 'left' }}>
+            {t('home.mobileTitleLine1')}{' '}
+            <span className="bg-gradient-to-r from-amber-400 to-yellow-300 bg-clip-text text-transparent">
+              {t('home.mobileTitleHighlight')}
+            </span>
+          </h1>
+          <p className="text-sm text-slate-300 mb-6 relative z-10">
+            {t('home.mobileSubtitle')}
+          </p>
+
+          {/* Primary button — full width, gold */}
+          <button
+            onClick={() => navigate('/services')}
+            className="relative z-10 w-full font-bold text-slate-900 transition-all hover:opacity-90"
+            style={{
+              background: 'linear-gradient(90deg, #f59e0b, #fcd34d)',
+              borderRadius: 14,
+              padding: 16,
+              fontSize: 16,
+            }}
+          >
+            {t('home.mobileDiscoverBtn')}
+          </button>
+
+          {/* Secondary button — blue link */}
+          <div className="relative z-10 mt-3 text-center">
+            <button
+              onClick={() => navigate('/services')}
+              className="text-sm font-medium underline"
+              style={{ color: '#60a5fa' }}
+            >
+              {t('home.mobileSeeServices')}
+            </button>
           </div>
         </section>
 
-        {/* Section Statistiques */}
-        <section className="py-20 bg-white dark:bg-slate-800 relative overflow-hidden">
-          <div className="absolute inset-0 bg-gradient-to-r from-blue-500/5 to-purple-500/5"></div>
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-8">
-              {stats.map((stat, idx) => (
-                <div
-                  key={idx}
-                  className="text-center group cursor-pointer"
-                >
-                  <div className={`inline-flex p-4 rounded-2xl bg-gradient-to-r ${stat.color} bg-opacity-10 mb-4 group-hover:scale-110 transition-transform duration-300`}>
-                    <stat.icon className="w-8 h-8 text-white" />
-                  </div>
-                  <div className="text-3xl lg:text-4xl font-bold text-gray-900 dark:text-white mb-2">
-                    {stat.value}
-                  </div>
-                  <div className="text-sm text-gray-600 dark:text-gray-400">
-                    {stat.label}
-                  </div>
+        {/* ═══════════════════════════════════════════════
+            CATEGORIES
+        ══════════════════════════════════════════════════ */}
+        <section className="w-full px-4 sm:px-6 lg:px-12 py-2">
+          <div className="mx-auto max-w-6xl">
+            <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-violet-500/10 text-violet-400 text-xs font-medium border border-violet-500/20 mb-3">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t('home.categoriesBadge')}</span>
                 </div>
+                <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
+                  {t('home.categoriesTitle')}
+                </h2>
+                <p className="mt-2 max-w-xl text-slate-400">
+                  {t('home.categoriesDesc')}
+                </p>
+              </div>
+              <Link
+                to="/services"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-white/10 bg-white/5 text-sm font-semibold text-slate-300 hover:bg-white/10 hover:text-white hover:border-white/20 transition-all duration-200"
+              >
+                {t('home.seeAllServices')}
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
+
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {categories.map(({ key, icon: Icon, title, text, glow, badge, gradient }) => (
+                <Link
+                  key={key}
+                  to={`/services?category=${key}`}
+                  className={`group relative bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 hover:border-cyan-500/40 hover:bg-white/8 transition-all duration-300 cursor-pointer ${glow}`}
+                >
+                  <span className="absolute top-4 right-4 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/10 text-cyan-400 text-[10px] font-semibold border border-cyan-500/20">
+                    {badge}
+                  </span>
+                  <div className={`mb-4 w-11 h-11 rounded-xl bg-gradient-to-br ${gradient} flex items-center justify-center shadow-[0_0_20px_-4px_rgba(34,211,238,0.5)]`}>
+                    <Icon className="w-5 h-5 text-white" />
+                  </div>
+                  <h3 className="mb-2 text-base font-bold text-white">{title}</h3>
+                  <p className="text-sm text-slate-400 leading-relaxed">{text}</p>
+                  <span className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-cyan-400 group-hover:text-cyan-300 transition-colors">
+                    {t('home.explore')}
+                    <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+                  </span>
+                </Link>
               ))}
             </div>
           </div>
         </section>
 
-        {/* Section Services */}
-        <section className="py-20 bg-gray-50 dark:bg-slate-900">
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="text-center mb-16">
-              <h2 className="text-4xl md:text-5xl font-bold text-gray-900 dark:text-white mb-4">
-                Nos services de déblocage
-              </h2>
-              <p className="text-xl text-gray-600 dark:text-gray-400 max-w-3xl mx-auto">
-                Des solutions professionnelles pour tous vos besoins de déblocage mobile
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8">
-              {services.map((service, idx) => (
-                <div
-                  key={idx}
-                  className="group relative bg-white dark:bg-slate-800 rounded-2xl p-6 shadow-lg hover:shadow-2xl transition-all duration-500 hover:-translate-y-2 cursor-pointer"
-                  onClick={() => navigate('/services')}
-                >
-                  {/* Badge gradient */}
-                  <div className={`absolute top-4 right-4 px-3 py-1 rounded-full text-xs font-semibold bg-gradient-to-r ${service.color} text-white opacity-0 group-hover:opacity-100 transition-opacity`}>
-                    {service.price}
+        {/* ═══════════════════════════════════════════════
+            SERVICES LES PLUS COMMANDES
+        ══════════════════════════════════════════════════ */}
+        {popularServices.length > 0 && (
+          <section className="w-full px-4 sm:px-6 lg:px-12 py-1">
+            <div className="mx-auto max-w-6xl">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20 mb-2">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{t('home.popularBadge')}</span>
                   </div>
-
-                  {/* Icône */}
-                  <div className={`w-16 h-16 rounded-2xl bg-gradient-to-r ${service.color} bg-opacity-10 flex items-center justify-center mb-6 group-hover:scale-110 transition-transform`}>
-                    <service.icon className="w-8 h-8 text-white" />
-                  </div>
-
-                  <h3 className="text-xl font-bold text-gray-900 dark:text-white mb-2">
-                    {service.title}
-                  </h3>
-                  
-                  <p className="text-gray-600 dark:text-gray-400 mb-4">
-                    {service.description}
+                  <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                    {t('home.popularTitle')}
+                  </h2>
+                  <p className="mt-1 text-slate-400 text-sm">
+                    {t('home.popularDesc')}
                   </p>
+                </div>
+                <Link
+                  to="/services"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors"
+                >
+                  {t('home.seeAll')} <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
+              <ServiceSlider services={popularServices} intervalMs={3000} showNew={false} />
+            </div>
+          </section>
+        )}
 
-                  {/* Features list */}
-                  <ul className="space-y-2 mb-6">
-                    {service.features.map((feature, fidx) => (
-                      <li key={fidx} className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-500">
-                        <CheckCircle className="w-4 h-4 text-green-500" />
-                        {feature}
-                      </li>
-                    ))}
-                  </ul>
-
-                  {/* Lien */}
-                  <div className="flex items-center gap-2 text-blue-500 font-semibold group-hover:gap-3 transition-all">
-                    En savoir plus
-                    <ArrowRight className="w-4 h-4" />
+        {/* ═══════════════════════════════════════════════
+            SERVICES NOUVELLEMENT AJOUTES
+        ══════════════════════════════════════════════════ */}
+        {newServices.length > 0 && (
+          <section className="w-full px-4 sm:px-6 lg:px-12 py-1">
+            <div className="mx-auto max-w-6xl">
+              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-500/10 text-green-400 text-xs font-medium border border-green-500/20 mb-2">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{t('home.newBadge')}</span>
                   </div>
+                  <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                    {t('home.newTitle')}
+                  </h2>
+                  <p className="mt-1 text-slate-400 text-sm">
+                    {t('home.newDesc')}
+                  </p>
+                </div>
+                <Link
+                  to="/services"
+                  className="inline-flex items-center gap-1.5 text-sm font-medium text-green-400 hover:text-green-300 transition-colors"
+                >
+                  {t('home.seeAll')} <ArrowRight className="w-4 h-4" />
+                </Link>
+              </div>
+              <ServiceSlider services={newServices} intervalMs={3500} showNew={true} />
+            </div>
+          </section>
+        )}
 
-                  {/* Effet de glow */}
-                  <div className={`absolute inset-0 rounded-2xl bg-gradient-to-r ${service.color} opacity-0 group-hover:opacity-10 transition-opacity pointer-events-none`}></div>
+        {/* ═══════════════════════════════════════════════
+            COMMENT CA MARCHE
+        ══════════════════════════════════════════════════ */}
+        <section className="w-full px-4 sm:px-6 lg:px-12 py-2">
+          <div className="mx-auto max-w-6xl">
+            <div className="text-center mb-4">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20 mb-3">
+                <Zap className="w-3.5 h-3.5" />
+                <span>{t('home.howBadge')}</span>
+              </div>
+              <h2 className="text-3xl sm:text-4xl font-black text-white tracking-tight">
+                {t('home.howTitle')}
+              </h2>
+              <p className="mt-3 text-slate-400 max-w-xl mx-auto">
+                {t('home.howDesc')}
+              </p>
+            </div>
+
+            <div className="grid gap-4 md:grid-cols-3 relative">
+              <div className="hidden md:block absolute top-10 left-[calc(16.66%+2rem)] right-[calc(16.66%+2rem)] h-px bg-gradient-to-r from-cyan-500/50 via-violet-500/50 to-cyan-500/50" />
+              {steps.map(({ num, icon: Icon, title, text }) => (
+                <div key={num} className="relative text-center">
+                  <div className="relative inline-flex flex-col items-center mb-3">
+                    <div className="w-20 h-20 rounded-2xl bg-white/5 backdrop-blur-xl border border-white/10 flex items-center justify-center mb-2 hover:border-cyan-500/40 transition-all group">
+                      <Icon className="w-8 h-8 text-cyan-400" />
+                    </div>
+                    <span className="text-xs font-black text-slate-600 tracking-widest">{num}</span>
+                  </div>
+                  <h3 className="text-lg font-bold text-white mb-2">{title}</h3>
+                  <p className="text-sm text-slate-400 leading-relaxed max-w-xs mx-auto">{text}</p>
                 </div>
               ))}
             </div>
           </div>
         </section>
 
-        
-        
-
-        {/* Section CTA */}
-        <section className="py-20 bg-gradient-to-r from-blue-600 to-purple-600 relative overflow-hidden">
-          <div className="absolute inset-0 bg-grid-white/10 [mask-image:radial-gradient(ellipse_at_center,white,transparent)]"></div>
-          
-          <div className="container mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
-            <div className="max-w-4xl mx-auto text-center">
-              <h2 className="text-4xl md:text-5xl font-bold text-white mb-6">
-                Prêt à débloquer votre appareil ?
-              </h2>
-              <p className="text-xl text-white/80 mb-8">
-                Rejoignez des milliers de clients satisfaits et débloquez votre mobile en quelques minutes
-              </p>
-              <div className="flex flex-wrap gap-4 justify-center">
-                <button
-                  onClick={() => navigate('/register')}
-                  className="px-8 py-4 bg-white text-blue-600 rounded-xl font-semibold text-lg hover:shadow-2xl hover:scale-105 transition-all duration-300"
-                >
-                  Commencer maintenant
-                </button>
-                <button
-                  onClick={() => navigate('/contact')}
-                  className="px-8 py-4 bg-white/10 backdrop-blur-sm border border-white/20 text-white rounded-xl font-semibold text-lg hover:bg-white/20 transition-all duration-300"
-                >
-                  Contactez-nous
-                </button>
+        {/* ═══════════════════════════════════════════════
+            CTA FINALE
+        ══════════════════════════════════════════════════ */}
+        <section className="w-full px-4 sm:px-6 lg:px-12 py-2">
+          <div className="mx-auto max-w-4xl">
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 border border-white/10 p-6 sm:p-10 text-center">
+              <div className="absolute -top-20 -left-20 w-64 h-64 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
+              <div className="absolute -bottom-20 -right-20 w-64 h-64 bg-violet-600/10 rounded-full blur-3xl pointer-events-none" />
+              <div className="relative z-10">
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20 mb-5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{t('home.ctaBadge')}</span>
+                </div>
+                <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white mb-4 tracking-tight">
+                  {t('home.ctaTitle1')}{' '}
+                  <span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">
+                    {t('home.ctaTitleHighlight')}
+                  </span>{' '}
+                  {t('home.ctaTitle2')}
+                </h2>
+                <p className="text-lg text-slate-400 mb-8 max-w-xl mx-auto">
+                  {t('home.ctaDesc')}
+                </p>
+                <div className="flex flex-wrap gap-4 justify-center">
+                  <button
+                    onClick={() => navigate('/register')}
+                    className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold text-lg hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_30px_-5px_rgba(34,211,238,0.5)] hover:shadow-[0_0_40px_-5px_rgba(34,211,238,0.7)] hover:scale-105"
+                  >
+                    {t('home.ctaStart')}
+                    <ArrowRight className="w-5 h-5" />
+                  </button>
+                  <button
+                    onClick={() => navigate('/contact')}
+                    className="inline-flex items-center gap-2 px-8 py-4 rounded-2xl border border-white/15 bg-white/5 text-white font-bold text-lg hover:bg-white/10 hover:border-white/25 transition-all duration-300"
+                  >
+                    {t('home.ctaContact')}
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </section>
+
       </main>
 
       <Footer />

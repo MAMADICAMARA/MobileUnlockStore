@@ -15,6 +15,8 @@ const notificationRoutes = require('./routes/notificationRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const providerRoutes = require('./routes/providerRoutes');
 const webhookRoutes  = require('./routes/webhookRoutes');
+const providerFeedbackRoutes = require('./routes/providerFeedbackRoutes');
+const faqRoutes              = require('./routes/faqRoutes');
 
 const app = express();
 
@@ -83,6 +85,16 @@ const loginLimiter = rateLimit({
   skip: (req) => req.method === 'OPTIONS',
 });
 
+// Changement de mot de passe — strict : 5 tentatives / 15 minutes (B-1 complément rate limit)
+const changePasswordLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  handler: rateLimitHandler('Trop de tentatives de changement de mot de passe. Réessayez dans 15 minutes.'),
+  skip: (req) => req.method === 'OPTIONS',
+});
+
 // API général — 200 requêtes / minute par IP
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -94,9 +106,10 @@ const apiLimiter = rateLimit({
 });
 
 // ⚠️ Appliquer les limiteurs auth AVANT les routes auth
-app.use('/api/auth/register', registerLimiter);
-app.use('/api/auth/login',    loginLimiter);
-app.use('/api',                apiLimiter);
+app.use('/api/auth/register',        registerLimiter);
+app.use('/api/auth/login',           loginLimiter);
+app.use('/api/auth/change-password', changePasswordLimiter);
+app.use('/api',                       apiLimiter);
 
 // ─── Health check ─────────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
@@ -117,18 +130,19 @@ app.use('/api/payments',      paymentRoutes);
 app.use('/api',               providerRoutes);
 // Webhooks fournisseurs — PUBLIC, sécurisé par signature HMAC (pas de JWT)
 app.use('/api/webhook',       webhookRoutes);
+// Callbacks fournisseurs API (Dhru, UnlockRapide, REST générique) — PUBLIC, auth dans l'adaptateur
+app.use('/api/provider-feedback', providerFeedbackRoutes);
+app.use('/api/faq',               faqRoutes);
+
+const activityRoutes = require('./routes/activityRoutes');
+app.use('/api/activity',          activityRoutes);
 
 // ─── Fichiers statiques (uploads) ────────────────────────────────────────────
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((req, res) => {
-  res.status(404).json({
-    status:  'error',
-    message: 'Route non trouvée',
-    path:    req.originalUrl,
-    method:  req.method,
-  });
+  res.status(404).json({ status: 'error', message: 'Route non trouvée.' });
 });
 
 // ─── Gestionnaire d'erreurs global ───────────────────────────────────────────
@@ -137,11 +151,12 @@ app.use((err, req, res, next) => {
   if (err.type === 'entity.parse.failed') {
     return res.status(400).json({ success: false, message: 'Corps de requête JSON invalide.' });
   }
-  console.error('❌ Erreur globale:', err.message);
-  res.status(err.status || 500).json({
-    status:  'error',
-    message: err.message || 'Erreur interne du serveur',
-  });
+  const status = err.status || err.statusCode || 500;
+  // En production on ne divulgue pas les détails d'erreur internes (5xx)
+  const isProd   = process.env.NODE_ENV === 'production';
+  const message  = isProd && status >= 500 ? 'Erreur interne du serveur.' : (err.message || 'Erreur interne du serveur.');
+  if (status >= 500) console.error('❌ Erreur globale:', err.message, err.stack);
+  res.status(status).json({ status: 'error', message });
 });
 
 module.exports = app;

@@ -1,7 +1,7 @@
 // src/pages/admin/AdminServicesPage.jsx
 import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Server, Sparkles } from 'lucide-react';
+import { X, Server, Sparkles, EyeOff, Loader2 } from 'lucide-react';
 import ServiceForm from '../../components/admin/ServiceForm';
 import adminService from '../../services/adminService';
 
@@ -22,6 +22,8 @@ const AdminServicesPage = () => {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedService, setSelectedService] = useState(null);
   const [formLoading, setFormLoading] = useState(false);
+  const [deactivating, setDeactivating] = useState(false);
+  const [deactivateResult, setDeactivateResult] = useState(null);
 
   useLockBodyScroll(isModalOpen);
 
@@ -80,6 +82,25 @@ const AdminServicesPage = () => {
     }
   };
 
+  const handleDeactivateUnlinked = async () => {
+    if (!window.confirm(`Désactiver tous les services manuels sans fournisseur associé ?\nCes services ne seront plus visibles par les clients.`)) return;
+    setDeactivating(true);
+    setDeactivateResult(null);
+    try {
+      const res = await adminService.deactivateUnlinkedServices();
+      setDeactivateResult({ success: true, message: res.data.message });
+      if (res.data.deactivated > 0) {
+        const response = await adminService.getAllServices();
+        setServices(response.data || []);
+      }
+    } catch (err) {
+      setDeactivateResult({ success: false, message: err.response?.data?.message || 'Erreur lors de la désactivation.' });
+    } finally {
+      setDeactivating(false);
+      setTimeout(() => setDeactivateResult(null), 5000);
+    }
+  };
+
   const handleDelete = async (serviceId) => {
     if (!window.confirm('Confirmez-vous la suppression de ce service ?')) return;
     try {
@@ -99,13 +120,35 @@ const AdminServicesPage = () => {
           <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-white">
             Gestion des Services
           </h1>
-          <button
-            onClick={handleCreate}
-            className="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-medium shadow transition text-sm sm:text-base"
-          >
-            + Ajouter un service
-          </button>
+          <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+            <button
+              onClick={handleDeactivateUnlinked}
+              disabled={deactivating || loading}
+              title="Désactiver tous les services manuels sans fournisseur associé"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-amber-500 hover:bg-amber-600 disabled:opacity-50 text-white rounded-xl font-medium shadow transition text-sm"
+            >
+              {deactivating ? <Loader2 className="w-4 h-4 animate-spin" /> : <EyeOff className="w-4 h-4" />}
+              Désactiver sans fournisseur
+            </button>
+            <button
+              onClick={handleCreate}
+              className="flex-1 sm:flex-none w-full sm:w-auto bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-medium shadow transition text-sm sm:text-base"
+            >
+              + Ajouter un service
+            </button>
+          </div>
         </div>
+
+        {deactivateResult && (
+          <div className={`mb-4 p-3 rounded-xl text-sm font-medium flex items-center gap-2 ${
+            deactivateResult.success
+              ? 'bg-amber-50 border border-amber-200 text-amber-800 dark:bg-amber-900/20 dark:border-amber-700 dark:text-amber-300'
+              : 'bg-red-50 border border-red-200 text-red-700 dark:bg-red-900/20 dark:border-red-700 dark:text-red-300'
+          }`}>
+            {deactivateResult.success ? <EyeOff className="w-4 h-4 flex-shrink-0" /> : <X className="w-4 h-4 flex-shrink-0" />}
+            {deactivateResult.message}
+          </div>
+        )}
 
         {error && (
           <div className="mb-6 p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl">

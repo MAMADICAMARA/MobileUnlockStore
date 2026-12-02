@@ -11,6 +11,8 @@ exports.handleWebhook = async (req, res) => {
     const { providerSlug } = req.params;
     const provider = await PaymentProvider.findOne({ slug: providerSlug });
     if (!provider) return res.status(404).json({ success: false, message: 'Provider non trouvé.' });
+    // F02 fix : rejeter silencieusement si le provider est désactivé (pas d'erreur 404 pour ne pas exposer l'existence)
+    if (!provider.isActive) return res.status(200).json({ success: true });
 
     const apiKeys = decryptApiKeys(provider);
     const service = getPaymentService(providerSlug);
@@ -33,19 +35,21 @@ exports.handleWebhook = async (req, res) => {
       return res.status(200).json(providerSlug === 'binancepay' ? service.ACK_RESPONSE : { success: true });
     }
 
+    // F02 fix : on passe providerId pour que confirmAndCredit vérifie l'appariement provider↔transaction
+    // F15 fix : on passe confirmedAmount pour comparaison montant attendu vs montant payé
     await confirmAndCredit({
-      internalRef: result.internalRef,
-      providerStatus: result.status,
-      rawResponse: result.raw,
-      providerId: provider._id,
+      internalRef:     result.internalRef,
+      providerStatus:  result.status,
+      rawResponse:     result.raw,
+      providerId:      provider._id,
+      confirmedAmount: result.confirmedAmount ?? null,
     });
 
     // Toujours répondre rapidement — format d'accusé spécifique pour Binance Pay.
     res.status(200).json(providerSlug === 'binancepay' ? service.ACK_RESPONSE : { success: true });
   } catch (error) {
     console.error('Erreur webhook paiement:', error.message);
-    // On accuse quand même réception pour éviter des re-livraisons en boucle
-    // côté provider ; l'erreur est loguée pour investigation manuelle.
-    res.status(200).json({ success: false, message: 'Erreur de traitement (déjà accusée réception).' });
+    // F14 fix : répondre 500 pour que le provider retente — une erreur interne ne doit pas être masquée.
+    res.status(500).json({ success: false, message: 'Erreur interne.' });
   }
 };

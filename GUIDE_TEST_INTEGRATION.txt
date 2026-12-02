@@ -1,0 +1,297 @@
+════════════════════════════════════════════════════════════════════════════
+ GUIDE DE TEST — Intégration fournisseur (nouveau moteur)
+ Date : 2026-11-26
+════════════════════════════════════════════════════════════════════════════
+
+Ce guide couvre 8 scénarios du plus simple au plus complexe.
+Aucun scénario n'appelle un vrai fournisseur payant — on utilise un
+serveur mock local (back/tests/mock-provider-server.js).
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+PRÉPARATION (une seule fois)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Terminal 1 — Tests Jest (automatiques, 21 tests) :
+  cd back
+  npm test
+  → Résultat attendu : "21 passed, 0 failed"
+
+Terminal 2 — Serveur mock fournisseur :
+  cd back
+  node tests/mock-provider-server.js 7070
+  → "Serveur fournisseur démarré → http://127.0.0.1:7070"
+
+Terminal 3 — Backend :
+  cd back
+  node server.js
+  → Worker démarre, tick toutes les 10 secondes
+
+Terminal 4 — Frontend :
+  cd front
+  npm run dev
+  → http://localhost:5173
+
+Connexion admin : utilisez votre compte admin existant.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 0 — Tests Jest automatiques
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Ce que couvrent les 21 tests :
+  ✓  Adaptateur Dhru : contrat de l'interface (assertAdapter)
+  ✓  GET /account → capabilities, balance, currency
+  ✓  GET /products → catalogue avec champs
+  ✓  POST /order → payload correct, reference_id, feedback_url
+  ✓  POST /order_query → parsing {items:{uuid:{state,status,replay}}}
+  ✓  GET /order → statut simple
+  ✓  parseFeedback → décode base64, lit order_id (pas order_uuid)
+  ✓  Logs : token absent des requêtes journalisées
+  ✓  enqueueOrder → passe à 'queued', idempotent, concurrent
+  ✓  deliverOrder → once only, idempotent, refuse rejected si déjà success
+  ✓  refundOrderOnce → once only, idempotent, concurrent, refuse si non remboursable
+
+Commande :
+  cd back && npm test
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 1 — Configurer un fournisseur et synchroniser son catalogue
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : vérifier la configuration, le test de connexion et la synchro.
+
+Étapes UI :
+  1. Admin → Fournisseurs → Ajouter
+  2. Remplir :
+     - Nom : "Mock Provider Test"
+     - Type d'intégration : "Dhru Fusion Pro"
+     - Base URL : http://127.0.0.1:7070
+     - Clé API : test-token (n'importe quoi)
+     - Environnement : Sandbox
+     - Mode de suivi : Les deux (polling + callback)
+  3. Enregistrer.
+  4. Depuis la liste fournisseurs : cliquer "Tester" sur la ligne.
+     → Résultat attendu : succès, balance "150.00 USD", capabilities polling ✓
+  5. Cliquer "Catalogue" → "Synchroniser".
+     → Résultat attendu : "2 produits synchronisés"
+       - "Déblocage iPhone AT&T (TEST)" — coût 2.50 USD
+       - "Déblocage Samsung Factory (TEST)" — coût 1.80 USD
+
+Vérification catalogue :
+  6. Ouvrir un produit → saisir un prix de vente (ex: 15 000 FG).
+  7. Cocher "Publié" → Enregistrer.
+     → Le toggle passe à indigo, Enregistré ✓
+  8. Si tu essaies de publier SANS prix → message d'erreur attendu.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 2 — Flux nominal : placement → polling → livraison
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : cycle complet queued → submitted → success → Terminé.
+
+Prérequis : fournisseur configuré (Scénario 1), un service associé dans
+Providers Mapping avec le code produit "101".
+
+Étape A — Mettre le mock en mode "placement OK + statut processing" :
+  curl -X POST http://127.0.0.1:7070/mock-reset \
+    -H "Content-Type: application/json" \
+    -d '{"scenario":"placement_ok"}'
+
+Étape B — Créer une commande en 'queued' via curl (simule un client) :
+  Remplacer ORDER_ID par l'ID d'une vraie commande existante en base.
+  Ou : créer directement via l'API d'admin une commande "En cours" et
+  utiliser le dashboard fournisseur pour la mettre en file.
+
+  Alternative directe (curl sur route admin) :
+  Depuis le Dashboard Fournisseur → trouver une commande "En cours"
+  existante → bouton "Voir" → vérifier l'état moteur.
+
+Étape C — Observer le worker (Terminal 3) :
+  Après max 10 secondes :
+  → "[WORKER] Processing queued orders..."
+  → "[WORKER] Placing order ..."
+  → "[WORKER] Order placed → submitted"
+
+  Dans le mock (Terminal 2) :
+  → [MOCK] POST /order  scenario=placement_ok
+
+Étape D — Vérifier l'état dans le dashboard :
+  Admin → Tableau de bord fournisseurs
+  → La commande doit être en état moteur "📤 Soumis" ou "⚙️ En traitement"
+
+Étape E — Faire passer le mock en succès :
+  curl -X POST http://127.0.0.1:7070/mock-control \
+    -H "Content-Type: application/json" \
+    -d '{"scenario":"status_success"}'
+
+Étape F — Attendre le prochain tick du worker (~10s) :
+  → "[WORKER] Polling order ..."
+  → "[WORKER] Order delivered → success"
+  Côté dashboard : état moteur "✅ Livré", statut "✅ Terminé"
+  Panneau "Voir" : Code livré = "UNLOCK-CODE-TEST-123"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 3 — Placement refusé par le fournisseur → retry_wait → retry
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : vérifier la gestion d'un placement rejeté (ex: produit indispo).
+
+Étape A :
+  curl -X POST http://127.0.0.1:7070/mock-reset \
+    -H "Content-Type: application/json" \
+    -d '{"scenario":"placement_fail"}'
+
+Étape B : Mettre une commande en 'queued'.
+
+Étape C — Observer le worker :
+  → "[WORKER] Placement error → kind=provider_rejected"
+  État moteur attendu : "🔄 Attente" (retry_wait)
+
+Étape D — Passer le mock en mode OK puis attendre le retry :
+  curl -X POST http://127.0.0.1:7070/mock-control \
+    -H "Content-Type: application/json" \
+    -d '{"scenario":"placement_ok"}'
+  Après le délai de retry (~15 min en prod, ou forcer via le bouton
+  "Vérifier" dans le dashboard) :
+  → La commande passe à "submitted".
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 4 — Placement timeout → état unknown → réconciliation
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : vérifier le cas le plus dangereux — le fournisseur ne répond pas.
+Le moteur ne peut pas savoir si l'argent a été débité.
+
+ATTENTION : ce scénario génère un timeout côté client. Le worker
+marque la commande 'unknown' et envoie une alerte admin.
+
+Étape A :
+  curl -X POST http://127.0.0.1:7070/mock-reset \
+    -H "Content-Type: application/json" \
+    -d '{"scenario":"placement_timeout"}'
+
+Étape B : Mettre une commande en 'queued'.
+
+Étape C — Observer le worker :
+  → Après le timeout (placement timeout = 60s par défaut, réduit pour le test)
+  → "[WORKER] UNKNOWN outcome — cannot determine if order was placed"
+  État moteur attendu : "⚠️ Inconnu"
+
+Étape D — Tester "Réconcilier" (dashboard) :
+  Bouton orange "⚠️" sur la ligne → le moteur interroge le fournisseur
+  en cherchant par reference_id.
+
+  Pour tester une résolution manuelle :
+  Bouton "🔧" → Modal "Résoudre" :
+    - Décision : "Confirmer non envoyé" → note "Test timeout"
+    - Confirmer → commande passe à 'not_placed'
+
+Étape E — Rembourser :
+  Bouton "💰 Rembourser" → confirmer.
+  → Solde client recrédité une seule fois.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 5 — Callback (webhook) du fournisseur
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : simuler un callback entrant du fournisseur.
+
+Le callback est reçu sur : POST /api/provider-feedback/:slug
+(slug = identifiant du fournisseur, ex: "mock-provider-test")
+
+Prérequis : une commande en état 'submitted' avec un providerOrderUuid.
+
+Envoi d'un callback de succès :
+  curl -X POST http://localhost:5000/api/provider-feedback/mock-provider-test \
+    -H "Content-Type: application/json" \
+    -d '{
+      "order_id": "MOCK-XXXXXXXXXX",
+      "reference_id": "MUS-<orderId>-A1",
+      "status": "success",
+      "replay": "VU5MT0NLLUNPREUtVEVTVA=="
+    }'
+
+  (VU5MT0NLLUNPREUtVEVTVA== = base64 de "UNLOCK-CODE-TEST")
+
+Résultat attendu :
+  - Réponse 200 {"accepted": true}
+  - Le moteur accélère le polling (providerNextActionAt mis à maintenant)
+  - Puisque le fournisseur mock n'a pas capability orderStatus.available=false,
+    le callback accélère mais ne livre pas directement.
+  - Le prochain tick du worker voit le polling accéléré et interroge le mock.
+  - Si le mock est en mode 'status_success' → livraison.
+
+Callback avec mauvais format (test sécurité) :
+  curl -X POST http://localhost:5000/api/provider-feedback/mock-provider-test \
+    -H "Content-Type: application/json" \
+    -d '{"hack": "injection"}'
+  → Résultat attendu : 400 "Corps de callback invalide"
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 6 — Remboursement unique (protection anti-double crédit)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : prouver qu'un remboursement ne peut être fait qu'une seule fois.
+
+Depuis le dashboard, sur une commande "Rejeté" ou "Échoué" :
+  1. Cliquer "Rembourser" → Confirmer → solde recrédité.
+  2. Cliquer "Rembourser" une seconde fois → le bouton ne doit plus
+     apparaître (statut = "Remboursé") OU répondre
+     "Déjà remboursé" si appelé directement.
+
+Via curl (double appel simultané, déjà couvert par les Jest) :
+  cd back && npx jest "tests/providers/settlement.test.js" --forceExit
+  → "deux appels simultanés de remboursement → un seul crédit" ✓
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 7 — Flux sans fournisseur (non-régression flux manuel)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+Objectif : vérifier que les commandes sans association fournisseur
+continuent à fonctionner exactement comme avant.
+
+  1. Créer un service sans aucune association ProviderService.
+  2. Un client commande ce service.
+  3. Vérifier : providerState = null, providerId = null.
+     Le worker ignore cette commande (aucun appel au mock).
+  4. Admin traite manuellement depuis Commandes → "Terminé".
+  → Aucun changement de comportement.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+SCÉNARIO 8 — Test avec le vrai token UnlockRapide (READ ONLY)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+IMPORTANT : Ne faire que des lectures (GET /account, GET /products).
+Aucune commande réelle sans autorisation explicite.
+
+Prérequis :
+  - Token API Pro UnlockRapide dans .env : UNLOCKRAPIDE_API_TOKEN=...
+  - Le token est sur la page "Accès API → onglet API Pro" d'UnlockRapide.
+
+Étapes :
+  1. Admin → Fournisseurs → Ajouter
+     - Type : "UnlockRapide Pro"
+     - Base URL : https://unlockrapide.com/api/reseller/v1 (pré-remplie)
+     - Clé API : ton token Pro
+  2. "Tester la connexion" → voir le vrai solde + capabilities.
+  3. "Catalogue" → "Synchroniser" → voir les vrais produits et prix.
+  4. S'arrêter ici. Ne pas créer d'association ProviderService
+     avant d'être prêt à passer une vraie commande.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+RÉCAPITULATIF — État moteur et ce que tu dois voir dans le dashboard
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+État moteur    Ce que fait le worker             Action admin possible
+─────────────  ────────────────────────────────  ──────────────────────────
+🕐 En file     Attend le prochain tick            —
+⚡ Placement…  POST /order en cours               —
+🔄 Attente     Délai avant retry (15 min)         Vérifier (accélère)
+⚠️ Inconnu     Timeout placement, outcome inconnu Réconcilier, Résoudre
+📤 Soumis      En attente 1er polling (60s)       Vérifier
+⚙️ Traitement  Polling en cours                   Vérifier
+😴 Indisponible Fournisseur dit "unavailable"     Vérifier (réessaie)
+✅ Livré       Terminé, replay stocké             —
+❌ Rejeté      Fournisseur a rejeté               Renvoyer, Rembourser
+⚠️ Non placé   Jamais envoyé (confirmed)         Renvoyer, Rembourser
+🔧 Manuel      Intervention admin requise         Résoudre
+════════════════════════════════════════════════════════════════════════════

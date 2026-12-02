@@ -50,6 +50,9 @@ const checkStatus = async ({ transaction, apiKeys }) => {
 // Nécessite le corps BRUT (non parsé en JSON) — voir req.rawBody, capturé
 // globalement dans back/app.js via l'option `verify` de express.json().
 const verifyWebhook = ({ rawBody, headers, apiKeys }) => {
+  // F16 fix : refuser si le secret n'est pas configuré
+  if (!apiKeys.webhookSecret) return { valid: false, error: 'webhookSecret non configuré.' };
+  if (!rawBody) return { valid: false, error: 'Corps brut manquant (req.rawBody vide).' };
   const stripe = Stripe(apiKeys.key2);
   let event;
   try {

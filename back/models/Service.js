@@ -76,6 +76,21 @@ const ServiceSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.Mixed,
     default: {},
   },
+  // Traductions optionnelles — si absentes, le frontend affiche name/description (français)
+  translations: {
+    en: {
+      name:        { type: String, default: '', trim: true },
+      description: { type: String, default: '', trim: true },
+    },
+  },
+
+  // Durée de validité de licence (optionnel) — si renseigné, une licence est créée automatiquement à la fin de commande
+  licenseDuration: {
+    years:  { type: Number, default: 0, min: 0 },
+    months: { type: Number, default: 0, min: 0 },
+    days:   { type: Number, default: 0, min: 0 },
+    hours:  { type: Number, default: 0, min: 0 },
+  },
 }, {
   timestamps: true,
 });

@@ -1,13 +1,29 @@
 // back/routes/orderRoutes.js
-const express  = require('express');
-const router   = express.Router();
+const express    = require('express');
+const router     = express.Router();
+const mongoose   = require('mongoose');
 const { protect, admin } = require('../middleware/authMiddleware');
 const Order    = require('../models/Order');
 const Service  = require('../models/Service');
+const ProviderCatalogItem = require('../models/ProviderCatalogItem');
 const User     = require('../models/User');
 const Notification = require('../models/Notification');
 const ProviderService = require('../models/ProviderService');
-const { sendOrderToProvider, notifyAllAdmins } = require('../services/providerService');
+const { notifyAllAdmins } = require('../utils/notifications');
+const { enqueueOrder }   = require('../services/providerEngine');
+const { randomBytes } = require('crypto');
+const License = require('../models/License');
+
+// Extrait la première valeur significative de deliveryData pour servir de clé de licence
+const extractLicenseKey = (deliveryData) => {
+  if (!deliveryData) return null;
+  const prio = ['unlockCode', 'licenseKey', 'accessCode', 'password', 'code', 'key', 'result'];
+  for (const k of prio) {
+    if (deliveryData[k]) return String(deliveryData[k]);
+  }
+  const vals = Object.values(deliveryData).filter(v => v);
+  return vals.length ? String(vals[0]) : null;
+};
 
 // ─── Utilitaire notification ──────────────────────────────────────────────────
 const createNotification = async ({ userId, title, message, type = 'info' }) => {
@@ -69,8 +85,9 @@ router.put('/admin/:id', protect, admin, async (req, res) => {
     if (adminNotes !== undefined) updateFields.adminNotes = adminNotes;
 
     const order = await Order.findByIdAndUpdate(req.params.id, { $set: updateFields }, { new: true })
-      .populate('userId',    'name email balance role createdAt isActive')
-      .populate('serviceId', 'name category price deliveryTime fieldsRequired');
+      .populate('userId',       'name email balance role createdAt isActive')
+      .populate('serviceId',    'name category price deliveryTime fieldsRequired licenseDuration')
+      .populate('catalogItemId','name licenseDuration');
 
     if (!order) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
 
@@ -82,6 +99,47 @@ router.put('/admin/:id', protect, admin, async (req, res) => {
         message: `Les identifiants pour votre commande "${order.serviceDetails?.name || 'Service'}" sont prêts. Consultez votre commande pour les récupérer.`,
         type:    'success',
       });
+    }
+
+    // Création automatique de licence si le service ou l'item catalogue a une durée configurée
+    if (order.status === 'Terminé') {
+      let dur = null;
+      let productName = order.serviceDetails?.name || 'Service';
+      if (order.serviceId) {
+        const svc = order.serviceId.licenseDuration
+          ? order.serviceId
+          : await Service.findById(order.serviceId._id || order.serviceId).select('licenseDuration name').lean().catch(() => null);
+        if (svc) { dur = svc.licenseDuration; productName = svc.name || productName; }
+      }
+      if (!dur && order.catalogItemId) {
+        const ci = order.catalogItemId.licenseDuration
+          ? order.catalogItemId
+          : await ProviderCatalogItem.findById(order.catalogItemId._id || order.catalogItemId).select('licenseDuration name').lean().catch(() => null);
+        if (ci) { dur = ci.licenseDuration; productName = ci.name || productName; }
+      }
+      const hasDur = dur && (dur.years > 0 || dur.months > 0 || dur.days > 0 || dur.hours > 0);
+      if (hasDur) {
+        const activatedAt = new Date();
+        const expiryDate  = new Date(activatedAt);
+        if (dur.years)  expiryDate.setFullYear(expiryDate.getFullYear() + dur.years);
+        if (dur.months) {
+          const m = expiryDate.getMonth() + dur.months;
+          expiryDate.setMonth(m);
+          if (expiryDate.getMonth() !== m % 12) expiryDate.setDate(0);
+        }
+        if (dur.days)   expiryDate.setDate(expiryDate.getDate() + dur.days);
+        if (dur.hours)  expiryDate.setHours(expiryDate.getHours() + dur.hours);
+        const licKey = extractLicenseKey(deliveryData) || randomBytes(16).toString('hex');
+        const userId = order.userId?._id || order.userId;
+        await License.create({
+          user:        userId,
+          orderId:     order._id,
+          productName,
+          key:         licKey,
+          activatedAt,
+          expiryDate,
+        }).catch(err => { if (err.code !== 11000) console.error('[License] create failed (orderRoutes):', err.message); });
+      }
     }
 
     res.json({ success: true, data: order });
@@ -113,14 +171,178 @@ router.get('/:id', protect, async (req, res) => {
 
 // ✅ POST /api/orders — Créer une commande + déduire le solde
 router.post('/', protect, async (req, res) => {
-  try {
-    const userId = req.user.id || req.user._id;
-    const { serviceId, userSubmittedData, quantity } = req.body;
+  const userId = req.user.id || req.user._id;
+  const { serviceId, catalogItemId, userSubmittedData = {}, quantity, idempotencyKey } = req.body;
 
-    // Récupérer le service
+  // F31 fix : vérifier la 2FA côté serveur
+  try {
+    const userCheck = await User.findById(userId).select('twoFactorEnabled').lean();
+    if (!userCheck?.twoFactorEnabled) {
+      return res.status(403).json({ success: false, message: 'L\'authentification à deux facteurs (2FA) est requise pour passer une commande.' });
+    }
+  } catch (twoFaErr) {
+    console.error('[ORDER] 2FA check error:', twoFaErr.message);
+    return res.status(500).json({ success: false, message: 'Erreur de vérification du compte. Réessayez.' });
+  }
+
+  // F32 fix : valider serviceId comme ObjectId valide ; limiter la taille de userSubmittedData
+  if (serviceId && !mongoose.Types.ObjectId.isValid(serviceId)) {
+    return res.status(400).json({ success: false, message: 'serviceId invalide.' });
+  }
+  if (catalogItemId && !mongoose.Types.ObjectId.isValid(catalogItemId)) {
+    return res.status(400).json({ success: false, message: 'catalogItemId invalide.' });
+  }
+  const rawDataStr = JSON.stringify(userSubmittedData);
+  if (rawDataStr.length > 4096) {
+    return res.status(400).json({ success: false, message: 'Les données soumises dépassent la taille maximale autorisée (4 Ko).' });
+  }
+
+  // F08 : idempotence — si une commande avec cette clé existe déjà pour ce client, la renvoyer
+  if (idempotencyKey) {
+    try {
+      const existing = await Order.findOne({ idempotencyKey, userId });
+      if (existing) {
+        const userNow = await User.findById(userId, 'balance');
+        return res.status(200).json({ success: true, data: existing, duplicate: true, newBalance: userNow?.balance });
+      }
+    } catch { /* ignorer — continuer normalement */ }
+  }
+
+  // ─── Branche catalogue fournisseur ─────────────────────────────────────────
+  if (catalogItemId) {
+    try {
+      const item = await ProviderCatalogItem.findById(catalogItemId).lean();
+      if (!item)             return res.status(404).json({ success: false, message: 'Produit introuvable' });
+      if (!item.isPublished) return res.status(400).json({ success: false, message: 'Ce produit n\'est pas disponible' });
+      if (!item.available || item.removedAt) return res.status(400).json({ success: false, message: 'Produit temporairement indisponible' });
+      if (item.sellingPrice == null) return res.status(400).json({ success: false, message: 'Prix de vente non configuré pour ce produit' });
+
+      // Valider les champs requis AVANT le débit (F04 fix)
+      const fieldErrors = [];
+      const dataToStore = {};
+      for (const field of (item.fields || [])) {
+        const val = userSubmittedData[field.name];
+        if (field.required && (!val || String(val).trim() === '')) {
+          fieldErrors.push(`Le champ "${field.label || field.name}" est requis`);
+          continue;
+        }
+        if (val && field.regex) {
+          try { if (!new RegExp(field.regex).test(String(val))) fieldErrors.push(`Format invalide pour "${field.label || field.name}"`); }
+          catch { /* regex invalide → ignorer */ }
+        }
+        if (val !== undefined && val !== '') dataToStore[field.name] = val;
+      }
+      if (fieldErrors.length) return res.status(400).json({ success: false, message: 'Données invalides', errors: fieldErrors });
+
+      // Résolution de la quantité pour les articles Credit
+      let catQty = 1;
+      const catQtyKey = Object.keys(userSubmittedData).find(k => /^(quantity|qty|credits?)$/i.test(k));
+      if (catQtyKey) {
+        const qv = Number(userSubmittedData[catQtyKey]);
+        if (Number.isInteger(qv) && qv >= 1) catQty = qv;
+      }
+      if ((quantity !== undefined && quantity !== null) && Number(quantity) > 1) {
+        catQty = Number(quantity); // top-level quantity prioritaire si > 1
+      }
+      // Validation min/max définis sur l'article catalogue
+      const catMinQty = (item.quantity?.min != null && Number.isFinite(Number(item.quantity.min))) ? Number(item.quantity.min) : 1;
+      const catMaxQty = (item.quantity?.max != null && Number.isFinite(Number(item.quantity.max))) ? Number(item.quantity.max) : null;
+      if (catQty < catMinQty) return res.status(400).json({ success: false, message: `Quantité minimale : ${catMinQty}` });
+      if (catMaxQty !== null && catQty > catMaxQty) return res.status(400).json({ success: false, message: `Quantité maximale : ${catMaxQty}` });
+      const catAmount = item.sellingPrice * catQty;
+
+      const catMap = { '0': 'IMEI', 'imei': 'IMEI', '1': 'Server', 'server': 'Server', '2': 'Rental', 'remote': 'Rental', 'rental': 'Rental' };
+      const category = catMap[String(item.serviceType || '').toLowerCase()] || 'IMEI';
+      const transactionId = `TXN-${Date.now()}-${randomBytes(4).toString('hex').toUpperCase()}`;
+
+      // Débit atomique : montant total (qty × prix unitaire)
+      const user = await User.findOneAndUpdate(
+        { _id: userId, balance: { $gte: catAmount } },
+        { $inc: { balance: -catAmount } },
+        { new: true }
+      );
+      if (!user) {
+        const exists = await User.exists({ _id: userId });
+        if (!exists) return res.status(404).json({ success: false, message: 'Utilisateur non trouvé' });
+        return res.status(400).json({ success: false, message: 'Solde insuffisant' });
+      }
+
+      // Créer la commande — rembourser si échec
+      let order;
+      try {
+        order = await Order.create({
+          userId,
+          catalogItemId: item._id,
+          providerId:    item.providerId,
+          serviceDetails: { name: item.name, price: item.sellingPrice, category },
+          userSubmittedData: dataToStore,
+          amount:        catAmount,
+          quantity:      catQty,
+          transactionId,
+          status:        'En cours',
+          providerState: 'queued',
+          providerProductId: String(item.externalId),
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+        });
+      } catch (createErr) {
+        await User.findByIdAndUpdate(userId, { $inc: { balance: catAmount } }).catch(() => {});
+        if (createErr.name === 'ValidationError') {
+          const msgs = Object.values(createErr.errors || {}).map(e => e.message).join('; ');
+          return res.status(400).json({ success: false, message: msgs || createErr.message });
+        }
+        console.error('[ORDER CATALOGUE] Create error:', createErr.message);
+        return res.status(500).json({ success: false, message: 'Erreur lors de la création de la commande.' });
+      }
+
+      console.log(`💳 Commande catalogue: ${user.email} -${catAmount} FG (qty:${catQty}) → solde: ${user.balance} FG`);
+
+      await createNotification({
+        userId: user._id,
+        title:  '🛒 Commande confirmée',
+        message: catQty > 1
+          ? `Votre commande "${item.name}" (${catQty} crédits) a été enregistrée. Montant débité : ${new Intl.NumberFormat('fr-FR').format(catAmount)} FG.`
+          : `Votre commande "${item.name}" a été enregistrée. Traitement automatique en cours. Montant débité : ${new Intl.NumberFormat('fr-FR').format(catAmount)} FG.`,
+        type: 'success',
+      });
+      notifyAllAdmins({
+        title:   '🛒 Nouvelle commande catalogue',
+        message: `${user.name} a commandé "${item.name}"${catQty > 1 ? ` (${catQty} crédits)` : ''} — ${new Intl.NumberFormat('fr-FR').format(catAmount)} FG.`,
+        type: 'info',
+      }).catch(() => {});
+
+      return res.status(201).json({
+        success:    true,
+        data:       order,
+        order:      { _id: order._id, transactionId, serviceName: item.name, servicePrice: catAmount, status: order.status },
+        newBalance: user.balance,
+      });
+    } catch (error) {
+      console.error('Erreur commande catalogue:', error);
+      return res.status(500).json({ success: false, message: 'Erreur serveur lors de la création de la commande' });
+    }
+  }
+
+  // ─── Branche service manuel ─────────────────────────────────────────────────
+  if (!serviceId) {
+    return res.status(400).json({ success: false, message: 'serviceId ou catalogItemId requis' });
+  }
+
+  try {
     const service = await Service.findById(serviceId);
-    if (!service) {
-      return res.status(404).json({ success: false, message: 'Service non trouvé' });
+    if (!service) return res.status(404).json({ success: false, message: 'Service non trouvé' });
+    if (service.active === false) return res.status(400).json({ success: false, message: 'Ce service n\'est pas disponible actuellement.' });
+
+    // F11 : validation quantité — entier strict, bornes, Credit uniquement si > 1
+    // Résolution de la quantité : paramètre top-level `quantity` OU champ dans userSubmittedData
+    // (cas où le champ est nommé différemment en base, ex. 'Quantity', 'qty', 'credits')
+    let resolvedQty = quantity;
+    if ((resolvedQty === undefined || resolvedQty === null || Number(resolvedQty) <= 1) &&
+        service.category === 'Credit' && userSubmittedData) {
+      const qKey = Object.keys(userSubmittedData).find(k => /^(quantity|qty|credits?)$/i.test(k));
+      if (qKey) {
+        const fromData = Number(userSubmittedData[qKey]);
+        if (Number.isInteger(fromData) && fromData > 1) resolvedQty = fromData;
+      }
     }
 
     // Vérifier que le service est actif
@@ -129,12 +351,52 @@ router.post('/', protect, async (req, res) => {
     }
 
     // ✅ Calcul du montant final — toujours recalculé côté serveur (sécurité)
+    let finalQty = 1;
     let finalAmount = service.price;
-    let finalQty    = 1;
-    if (quantity && Number(quantity) > 1) {
-      finalQty    = Number(quantity);
+    if (resolvedQty !== undefined && resolvedQty !== null && String(resolvedQty) !== '') {
+      const rawQty = Number(resolvedQty);
+      if (!Number.isFinite(rawQty) || !Number.isInteger(rawQty) || rawQty < 1) {
+        return res.status(400).json({ success: false, message: 'La quantité doit être un entier positif.' });
+      }
+      if (rawQty > 1 && service.category !== 'Credit') {
+        return res.status(400).json({ success: false, message: 'La quantité > 1 n\'est autorisée que pour les services de type Crédit.' });
+      }
+      const minQ = service.minQuantity || 1;
+      const maxQ = service.maxQuantity || 0;
+      if (rawQty < minQ) return res.status(400).json({ success: false, message: `Quantité minimale : ${minQ}.` });
+      if (maxQ > 0 && rawQty > maxQ) return res.status(400).json({ success: false, message: `Quantité maximale : ${maxQ}.` });
+      finalQty = rawQty;
       finalAmount = service.price * finalQty;
     }
+
+    // F05 : retirer quantity de userSubmittedData
+    const rawData = { ...(userSubmittedData || {}) };
+    delete rawData.quantity;
+
+    // F10 : valider les champs selon service.fieldsRequired
+    const fieldErrors = [];
+    const cleanData   = {};
+    const allowedNames = new Set((service.fieldsRequired || []).map(f => f.name));
+    for (const key of Object.keys(rawData)) {
+      if (!allowedNames.has(key)) fieldErrors.push(`Champ inconnu : "${key}"`);
+    }
+    for (const field of (service.fieldsRequired || [])) {
+      if (field.name === 'quantity') continue; // géré séparément via le param `quantity` de haut niveau
+      const val = rawData[field.name];
+      if (field.required && (!val || String(val).trim() === '')) {
+        fieldErrors.push(`Le champ "${field.label || field.name}" est requis`);
+        continue;
+      }
+      if (val && field.regex) {
+        try { if (!new RegExp(field.regex).test(String(val))) fieldErrors.push(`Format invalide pour "${field.label || field.name}"`); }
+        catch { /* regex invalide → ignorer */ }
+      }
+      if (field.maxLength && val && String(val).length > field.maxLength) {
+        fieldErrors.push(`"${field.label || field.name}" dépasse la longueur maximale (${field.maxLength})`);
+      }
+      if (val !== undefined && val !== '') cleanData[field.name] = val;
+    }
+    if (fieldErrors.length) return res.status(400).json({ success: false, message: 'Données invalides', errors: fieldErrors });
 
     // Débit atomique : vérifie le solde ET déduit en une seule opération MongoDB
     // → impossible pour deux commandes simultanées de débiter le même solde deux fois
@@ -149,33 +411,32 @@ router.post('/', protect, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Solde insuffisant' });
     }
 
-    // ✅ Créer la commande SANS userSubmittedDataMetadata
-    // Ce champ cause un CastError car fieldsRequired est stocké en string JSON en base
+    // Créer la commande — rembourser si échec
     let order;
     try {
       order = await Order.create({
         userId,
         serviceId,
-        serviceDetails: {
-          name:     service.name,
-          price:    service.price,
-          category: service.category,
-        },
-        userSubmittedData: userSubmittedData || {},
+        serviceDetails: { name: service.name, price: service.price, category: service.category },
+        userSubmittedData: cleanData,
         amount:   finalAmount,
         quantity: finalQty,
         status:   'En cours',
+        ...(idempotencyKey ? { idempotencyKey } : {}),
       });
-    } catch (orderError) {
+    } catch (createErr) {
       // COMPENSATION : Order.create() a échoué → restaurer le solde atomiquement
-      console.error('[ORDER] Compensation — solde restauré. Erreur:', orderError.message);
-      await User.findByIdAndUpdate(userId, { $inc: { balance: finalAmount } });
+      await User.findByIdAndUpdate(userId, { $inc: { balance: finalAmount } }).catch(() => {});
+      if (createErr.name === 'ValidationError') {
+        const msgs = Object.values(createErr.errors || {}).map(e => e.message).join('; ');
+        return res.status(400).json({ success: false, message: msgs || createErr.message });
+      }
+      console.error('[ORDER] Compensation — solde restauré. Erreur:', createErr.message);
       return res.status(500).json({ success: false, message: 'Erreur lors de la création de la commande.' });
     }
 
     console.log(`💳 Commande OK: ${user.email} -${finalAmount} FG (qty:${finalQty}) → solde: ${user.balance} FG`);
 
-    // Notification de confirmation
     await createNotification({
       userId:  user._id,
       title:   '🛒 Commande confirmée',
@@ -185,34 +446,32 @@ router.post('/', protect, async (req, res) => {
       type: 'success',
     });
 
-    // ─── AJOUT : Notification admin + envoi automatique au fournisseur si configuré ───
-    // Ne bloque jamais la réponse au client — la structure existante (flux manuel) reste inchangée.
     notifyAllAdmins({
       title:   '🛒 Nouvelle commande reçue',
       message: `${user.name} a commandé "${service.name}"${finalQty > 1 ? ` (${finalQty} crédits)` : ''} — ${new Intl.NumberFormat('fr-FR').format(finalAmount)} FG.`,
       type: 'info',
     }).catch(err => console.warn('[ORDER] Notification admin non envoyée:', err.message));
 
-    ProviderService.findOne({ serviceId, isActive: true }).populate('providerId')
-      .then(providerLink => {
-        if (providerLink && providerLink.providerId?.isActive) {
-          // Flux automatique — envoi en arrière-plan, ne bloque jamais la réponse au client
-          sendOrderToProvider(order, providerLink).catch(err => {
-            console.error('[PROVIDER] Erreur envoi fournisseur:', err.message);
-          });
+    // Enqueue vers le moteur fournisseur si une association active existe
+    ProviderService.findOne({ serviceId, isActive: true }).lean()
+      .then(async (providerLink) => {
+        if (providerLink?.providerId && providerLink?.providerServiceCode) {
+          try {
+            const result = await enqueueOrder(order._id, {
+              providerId:          providerLink.providerId,
+              providerServiceCode: providerLink.providerServiceCode,
+            });
+            if (!result.queued) console.warn(`[ORDER] Enqueue ignoré: ${result.reason}`);
+          } catch (err) {
+            console.error('[PROVIDER] Erreur enqueueOrder:', err.message);
+          }
         } else {
-          // Flux manuel — comportement existant, on ne fait rien de plus
           console.log(`[ORDER] Traitement manuel pour la commande ${order._id}`);
         }
       })
       .catch(err => console.error('[PROVIDER] Erreur vérification association fournisseur:', err.message));
-    // ─── FIN AJOUT ─────────────────────────────────────────────────────────────────────
 
-    res.status(201).json({
-      success:    true,
-      data:       order,
-      newBalance: user.balance,
-    });
+    res.status(201).json({ success: true, data: order, newBalance: user.balance });
 
   } catch (error) {
     console.error('Erreur création commande:', error);
@@ -221,196 +480,3 @@ router.post('/', protect, async (req, res) => {
 });
 
 module.exports = router;
-
-
-// // back/routes/orderRoutes.js
-// const express  = require('express');
-// const router   = express.Router();
-// const { protect, admin } = require('../middleware/authMiddleware');
-// const Order    = require('../models/Order');
-// const Service  = require('../models/Service');
-// const User     = require('../models/User');
-// const Notification = require('../models/Notification');
-
-// // ─── Utilitaire notification ──────────────────────────────────────────────────
-// const createNotification = async ({ userId, title, message, type = 'info' }) => {
-//   try {
-//     await Notification.create({ userId, title, message, type });
-//   } catch (err) {
-//     console.warn('⚠️ Notification non envoyée:', err.message);
-//   }
-// };
-
-// // ─── Utilitaire : corriger le rôle avant save ─────────────────────────────────
-// const fixUserRole = (user) => {
-//   const validRoles = ['client', 'admin', 'utilisateur-employer'];
-//   if (!validRoles.includes(user.role)) {
-//     console.warn(`[AUDIT] Rôle invalide "${user.role}" corrigé → "client" pour ${user.email}`);
-//     user.role = 'client';
-//   }
-// };
-
-// // ✅ GET /api/orders/my — Commandes de l'utilisateur connecté
-// router.get('/my', protect, async (req, res) => {
-//   try {
-//     const userId = req.user.id || req.user._id;
-//     const orders = await Order.find({ userId })
-//       .populate('userId',    'name email balance role')
-//       .populate('serviceId', 'name category price deliveryTime fieldsRequired')
-//       .sort({ createdAt: -1 });
-
-//     res.json({ success: true, count: orders.length, data: orders });
-//   } catch (error) {
-//     console.error('Erreur commandes utilisateur:', error);
-//     res.status(500).json({ success: false, message: 'Erreur lors du chargement de vos commandes' });
-//   }
-// });
-
-// // ✅ GET /api/orders/admin/:id — Détail complet (admin) — DOIT être avant /:id
-// router.get('/admin/:id', protect, admin, async (req, res) => {
-//   try {
-//     const order = await Order.findById(req.params.id)
-//       .populate('userId',    'name email balance role createdAt isActive employeeCode')
-//       .populate('serviceId', 'name category price deliveryTime fieldsRequired description');
-
-//     if (!order) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
-//     res.json({ success: true, data: order });
-//   } catch (error) {
-//     console.error('Erreur détail commande admin:', error);
-//     res.status(500).json({ success: false, message: 'Erreur lors du chargement de la commande' });
-//   }
-// });
-
-// // ✅ PUT /api/orders/admin/:id — Mettre à jour statut + livraison (admin)
-// router.put('/admin/:id', protect, admin, async (req, res) => {
-//   try {
-//     const { status, deliveryData, adminNotes } = req.body;
-
-//     const updateFields = {};
-//     if (status)                   updateFields.status = status;
-//     if (deliveryData)             updateFields.deliveryData = deliveryData;
-//     if (adminNotes !== undefined) updateFields.adminNotes = adminNotes;
-
-//     const order = await Order.findByIdAndUpdate(req.params.id, { $set: updateFields }, { new: true })
-//       .populate('userId',    'name email balance role createdAt isActive')
-//       .populate('serviceId', 'name category price deliveryTime fieldsRequired');
-
-//     if (!order) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
-//     res.json({ success: true, data: order });
-//   } catch (error) {
-//     console.error('Erreur mise à jour commande:', error);
-//     res.status(500).json({ success: false, message: 'Erreur lors de la mise à jour' });
-//   }
-// });
-
-// // ✅ GET /api/orders/:id — Détail d'une commande (propriétaire ou admin)
-// router.get('/:id', protect, async (req, res) => {
-//   try {
-//     const order = await Order.findById(req.params.id)
-//       .populate('serviceId', 'name category price fieldsRequired');
-
-//     if (!order) return res.status(404).json({ success: false, message: 'Commande non trouvée' });
-
-//     const userId = req.user.id || req.user._id;
-//     if (order.userId.toString() !== userId.toString() && req.user.role !== 'admin') {
-//       return res.status(403).json({ success: false, message: 'Accès non autorisé' });
-//     }
-
-//     res.json({ success: true, data: order });
-//   } catch (error) {
-//     console.error('Erreur détail commande:', error);
-//     res.status(500).json({ success: false, message: 'Erreur lors du chargement de la commande' });
-//   }
-// });
-
-// // ✅ POST /api/orders — Créer une commande + déduire le solde
-// router.post('/', protect, async (req, res) => {
-//   try {
-//     const userId = req.user.id || req.user._id;
-//     const { serviceId, userSubmittedData, quantity } = req.body;
-
-//     // Récupérer le service
-//     const service = await Service.findById(serviceId);
-//     if (!service) {
-//       return res.status(404).json({ success: false, message: 'Service non trouvé' });
-//     }
-
-//     // Récupérer l'utilisateur
-//     const user = await User.findById(userId);
-//     if (!user) {
-//       return res.status(404).json({ success: false, message: 'Utilisateur non trouvé' });
-//     }
-
-//     // ✅ Calcul du montant final — recalculé côté serveur (sécurité)
-//     let finalAmount = service.price;
-//     let finalQty    = 1;
-//     if (quantity && Number(quantity) > 1) {
-//       finalQty    = Number(quantity);
-//       finalAmount = service.price * finalQty;
-//     }
-
-//     // Vérifier le solde
-//     const currentBalance = typeof user.balance === 'number' && !isNaN(user.balance)
-//       ? user.balance : 0;
-//     if (currentBalance < finalAmount) {
-//       return res.status(400).json({ success: false, message: 'Solde insuffisant' });
-//     }
-
-//     // ✅ Corriger le rôle avant save
-//     fixUserRole(user);
-
-//     // Déduire le solde
-//     user.balance = currentBalance - finalAmount;
-//     await user.save();
-
-//     console.log(`💳 Commande: ${user.email} -${finalAmount} FG (qty:${finalQty}) → solde: ${user.balance} FG`);
-
-//     // ✅ Construire userSubmittedDataMetadata comme tableau d'objets (schéma Mongoose)
-//     const metadata = Array.isArray(service.fieldsRequired)
-//       ? service.fieldsRequired
-//           .filter(f => f && f.name && f.label)
-//           .map(f => ({
-//             name:  String(f.name),
-//             label: String(f.label),
-//             type:  String(f.type || 'text'),
-//           }))
-//       : [];
-
-//     const order = await Order.create({
-//       userId,
-//       serviceId,
-//       serviceDetails: {
-//         name:     service.name,
-//         price:    service.price,
-//         category: service.category,
-//       },
-//       userSubmittedData:         userSubmittedData || {},
-//       userSubmittedDataMetadata: metadata,
-//       amount:   finalAmount,
-//       quantity: finalQty,
-//       status:   'En attente',
-//     });
-
-//     // Notification de confirmation
-//     await createNotification({
-//       userId:  user._id,
-//       title:   '🛒 Commande confirmée',
-//       message: finalQty > 1
-//         ? `Votre commande "${service.name}" (${finalQty} crédits) a été passée. Montant débité : ${new Intl.NumberFormat('fr-FR').format(finalAmount)} FG.`
-//         : `Votre commande "${service.name}" a été passée. Montant débité : ${new Intl.NumberFormat('fr-FR').format(finalAmount)} FG.`,
-//       type: 'success',
-//     });
-
-//     res.status(201).json({
-//       success:    true,
-//       data:       order,
-//       newBalance: user.balance,
-//     });
-
-//   } catch (error) {
-//     console.error('Erreur création commande:', error);
-//     res.status(500).json({ success: false, message: 'Erreur lors de la création de la commande' });
-//   }
-// });
-
-// module.exports = router;

@@ -1,7 +1,8 @@
 // src/pages/client/TicketsPage.jsx
 import { useState, useEffect } from 'react';
+import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
-import supportService from "../../services/supportService"; // Chemin corrigé
+import supportService from "../../services/supportService";
 
 // Données fictives
 const mockTickets = [
@@ -13,18 +14,20 @@ const mockTickets = [
 const formatDate = (dateString) => new Date(dateString).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 const StatusBadge = ({ status }) => {
+  const { t } = useTranslation();
   const styles = {
     'Ouvert': 'bg-blue-100 text-blue-800',
     'Répondu': 'bg-yellow-100 text-yellow-800',
     'Fermé': 'bg-gray-100 text-gray-800',
   };
-  return <span className={`px-2 py-1 rounded-full text-xs font-semibold ${styles[status]}`}>{status}</span>;
+  return <span className={`px-2 py-1 rounded-full text-xs font-semibold ${styles[status]}`}>{t(`tickets.status.${status}`, { defaultValue: status })}</span>;
 };
 
 /**
  * Page affichant l'historique des tickets de support du client.
  */
 const TicketsPage = () => {
+  const { t } = useTranslation();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -46,13 +49,13 @@ const TicketsPage = () => {
   return (
     <div>
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-3xl text-blue-700 font-bold">Mes Tickets de Support</h1>
+        <h1 className="text-3xl text-blue-700 font-bold">{t('tickets.title')}</h1>
         <Link to="/client/support" className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700">
-          Ouvrir un nouveau ticket
+          {t('tickets.createBtn')}
         </Link>
       </div>
       <div className="bg-white shadow-md rounded-lg overflow-hidden">
-        {loading ? <p className="p-4">Chargement...</p> : (
+        {loading ? <p className="p-4">{t('common.loading')}</p> : (
           <ul className="divide-y divide-gray-200">
             {tickets.map(ticket => (
               <li key={ticket._id} className="p-4 hover:bg-gray-50 flex justify-between items-center">

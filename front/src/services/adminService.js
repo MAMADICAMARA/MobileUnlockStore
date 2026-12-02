@@ -19,7 +19,8 @@ const adminService = {
   createService:       (data)       => api.post('/api/admin/services', data),
   updateService:       (id, data)   => api.put(`/api/admin/services/${id}`, data),
   deleteService:       (id)         => api.delete(`/api/admin/services/${id}`),
-  toggleServiceStatus: (id, active) => api.patch(`/api/admin/services/${id}/toggle`, { active }),
+  toggleServiceStatus:        (id, active) => api.patch(`/api/admin/services/${id}/toggle`, { active }),
+  deactivateUnlinkedServices: ()           => api.post('/api/admin/services/deactivate-unlinked'),
 
   // ─── COMMANDES ───────────────────────────────────────────────────────────────
   getAllOrders: (params = {}) => {
@@ -77,12 +78,20 @@ const adminService = {
   },
 
   // ─── FOURNISSEURS API ───────────────────────────────────────────────────────
-  getAllProviders:        ()       => api.get('/api/providers'),
-  getProviderById:        (id)     => api.get(`/api/providers/${id}`),
-  createProvider:         (data)   => api.post('/api/providers', data),
-  updateProvider:         (id, data) => api.put(`/api/providers/${id}`, data),
-  deleteProvider:         (id)     => api.delete(`/api/providers/${id}`),
-  testProviderConnection: (id)     => api.post(`/api/providers/${id}/test`),
+  getIntegrationTypes:    ()           => api.get('/api/provider-integration-types'),
+  getAllProviders:         ()           => api.get('/api/providers'),
+  getProviderById:         (id)        => api.get(`/api/providers/${id}`),
+  createProvider:          (data)      => api.post('/api/providers', data),
+  updateProvider:          (id, data)  => api.put(`/api/providers/${id}`, data),
+  deleteProvider:          (id)        => api.delete(`/api/providers/${id}`),
+  testProviderConnection:  (id)        => api.post(`/api/providers/${id}/test`),
+  syncProviderCatalog:     (id)                  => api.post(`/api/providers/${id}/catalog`, {}, { timeout: 60000 }),
+  getProviderCatalog:      (id, p = {})           => api.get(`/api/providers/${id}/catalog`, { params: p }),
+  updateCatalogItem:       (id, itemId, data)      => api.patch(`/api/providers/${id}/catalog/${itemId}`, data),
+  getCatalogGroups:        (id)                    => api.get(`/api/providers/${id}/catalog-groups`),
+  createCatalogGroup:      (id, data)              => api.post(`/api/providers/${id}/catalog-groups`, data),
+  bulkAssignGroup:         (id, data)              => api.post(`/api/providers/${id}/catalog/bulk-group`, data),
+  setProviderAutomation:   (id, data)              => api.put(`/api/providers/${id}/automation`, data),
 
   // ─── ASSOCIATIONS SERVICE ↔ FOURNISSEUR ────────────────────────────────────
   getAllProviderServices: ()         => api.get('/api/provider-services'),
@@ -95,8 +104,12 @@ const adminService = {
     const q = new URLSearchParams(params).toString();
     return api.get(`/api/provider-orders${q ? `?${q}` : ''}`);
   },
-  retryProviderOrder:  (id) => api.post(`/api/provider-orders/${id}/retry`),
-  refundProviderOrder: (id) => api.post(`/api/provider-orders/${id}/refund`),
+  getProviderOrderTimeline:  (id)        => api.get(`/api/provider-orders/${id}/timeline`),
+  checkProviderOrder:        (id)        => api.post(`/api/provider-orders/${id}/check`),
+  reconcileProviderOrder:    (id)        => api.post(`/api/provider-orders/${id}/reconcile`),
+  resolveProviderOrder:      (id, data)  => api.post(`/api/provider-orders/${id}/resolve`, data),
+  retryProviderOrder:        (id, data)  => api.post(`/api/provider-orders/${id}/retry`, data),
+  refundProviderOrder:       (id, data)  => api.post(`/api/provider-orders/${id}/refund`, data),
 
   // ─── PAIEMENTS AUTOMATIQUES — administration ────────────────────────────────
   getPaymentSettings:        ()       => api.get('/api/payments/settings'),

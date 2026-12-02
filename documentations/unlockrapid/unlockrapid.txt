@@ -1,0 +1,159 @@
+Documentation API
+Endpoint
+
+POST https://unlockrapide.com/api
+
+Historique API
+Débit par compte API
+
+120 requêtes / minute
+
+1
+Connexion
+2
+Solde
+3
+Catalogue
+4
+Disponibilité
+5
+Commander
+6
+Suivi
+7
+Limites
+8
+Simplifié
+9
+API Pro
+1. Connexion
+Endpoint	POST https://unlockrapide.com/api (ou /api/index.php, identiques)
+Username	mamadicamara566@gmail.com
+Clé API	générée sur la page Accès API (montrée une seule fois)
+Entrée	application/x-www-form-urlencoded — identifiants en champs username / apiaccesskey ou en en-têtes X-Api-Username / X-Api-Key (un en-tête rempli passe avant le champ du même nom)
+Sortie	JSON — succès = objet SUCCESS, échec = objet ERROR
+Adresse IP : à ta première connexion réussie, l'IP de ton serveur est enregistrée automatiquement comme seule adresse autorisée. Si tu changes de serveur, utilise « Réinitialiser l'IP » sur la page Accès API, puis reconnecte-toi.
+
+{"ERROR":[{"MESSAGE":"Authentication Failed"}],"apiversion":"6.1"}
+2. Solde du compte — accountinfo
+curl -X POST https://unlockrapide.com/api \
+  -d "username=mamadicamara566@gmail.com" -d "apiaccesskey=TA_CLE" \
+  -d "action=accountinfo"
+{"SUCCESS":[{"MESSAGE":"Your Account Info",
+  "AccoutInfo":{"credit":"75.000000","creditraw":75,"mail":"mamadicamara566@gmail.com","currency":"USD"},
+  "ACCOUNT":{"CREDIT":"75.000000","CREDITRAW":75,"CURRENCY":"USD"}}],"apiversion":"6.1"}
+Le solde est dans la devise de ton compte (currency). creditraw est le même solde en nombre, prêt pour un calcul.
+
+3. Catalogue et prix — imeiservicelist
+Le champ CREDIT est TON prix, remises personnalisées incluses, dans la devise de ton compte (CURRENCY) : c'est le prix affiché sur le site quand tu es connecté, et le montant débité à la commande. Les champs CUSTOM et Requires.Custom décrivent les champs à fournir à la commande.
+
+curl -X POST https://unlockrapide.com/api \
+  -d "username=mamadicamara566@gmail.com" -d "apiaccesskey=TA_CLE" \
+  -d "action=imeiservicelist"
+{"SUCCESS":[{"MESSAGE":"IMEI Service List","LIST":{
+  "Nom du groupe":{"GROUPNAME":"...","GROUPTYPE":"SERVER","SERVICES":{
+    "123":{"SERVICEID":123,"SERVICETYPE":"SERVER","SERVER":1,
+      "SERVICENAME":"UnlockTool 6H","AVAILABLE":1,
+      "CREDIT":"1.250000","TIME":"...","INFO":"...",
+      "QNT":0,"MINQNT":null,"MAXQNT":null,"QNTOPTIONS":"",
+      "CUSTOM":{"allow":"0","bulk":"0","customname":"","custominfo":"",
+        "customlen":"","maxlength":"","regex":"","isalpha":""},
+      "Requires.Custom":[
+        {"type":"serviceimei","fieldname":"Email","fieldtype":"text","description":"",
+         "fieldoptions":"","regexpr":"","adminonly":"","required":"on"},
+        {"type":"serviceimei","fieldname":"Username","fieldtype":"text","description":"",
+         "fieldoptions":"","regexpr":"","adminonly":"","required":"on"}]}
+  }}},
+  "CURRENCY":"USD",
+  "ACCOUNTINFO":{"credit":"75.000000","creditraw":75,"mail":"mamadicamara566@gmail.com","currency":"USD"}}],
+  "apiversion":"6.1"}
+Champ	Lecture
+CUSTOM	allow: "1" = le service a un champ principal ; customname donne son nom (IMEI, SN, Serial Number…). Sa valeur part dans <IMEI>.
+Requires.Custom	Les autres champs. fieldname est le nom affiché sur le site : renvoie-le tel quel dans <CUSTOMFIELD>. required: "on" = champ obligatoire. fieldoptions liste les choix d'un dropdown, séparés par des virgules.
+SERVER	Type du service en nombre : 0 IMEI, 1 SERVER, 2 REMOTE.
+CURRENCY	Devise de tous les CREDIT de la liste : celle de ton compte.
+Un prix différent dans ton panneau ? L'API donne toujours le prix de ton compte, dans sa devise. Un panneau réglé sur une autre devise convertit avec son propre taux, et le montant change un peu. Règle la devise de cette API sur CURRENCY dans ton panneau, puis relance la synchronisation : les prix d'une ancienne synchronisation restent affichés tant qu'elle n'est pas refaite.
+
+4. Disponibilité temps réel — AVAILABLE
+Chaque service porte AVAILABLE : 1 (disponible) ou 0 (indisponible). Par défaut, la liste ne contient que les services commandables. Pour un miroir exact du site (services indisponibles inclus, marqués AVAILABLE: 0), ajoute include_unavailable=1 :
+
+curl -X POST https://unlockrapide.com/api \
+  -d "username=mamadicamara566@gmail.com" -d "apiaccesskey=TA_CLE" \
+  -d "action=imeiservicelist" -d "include_unavailable=1"
+Logique conseillée pour ton site (toutes les 60 secondes) :
+
+$list = appelApi('imeiservicelist', ['include_unavailable' => 1]);
+foreach ($list['SUCCESS'][0]['LIST'] as $groupe) {
+    foreach ($groupe['SERVICES'] as $id => $svc) {
+        majDisponibilite($id, $svc['AVAILABLE'] === 1);
+    }
+}
+// Tout service local ABSENT de la réponse => le traiter comme retiré.
+Filet de sécurité : commander un service indisponible est refusé proprement (Service currently unavailable) et ne débite jamais — même si ton affichage était en retard d'un cycle.
+
+5. Passer une commande — placeimeiorder
+Le champ parameters est du XML au format standard. <ID> = SERVICEID du catalogue ; <IMEI> = IMEI, numéro de série ou identifiant principal selon le service (CUSTOM.customname).
+
+curl -X POST https://unlockrapide.com/api \
+  -d "username=mamadicamara566@gmail.com" -d "apiaccesskey=TA_CLE" \
+  -d "action=placeimeiorder" \
+  --data-urlencode "parameters=<PARAMETERS><ID>123</ID><IMEI>356000000000000</IMEI></PARAMETERS>"
+{"SUCCESS":[{"MESSAGE":"Order received","REFERENCEID":350600,"ORDERID":"..."}],"apiversion":"6.1"}
+Les autres champs du service (Requires.Custom) partent dans <CUSTOMFIELD> : un objet JSON encodé en base64, avec les noms fieldname du catalogue. Exemple pour {"Email":"client@exemple.com","Username":"jean"} :
+
+curl -X POST https://unlockrapide.com/api \
+  -d "username=mamadicamara566@gmail.com" -d "apiaccesskey=TA_CLE" \
+  -d "action=placeimeiorder" \
+  --data-urlencode "parameters=<PARAMETERS><ID>123</ID><CUSTOMFIELD>eyJFbWFpbCI6ImNsaWVudEBleGVtcGxlLmNvbSIsIlVzZXJuYW1lIjoiamVhbiJ9</CUSTOMFIELD></PARAMETERS>"
+Un nom de champ se lit sans tenir compte des majuscules, des espaces ni de la ponctuation : Ultra Viewer id, ultra_viewer_id et UltraViewerID désignent le même champ. Un nom que le service ne demande pas est refusé (Order contains an undeclared field.). <QNT> ne sert que pour un service à quantité (QNT: 1 dans le catalogue), entre MINQNT et MAXQNT.
+
+Conserve REFERENCEID : c'est la clé du suivi. Erreurs possibles : Not enough credits, Service not found, Service currently unavailable, erreurs de validation des champs. Ne renvoie jamais deux fois la même commande sans avoir vérifié le premier REFERENCEID. Les lots existent : placeimeiorderbulk / getimeiorderbulk, et placebulkorder, qui répond référence par référence.
+
+Ajoute <CLIENT_REFERENCE>, unique par vente : la même référence renvoie toujours la même commande, sans second débit. Sans référence, chaque appel crée une nouvelle commande, sauf un IMEI déjà en cours sur le même service.
+
+6. Suivi et livraison — getimeiorder
+curl -X POST https://unlockrapide.com/api \
+  -d "username=mamadicamara566@gmail.com" -d "apiaccesskey=TA_CLE" \
+  -d "action=getimeiorder" \
+  --data-urlencode "parameters=<PARAMETERS><ID>350600</ID></PARAMETERS>"
+{"SUCCESS":[{"STATUS":4,"CODE":"résultat livré ici","ORDERID":"..."}],"apiversion":"6.1"}
+STATUS	Signification
+0	En attente d'action
+1	En cours de traitement
+3	Rejetée — remboursée automatiquement
+4	Réussie — le résultat est dans CODE
+Cadence conseillée : première vérification ~15 s après la commande, puis toutes les 15-30 s tant que STATUS vaut 0 ou 1. La plupart des commandes se confirment en moins de 40 s. Ne re-vérifie jamais une commande en STATUS 3 ou 4.
+
+7. Bonnes pratiques et limites
+Limites : 120 requêtes/minute par compte, 300/minute par IP ; lots limités à 50 éléments, charge utile 64 Kio.
+Synchronisation catalogue + disponibilité : toutes les 60 secondes suffisent largement.
+Ta clé ne circule qu'en POST ou en-têtes sur HTTPS, jamais dans l'URL — et elle est inutilisable depuis une autre IP que celle de ton serveur.
+Chaque appel est visible dans tes journaux API — ton premier réflexe de débogage.
+8. Endpoint simplifié (optionnel)
+Pour une intégration minimaliste, une commande en une seule requête :
+
+curl -X POST "https://unlockrapide.com/api/simple-url/123" \
+  -H "X-Api-Username: mamadicamara566@gmail.com" -H "X-Api-Key: TA_CLE" \
+  -d "imei=356000000000000"
+Mêmes règles que placeimeiorder ; la réponse est une ligne de texte. Garde tes identifiants dans les en-têtes : le corps de la requête ne porte alors que les champs du service, même s'ils s'appellent email ou username.
+
+9. API Pro — /api/reseller/v1
+Pour les logiciels réglés sur la version « Pro ». Mêmes services, mêmes prix, même solde que l'API classique ; seuls l'adresse et le jeton changent. Ton jeton est sur la page Accès API, onglet API Pro.
+
+GET /account	Solde et devise du compte
+GET /products	Services, prix et champs à remplir
+POST /order	Passer une commande
+GET /order?order_uuid=…	Statut et résultat d’une commande
+POST /order_query	Statut de plusieurs commandes
+curl "https://unlockrapide.com/api/reseller/v1/account" \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "Accept: application/json"
+curl -X POST "https://unlockrapide.com/api/reseller/v1/order" \
+  -H "Authorization: Bearer YOUR_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '[{"product_id": 123, "fields": [{"IMEI": "490154203237518", "reference_id": "order-1001"}]}]'
+{"status":"success","message":"1 Order submitted","code":200,
+ "data":[[{"order_uuid":"...","amount":12.5,"currency_code":"USD","reference_id":"order-1001"}]]}
+Remplacez YOUR_API_TOKEN par votre jeton. Les noms des champs viennent de la liste des produits.
+Chaque commande porte une référence unique (reference_id) : un envoi répété ne crée jamais de seconde commande.
+Le résultat se lit par l’API, ou arrive à l’adresse HTTPS que votre logiciel joint à la commande (feedback_url).

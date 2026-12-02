@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import {
   Package, CheckCircle, Clock, CreditCard,
   Users, Calendar, RefreshCw, TrendingUp,
-  ArrowUpRight, ArrowDownRight, Minus
+  Bot, BotOff, Wallet
 } from 'lucide-react';
 import adminService from '../../services/adminService';
 import MaintenanceToggle from '../../components/admin/MaintenanceToggle'
@@ -27,7 +27,8 @@ const CustomTooltip = ({ active, payload, label }) => {
 const AdminDashboardPage = () => {
   const [stats, setStats] = useState({
     total: 0, completed: 0, inProgress: 0, revenue: 0,
-    ordersThisMonth: 0, newUsers: 0, salesLast30Days: []
+    ordersThisMonth: 0, newUsers: 0, salesLast30Days: [],
+    totalClientBalance: 0, providerBalances: [],
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -152,6 +153,50 @@ const AdminDashboardPage = () => {
             icon={Users}
             accent="purple"
           />
+        </div>
+
+        {/* ── Soldes ── */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
+          {/* Solde total clients */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-700 flex items-center gap-4">
+            <div className="w-12 h-12 bg-emerald-50 dark:bg-emerald-900/20 ring-1 ring-emerald-100 dark:ring-emerald-900 rounded-xl flex items-center justify-center flex-shrink-0">
+              <Wallet className="w-6 h-6 text-emerald-500" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs text-slate-500 dark:text-slate-400 font-medium">Solde total clients</p>
+              <p className="text-2xl font-bold text-slate-900 dark:text-white leading-tight">{fmt(stats.totalClientBalance)}</p>
+              <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Somme des crédits non dépensés</p>
+            </div>
+          </div>
+
+          {/* Soldes fournisseurs */}
+          <div className="bg-white dark:bg-slate-800 rounded-2xl p-5 shadow-sm border border-slate-100 dark:border-slate-700">
+            <p className="text-xs text-slate-500 dark:text-slate-400 font-medium mb-3 flex items-center gap-1.5">
+              <Bot className="w-3.5 h-3.5" /> Soldes fournisseurs API
+            </p>
+            {stats.providerBalances.length === 0 ? (
+              <p className="text-sm text-slate-400 dark:text-slate-500 italic">Aucun fournisseur configuré.</p>
+            ) : (
+              <div className="space-y-2">
+                {stats.providerBalances.map(p => (
+                  <div key={p._id} className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {p.automationEnabled
+                        ? <Bot className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" />
+                        : <BotOff className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />}
+                      <span className="text-sm font-medium text-slate-700 dark:text-slate-300 truncate">{p.name}</span>
+                      {!p.isActive && (
+                        <span className="text-xs px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-500 flex-shrink-0">inactif</span>
+                      )}
+                    </div>
+                    <span className={`text-sm font-bold flex-shrink-0 ${p.balance == null ? 'text-slate-400 dark:text-slate-500 italic' : p.balance < 5 ? 'text-red-500' : 'text-slate-900 dark:text-white'}`}>
+                      {p.balance == null ? 'Non testé' : `${new Intl.NumberFormat('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(p.balance)} ${p.currency || ''}`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* ── Graphique ── */}
