@@ -5,7 +5,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft, RefreshCw, Search, Eye, EyeOff, Package, AlertTriangle,
   CheckCircle2, XCircle, Loader2, Save, X, Info, Tag, Clock, Hash,
-  BookOpen, Plus, Trash2, Layers, Key,
+  BookOpen, Plus, Trash2, Layers, Key, Upload,
 } from 'lucide-react';
 import adminService from '../../services/adminService';
 
@@ -41,6 +41,8 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
   const [saving, setSaving]                       = useState(false);
   const [error, setError]                         = useState('');
   const [saved, setSaved]                         = useState(false);
+  const [imageUploading, setImageUploading]       = useState(false);
+  const [imageUploadError, setImageUploadError]   = useState('');
   const overlayRef = useRef(null);
 
   const addGuide    = () => setGuides(g => [...g, { title: '', content: '' }]);
@@ -95,6 +97,31 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
       setError(err.response?.data?.message || err.message || 'Erreur de sauvegarde');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleImageUpload = async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setImageUploadError('Veuillez sélectionner une image valide.'); return; }
+    if (file.size > 5 * 1024 * 1024) { setImageUploadError('Image trop grande (max 5 Mo).'); return; }
+    setImageUploadError('');
+    setImageUploading(true);
+    const localUrl = URL.createObjectURL(file);
+    setImageUrl(localUrl);
+    setSaved(false);
+    try {
+      const { data } = await adminService.uploadServiceImage(file);
+      URL.revokeObjectURL(localUrl);
+      setImageUrl(data.url);
+    } catch (err) {
+      URL.revokeObjectURL(localUrl);
+      setImageUrl(item.imageUrl || '');
+      setImageUploadError(err?.response?.data?.message || err?.message || 'Erreur lors du téléchargement.');
+      const fileInput = document.getElementById('catalogImageUploadInput');
+      if (fileInput) fileInput.value = '';
+    } finally {
+      setImageUploading(false);
     }
   };
 
@@ -238,21 +265,49 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
             <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
               Image <span className="font-normal text-gray-400 text-xs">— URL affichée sur la carte service</span>
             </label>
-            <input
-              type="url"
-              maxLength={2000}
-              value={imageUrl}
-              onChange={e => { setImageUrl(e.target.value); setSaved(false); }}
-              placeholder="https://example.com/image.png"
-              className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-            />
-            {imageUrl && (
+            <div className="flex gap-2">
+              <input
+                type="url"
+                maxLength={2000}
+                value={imageUploading ? '' : imageUrl}
+                onChange={e => { setImageUrl(e.target.value); setImageUploadError(''); setSaved(false); }}
+                placeholder="https://example.com/image.png"
+                disabled={imageUploading}
+                className="flex-1 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm disabled:opacity-50"
+              />
+              <input
+                id="catalogImageUploadInput"
+                type="file"
+                accept="image/*"
+                className="hidden"
+                onChange={handleImageUpload}
+              />
+              <button
+                type="button"
+                onClick={() => document.getElementById('catalogImageUploadInput').click()}
+                disabled={imageUploading}
+                className="shrink-0 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition text-sm flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {imageUploading
+                  ? <Loader2 className="w-4 h-4 animate-spin" />
+                  : <><Upload className="w-4 h-4" /><span>Upload</span></>}
+              </button>
+            </div>
+            {imageUploadError && (
+              <p className="text-xs text-red-500 mt-1">{imageUploadError}</p>
+            )}
+            {imageUploading && (
+              <div className="mt-2 rounded-xl border border-gray-200 dark:border-white/15 h-24 bg-gray-50 dark:bg-white/5 flex items-center justify-center">
+                <Loader2 className="w-6 h-6 animate-spin text-indigo-500" />
+              </div>
+            )}
+            {imageUrl && !imageUploading && (
               <div className="mt-2 rounded-xl overflow-hidden border border-gray-200 dark:border-white/15 h-24 bg-gray-50 dark:bg-white/5 flex items-center justify-center">
                 <img
                   src={imageUrl}
                   alt="aperçu"
                   className="max-h-full max-w-full object-contain"
-                  onError={e => { e.target.style.display = 'none'; }}
+                  onError={e => { e.currentTarget.style.display = 'none'; }}
                 />
               </div>
             )}
