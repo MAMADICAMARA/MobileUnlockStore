@@ -21,6 +21,13 @@ const adminService = {
   deleteService:       (id)         => api.delete(`/api/admin/services/${id}`),
   toggleServiceStatus:        (id, active) => api.patch(`/api/admin/services/${id}/toggle`, { active }),
   deactivateUnlinkedServices: ()           => api.post('/api/admin/services/deactivate-unlinked'),
+  uploadServiceImage: (file) => {
+    const formData = new FormData();
+    formData.append('image', file);
+    return api.post('/api/admin/services/upload-image', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+  },
 
   // ─── COMMANDES ───────────────────────────────────────────────────────────────
   getAllOrders: (params = {}) => {

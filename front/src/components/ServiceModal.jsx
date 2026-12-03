@@ -530,8 +530,16 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
           {/* En-tête */}
           <div className="flex items-center gap-4 mb-5">
             <div className={`w-12 h-12 rounded-xl bg-gradient-to-r ${theme.gradient} p-0.5 flex-shrink-0`}>
-              <div className="w-full h-full rounded-xl bg-slate-900 flex items-center justify-center">
+              <div className="relative w-full h-full rounded-xl bg-slate-900 flex items-center justify-center overflow-hidden">
                 <Icon className="w-6 h-6 text-white/80" />
+                {service.imageUrl && (
+                  <img
+                    src={service.imageUrl}
+                    alt=""
+                    className="absolute inset-0 w-full h-full object-contain p-1"
+                    onError={e => { e.currentTarget.style.display = 'none'; }}
+                  />
+                )}
               </div>
             </div>
             <div>

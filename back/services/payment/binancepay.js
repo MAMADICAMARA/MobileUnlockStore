@@ -117,7 +117,8 @@ const verifyWebhook = ({ rawBody, headers, apiKeys }) => {
   }
 
   const status = payload.bizStatus === 'PAY_SUCCESS' ? 'completed' : 'failed';
-  return { valid: true, internalRef: data?.merchantTradeNo, status, raw: payload };
+  const confirmedAmount = data?.transAmount ?? data?.orderAmount ?? null;
+  return { valid: true, internalRef: data?.merchantTradeNo, status, confirmedAmount, raw: payload };
 };
 
 // Réponse d'accusé de réception attendue par Binance Pay

@@ -49,7 +49,7 @@ async function deliverOrder(orderId, { status, replay, amount, currency, provide
   await ProviderEvent.create({
     providerId: updated.providerId,
     orderId,
-    type: targetEngineState === ENGINE_STATE.SUCCESS ? 'delivery' : 'delivery',
+    type: targetEngineState === ENGINE_STATE.SUCCESS ? 'delivery' : 'rejection',
     outcome: targetEngineState,
     stateBefore: null,
     stateAfter: targetEngineState,
@@ -81,7 +81,7 @@ async function markNotPlaced(orderId, { reason }) {
 }
 
 async function refundOrderOnce(orderId, { reason, adminId } = {}) {
-  const order = await Order.findById(orderId).select('providerState status userId serviceDetails providerId').lean();
+  const order = await Order.findById(orderId).select('providerState status userId serviceDetails providerId amount').lean();
   if (!order) return { refunded: false, alreadyRefunded: false, error: 'Commande introuvable' };
 
   if (order.status === LOCAL_STATUS.REFUNDED) return { refunded: false, alreadyRefunded: true };
@@ -101,7 +101,7 @@ async function refundOrderOnce(orderId, { reason, adminId } = {}) {
     return { refunded: false, alreadyRefunded: false, error: 'Transition de remboursement échouée (état concurrent)' };
   }
 
-  const amount = (order.serviceDetails && order.serviceDetails.price) || 0;
+  const amount = order.amount || (order.serviceDetails && order.serviceDetails.price) || 0;
   if (amount > 0) {
     await User.findByIdAndUpdate(order.userId, { $inc: { balance: amount } }).catch((err) => {
       notifyAllAdmins({ title: 'Alerte remboursement', message: `Commande ${orderId} marquée remboursée mais le crédit n'a pas pu être versé : ${err.message}. À corriger manuellement.`, type: 'error' }).catch(() => {});
