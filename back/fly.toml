@@ -1,0 +1,20 @@
+# fly.toml app configuration file generated for gsmfacile on 2026-12-03T15:57:50Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'gsmfacile'
+primary_region = 'cdg'
+
+[build]
+[http_service]
+  internal_port = 5000
+  force_https = true
+  auto_stop_machines = 'stop'
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ['app']
+
+[[vm]]
+  memory = '1gb'
+  cpus = 1
