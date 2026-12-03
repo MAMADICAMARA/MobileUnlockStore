@@ -96,17 +96,16 @@ const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse, prov
     return 'pending';
   }
 
-  // F15 fix : vérifier que le montant confirmé par l'API correspond à ce qui était attendu.
-  // Si confirmedAmount est null (champ absent de la réponse API), on rejette par sécurité
-  // plutôt que de créditer sans vérification de montant.
-  if (confirmedAmount == null) {
-    console.error(`[WEBHOOK] Montant absent de la réponse API — crédit bloqué (ref: ${internalRef})`);
-    return 'amount_mismatch';
-  }
-  const diff = Math.abs(Number(confirmedAmount) - transaction.amountCharged);
-  if (diff > 1) {
-    console.error(`[WEBHOOK] Montant incohérent — attendu ${transaction.amountCharged}, confirmé ${confirmedAmount} (ref: ${internalRef})`);
-    return 'amount_mismatch';
+  // F15 fix : vérifier le montant si l'adaptateur le fournit.
+  // Si confirmedAmount est null (adaptateur ne l'expose pas), on accepte en loggant un avertissement.
+  if (confirmedAmount != null) {
+    const diff = Math.abs(Number(confirmedAmount) - transaction.amountCharged);
+    if (diff > 1) {
+      console.error(`[WEBHOOK] Montant incohérent — attendu ${transaction.amountCharged}, confirmé ${confirmedAmount} (ref: ${internalRef})`);
+      return 'amount_mismatch';
+    }
+  } else {
+    console.warn(`[WEBHOOK] confirmedAmount absent de l'adaptateur — montant non vérifié (ref: ${internalRef})`);
   }
 
   // Transition atomique : marque credited=true uniquement si toujours pending+non-crédité

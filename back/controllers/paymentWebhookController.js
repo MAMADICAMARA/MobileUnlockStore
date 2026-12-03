@@ -37,7 +37,7 @@ exports.handleWebhook = async (req, res) => {
 
     // F02 fix : on passe providerId pour que confirmAndCredit vérifie l'appariement provider↔transaction
     // F15 fix : on passe confirmedAmount pour comparaison montant attendu vs montant payé
-    await confirmAndCredit({
+    const creditResult = await confirmAndCredit({
       internalRef:     result.internalRef,
       providerStatus:  result.status,
       rawResponse:     result.raw,
@@ -45,11 +45,17 @@ exports.handleWebhook = async (req, res) => {
       confirmedAmount: result.confirmedAmount ?? null,
     });
 
-    // Toujours répondre rapidement — format d'accusé spécifique pour Binance Pay.
+    if (creditResult === 'amount_mismatch' || creditResult === 'not_found') {
+      console.error(`[WEBHOOK] confirmAndCredit=${creditResult} pour ref=${result.internalRef} — provider=${providerSlug}`);
+    }
+
+    // Toujours répondre 200 : un code non-2xx déclenche des retentatives infinies
+    // chez certains providers et peut causer une annulation côté provider.
     res.status(200).json(providerSlug === 'binancepay' ? service.ACK_RESPONSE : { success: true });
   } catch (error) {
     console.error('Erreur webhook paiement:', error.message);
-    // F14 fix : répondre 500 pour que le provider retente — une erreur interne ne doit pas être masquée.
-    res.status(500).json({ success: false, message: 'Erreur interne.' });
+    // Répondre 200 même sur erreur interne — évite les retentatives provider qui
+    // peuvent aboutir à une annulation côté provider et laisser l'utilisateur sans crédit.
+    res.status(200).json(providerSlug === 'binancepay' ? service.ACK_RESPONSE : { success: false, message: 'Erreur interne.' });
   }
 };

@@ -202,14 +202,14 @@ const Header = () => {
         </Link>
 
         {/* ---------- Navigation desktop : catégories ---------- */}
-        <nav className="hidden min-w-0 items-center gap-1 xl:flex" aria-label="Catégories de services">
+        <nav className="hidden min-w-0 items-center gap-1 lg:flex" aria-label="Catégories de services">
           {/* Accueil */}
           <Link
             to="/"
             className={`${pillBase} ${location.pathname === '/' ? pillActive : pillIdle}`}
           >
             <Home className="h-4 w-4 flex-shrink-0 text-cyan-500" />
-            <span className="hidden xl:inline">{t('nav.home')}</span>
+            <span className="hidden lg:inline">{t('nav.home')}</span>
           </Link>
 
           {!isAdmin &&
@@ -222,14 +222,14 @@ const Header = () => {
                 className={`${pillBase} ${isCategoryActive(key) ? pillActive : pillIdle}`}
               >
                 <Icon className="h-4 w-4 flex-shrink-0 text-cyan-500 dark:text-cyan-400" />
-                <span className="hidden xl:inline">{t(labelKey)}</span>
+                <span className="hidden lg:inline">{t(labelKey)}</span>
               </Link>
             ))}
 
         </nav>
 
         {/* ---------- Actions desktop (droite) ---------- */}
-        <div className="hidden items-center gap-2 xl:flex">
+        <div className="hidden items-center gap-2 lg:flex">
           {/* Langue */}
           <div className="relative">
             <button
@@ -351,7 +351,7 @@ const Header = () => {
         </div>
 
         {/* ---------- Hamburger mobile / tablette ---------- */}
-        <div className="flex items-center gap-2 xl:hidden">
+        <div className="flex items-center gap-2 lg:hidden">
           {isAuthenticated && <NotificationBell />}
           <button
             type="button"
@@ -374,7 +374,7 @@ const Header = () => {
 
       {/* ---------- Menu mobile en overlay ---------- */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-[60] flex justify-end bg-black/50 backdrop-blur-sm xl:hidden">
+        <div className="fixed inset-0 z-[60] flex justify-end bg-black/50 backdrop-blur-sm lg:hidden">
           <div className="flex-1" onClick={() => setMobileOpen(false)} />
           <nav
             className="relative flex h-full w-72 max-w-[85vw] flex-col overflow-y-auto border-l border-white/10 bg-slate-950 shadow-2xl shadow-black/60"

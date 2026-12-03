@@ -2,6 +2,23 @@
 
 
 const express      = require('express');
+const multer       = require('multer');
+const cloudinary   = require('cloudinary').v2;
+
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
+  api_key:    process.env.CLOUDINARY_API_KEY,
+  api_secret: process.env.CLOUDINARY_API_SECRET,
+});
+
+const uploadMem = multer({
+  storage: multer.memoryStorage(),
+  limits:  { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) cb(null, true);
+    else cb(new Error('Seules les images sont acceptées.'));
+  },
+});
 
 
 const router       = express.Router();
@@ -52,7 +69,7 @@ const BalanceMovement = require('../models/BalanceMovement');
 const ALLOWED_TRANSITIONS = {
 
 
-  'En attente': ['En cours', 'AnnulÃ©'],
+  'En attente': ['En cours', 'Annulé'],
 
 
   'En cours':   ['Terminé', 'Annulé', 'Échoué', 'Rejeté'],
@@ -61,19 +78,19 @@ const ALLOWED_TRANSITIONS = {
   'en cours':   ['Terminé', 'Annulé', 'Échoué', 'Rejeté'], // anciens enregistrements lowercase
 
 
-  'Ã‰chouÃ©':     ['En cours', 'AnnulÃ©'],
+  'Échoué':     ['En cours', 'Annulé'],
 
 
-  'RejetÃ©':     ['En cours', 'AnnulÃ©'],
+  'Rejeté':     ['En cours', 'Annulé'],
 
 
   'Terminé':    [],
 
 
-  'AnnulÃ©':     [],
+  'Annulé':     [],
 
 
-  'RemboursÃ©':  [],
+  'Remboursé':  [],
 
 
 };
@@ -600,6 +617,26 @@ router.get('/employees',    protect, admin, getAllEmployees);
 
 
 
+
+// ─── Upload image service → Cloudinary ──────────────────────────────────────
+router.post('/services/upload-image', protect, admin, uploadMem.single('image'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ success: false, message: 'Aucune image fournie.' });
+    if (!process.env.CLOUDINARY_CLOUD_NAME) {
+      return res.status(503).json({ success: false, message: 'Cloudinary non configuré sur le serveur.' });
+    }
+    const result = await new Promise((resolve, reject) => {
+      cloudinary.uploader.upload_stream(
+        { folder: 'mobileunlockstore/services', resource_type: 'image' },
+        (err, r) => (err ? reject(err) : resolve(r))
+      ).end(req.file.buffer);
+    });
+    res.json({ success: true, url: result.secure_url });
+  } catch (err) {
+    console.error('[Upload] Cloudinary error:', err.message, err.http_code || '');
+    res.status(500).json({ success: false, message: err.message || 'Erreur lors du téléchargement de l\'image.' });
+  }
+});
 
 // â”€â”€â”€ Services â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
@@ -1138,7 +1175,7 @@ router.put('/orders/:id/status', protect, admin, async (req, res) => {
 
 
 
-    if (status === 'AnnulÃ©') {
+    if (status === 'Annulé') {
 
 
       // Annulation atomique au niveau document
@@ -1150,7 +1187,7 @@ router.put('/orders/:id/status', protect, admin, async (req, res) => {
         { _id: req.params.id, status: current.status },
 
 
-        { $set: { status: 'AnnulÃ©' } },
+        { $set: { status: 'Annulé' } },
 
 
         { new: true }
@@ -1762,7 +1799,7 @@ router.post('/refund', protect, admin, async (req, res) => {
     if (!orderCheck) return res.status(404).json({ success: false, message: 'Commande non trouvÃ©e' });
 
 
-    if (orderCheck.status === 'RemboursÃ©') {
+    if (orderCheck.status === 'Remboursé') {
 
 
       return res.status(409).json({ success: false, message: 'Cette commande a dÃ©jÃ  Ã©tÃ© remboursÃ©e' });
@@ -1813,7 +1850,7 @@ router.post('/refund', protect, admin, async (req, res) => {
         $set: {
 
 
-          status:       'RemboursÃ©',
+          status:       'Remboursé',
 
 
           refundReason: refundReason || 'Litige technique â€” service non rendu',
@@ -1849,7 +1886,7 @@ router.post('/refund', protect, admin, async (req, res) => {
 
 
 
-    // CrÃ©diter le client â€” si Ã©chec, annuler le statut RemboursÃ©
+    // CrÃ©diter le client â€” si Ã©chec, annuler le statut Remboursé
 
 
     const userBefore    = await User.findById(orderCheck.userId).select('balance').lean();
