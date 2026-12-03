@@ -3,8 +3,9 @@ import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import {
   HelpCircle, AlertCircle, Plus, Trash2, Image, X,
-  Info, Tag, Clock, FileText, ListChecks, Sparkles, Power, Key,
+  Info, Tag, Clock, FileText, ListChecks, Sparkles, Power, Key, Loader2,
 } from 'lucide-react';
+import adminService from '../../services/adminService';
 
 const SectionHeader = ({ icon: Icon, title, hint }) => (
   <div className="flex items-center gap-2 mb-3">
@@ -24,6 +25,8 @@ const STANDARD_FIELD_NAMES = {
 const ServiceForm = ({ service, onSubmit, isLoading, onCancel }) => {
   const [customFields, setCustomFields] = useState([]);
   const [imagePreview, setImagePreview] = useState(service?.imageUrl || '');
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState('');
   const existingDur = service?.licenseDuration;
   const [hasLicenseDuration, setHasLicenseDuration] = useState(
     !!(existingDur && (existingDur.years > 0 || existingDur.months > 0 || existingDur.days > 0 || existingDur.hours > 0))
@@ -78,13 +81,31 @@ const ServiceForm = ({ service, onSubmit, isLoading, onCancel }) => {
     setCustomFields(service.fieldsRequired.filter(f => !standardNames.includes(f.name)));
   }, [service]);
 
-  const handleImageUpload = (e) => {
+  const handleImageUpload = async (e) => {
     const file = e.target.files[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) { alert('Veuillez sélectionner une image valide.'); return; }
-    const reader = new FileReader();
-    reader.onloadend = () => { setImagePreview(reader.result); setValue('imageUrl', reader.result); };
-    reader.readAsDataURL(file);
+    if (!file.type.startsWith('image/')) { setImageUploadError('Veuillez sélectionner une image valide.'); return; }
+    if (file.size > 5 * 1024 * 1024) { setImageUploadError('Image trop grande (max 5 Mo).'); return; }
+    setImageUploadError('');
+    setImageUploading(true);
+    // Aperçu local immédiat pendant l'upload
+    const localUrl = URL.createObjectURL(file);
+    setImagePreview(localUrl);
+    try {
+      const { data } = await adminService.uploadServiceImage(file);
+      URL.revokeObjectURL(localUrl);
+      setImagePreview(data.url);
+      setValue('imageUrl', data.url);
+    } catch (err) {
+      URL.revokeObjectURL(localUrl);
+      setImagePreview('');
+      setValue('imageUrl', '');
+      setImageUploadError(err?.message || 'Erreur lors du téléchargement.');
+      const fileInput = document.getElementById('imageUploadInput');
+      if (fileInput) fileInput.value = '';
+    } finally {
+      setImageUploading(false);
+    }
   };
 
   const handleRemoveImage = () => {
@@ -289,18 +310,27 @@ const ServiceForm = ({ service, onSubmit, isLoading, onCancel }) => {
               <label className="block text-sm text-gray-600 dark:text-gray-400 mb-1.5">Télécharger une image</label>
               <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
                 <input id="imageUploadInput" type="file" accept="image/*" onChange={handleImageUpload}
-                  className="block w-full text-sm text-gray-500 dark:text-gray-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 dark:file:bg-blue-900/30 dark:file:text-blue-300 file:cursor-pointer" />
-                {imagePreview && (
+                  disabled={imageUploading}
+                  className="block w-full text-sm text-gray-500 dark:text-gray-400 file:mr-4 file:py-2.5 file:px-4 file:rounded-lg file:border-0 file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 dark:file:bg-blue-900/30 dark:file:text-blue-300 file:cursor-pointer disabled:opacity-50" />
+                {imagePreview && !imageUploading && (
                   <button type="button" onClick={handleRemoveImage}
                     className="text-red-500 hover:text-red-700 text-sm font-medium flex items-center gap-1 whitespace-nowrap">
                     <X className="w-4 h-4" /> Supprimer
                   </button>
                 )}
               </div>
-              <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">Formats acceptés : PNG, JPG, WEBP (max 2 Mo)</p>
+              <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">Formats acceptés : PNG, JPG, WEBP (max 5 Mo) — hébergé sur Cloudinary</p>
+              {imageUploadError && (
+                <p className="mt-1 text-xs text-red-500 flex items-center gap-1"><AlertCircle className="w-3.5 h-3.5" />{imageUploadError}</p>
+              )}
             </div>
             <div>
-              {imagePreview ? (
+              {imageUploading ? (
+                <div className="h-16 flex items-center gap-2 text-blue-500 text-sm">
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>Upload en cours...</span>
+                </div>
+              ) : imagePreview ? (
                 <div className="flex items-center gap-3">
                   <div className="p-1 border border-gray-200 dark:border-gray-600 rounded-lg bg-white dark:bg-gray-800 shadow-sm">
                     <img src={imagePreview} alt="Aperçu" className="h-16 w-16 object-cover rounded-md" />
