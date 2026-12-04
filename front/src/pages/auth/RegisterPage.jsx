@@ -1,7 +1,7 @@
 // src/pages/auth/RegisterPage.jsx
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, UserPlus, Smartphone, User, Mail, Lock, CheckCircle2, Phone, Globe, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, UserPlus, Smartphone, User, Mail, Lock, CheckCircle2, Phone, Globe, ArrowLeft, ShieldCheck, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import authService from '../../services/authService';
 import { useNotification } from '../../context/NotificationContext';
@@ -25,6 +25,15 @@ const RegisterPage = () => {
   const [success, setSuccess]                       = useState('');
   const [loading, setLoading]                       = useState(false);
 
+  // Vérification email
+  const [verifyStep, setVerifyStep]   = useState(false); // modal visible
+  const [userId, setUserId]           = useState(null);
+  const [verifyCode, setVerifyCode]   = useState('');
+  const [verifyError, setVerifyError] = useState('');
+  const [verifyLoading, setVerifyLoading]   = useState(false);
+  const [resendLoading, setResendLoading]   = useState(false);
+  const verifyInputRef = useRef(null);
+
   const validateEmail = (v) => /.+@.+\..+/.test(v);
   const validatePassword = (v) => ({
     length:    v.length >= 6,
@@ -32,6 +41,13 @@ const RegisterPage = () => {
     number:    /[0-9]/.test(v),
     match:     v === confirmPassword && v !== '',
   });
+
+  // Auto-focus sur le champ code quand le modal s'ouvre
+  useEffect(() => {
+    if (verifyStep && verifyInputRef.current) {
+      setTimeout(() => verifyInputRef.current?.focus(), 100);
+    }
+  }, [verifyStep]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -48,18 +64,53 @@ const RegisterPage = () => {
       if (password !== confirmPassword)
         throw new Error(t('auth.passwordMismatch'));
 
-      await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
+      const res = await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
 
-      setSuccess(t('auth.registerSuccess') + ' ! ' + t('auth.registerSuccessMsg'));
-      showNotification('success', t('auth.registerSuccess'));
-      setTimeout(() => navigate('/login'), 2000);
-
+      if (res.data?.emailVerificationRequired) {
+        setUserId(res.data.userId);
+        setVerifyCode('');
+        setVerifyError('');
+        setVerifyStep(true);
+      }
     } catch (err) {
       const msg = err.response?.data?.message || err.message || "Erreur lors de l'inscription.";
       setError(msg);
       showNotification('error', msg);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleVerify = async (e) => {
+    e.preventDefault();
+    if (verifyCode.length !== 6) return;
+    setVerifyError('');
+    setVerifyLoading(true);
+    try {
+      await authService.verifyEmail(userId, verifyCode);
+      setSuccess(t('auth.emailVerifySuccess'));
+      showNotification('success', t('auth.registerSuccess'));
+      setVerifyStep(false);
+      setTimeout(() => navigate('/login'), 1500);
+    } catch (err) {
+      const msg = err.response?.data?.message || err.message || 'Code invalide.';
+      setVerifyError(msg);
+    } finally {
+      setVerifyLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setResendLoading(true);
+    setVerifyError('');
+    try {
+      await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
+      showNotification('success', 'Nouveau code envoyé !');
+      setVerifyCode('');
+    } catch (err) {
+      setVerifyError(err.response?.data?.message || 'Erreur lors du renvoi.');
+    } finally {
+      setResendLoading(false);
     }
   };
 
@@ -72,6 +123,76 @@ const RegisterPage = () => {
 
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col px-4 relative overflow-hidden">
+
+      {/* ── Modal vérification email ── */}
+      {verifyStep && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div className="w-full max-w-sm bg-slate-900 border border-white/10 rounded-3xl shadow-2xl p-8 relative">
+
+            {/* Icône */}
+            <div className="flex justify-center mb-5">
+              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-cyan-500/20 to-violet-500/20 border border-white/10 flex items-center justify-center">
+                <ShieldCheck className="w-7 h-7 text-cyan-400" />
+              </div>
+            </div>
+
+            <h2 className="text-xl font-bold text-white text-center mb-1">
+              {t('auth.emailVerifyTitle')}
+            </h2>
+            <p className="text-sm text-slate-400 text-center mb-1">
+              {t('auth.emailVerifySubtitle')}
+            </p>
+            <p className="text-sm text-cyan-400 font-medium text-center mb-5 break-all">{email}</p>
+            <p className="text-xs text-slate-500 text-center mb-6">
+              {t('auth.emailVerifyInstructions')}
+            </p>
+
+            <form onSubmit={handleVerify} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                  {t('auth.emailVerifyCode')}
+                </label>
+                <input
+                  ref={verifyInputRef}
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={verifyCode}
+                  onChange={e => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder={t('auth.emailVerifyCodePlaceholder')}
+                  disabled={verifyLoading}
+                  className="w-full px-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white text-center text-2xl font-bold tracking-[0.5em] placeholder:text-slate-600 placeholder:text-base placeholder:tracking-normal focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 disabled:opacity-50 transition-all"
+                />
+              </div>
+
+              {verifyError && (
+                <div className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl px-4 py-2.5 text-sm">
+                  {verifyError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={verifyLoading || verifyCode.length !== 6}
+                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold text-base hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_25px_-5px_rgba(34,211,238,0.4)] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                {verifyLoading
+                  ? <><span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" /> {t('auth.emailVerifying')}</>
+                  : <><CheckCircle2 className="w-5 h-5" /> {t('auth.emailVerifyBtn')}</>}
+              </button>
+            </form>
+
+            <button
+              onClick={handleResend}
+              disabled={resendLoading}
+              className="mt-4 w-full flex items-center justify-center gap-2 text-sm text-slate-400 hover:text-cyan-400 transition-colors disabled:opacity-50"
+            >
+              <RefreshCw className={`w-4 h-4 ${resendLoading ? 'animate-spin' : ''}`} />
+              {resendLoading ? t('auth.emailVerifyResending') : t('auth.emailVerifyResend')}
+            </button>
+          </div>
+        </div>
+      )}
       {/* Orbes décoratifs */}
       <div className="absolute top-1/4 -left-32 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none" />
       <div className="absolute bottom-1/4 -right-32 w-96 h-96 bg-violet-500/10 rounded-full blur-3xl pointer-events-none" />

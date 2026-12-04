@@ -72,6 +72,9 @@
     "subtitle": "Connectez-vous à votre espace",
     "twoFactorSubtitle": "Vérification en deux étapes",
     "twoFactorInstructions": "Ouvrez Google Authenticator ou Authy et entrez le code à 6 chiffres.",
+    "emailOtpSubtitle": "Vérification par email",
+    "emailOtpInstructions": "Un code de vérification a été envoyé à votre adresse email. Saisissez-le ci-dessous (valable 15 minutes).",
+    "emailOtpCode": "Code reçu par email",
     "verificationCode": "Code de vérification",
     "verifyCode": "Vérifier le code",
     "verifying": "Vérification...",
@@ -88,7 +91,17 @@
     "invalidEmail": "Veuillez entrer un email valide.",
     "weakPassword": "Le mot de passe doit contenir au moins 6 caractères, une majuscule et un chiffre.",
     "passwordMismatch": "Les mots de passe ne correspondent pas.",
-    "registerSuccessMsg": "Vous pouvez maintenant vous connecter."
+    "registerSuccessMsg": "Vous pouvez maintenant vous connecter.",
+    "emailVerifyTitle": "Confirmez votre email",
+    "emailVerifySubtitle": "Un code à 6 chiffres a été envoyé à",
+    "emailVerifyInstructions": "Saisissez le code reçu par email pour activer votre compte (valable 15 minutes).",
+    "emailVerifyCode": "Code de confirmation",
+    "emailVerifyBtn": "Activer mon compte",
+    "emailVerifying": "Vérification...",
+    "emailVerifyResend": "Renvoyer le code",
+    "emailVerifyResending": "Envoi en cours...",
+    "emailVerifySuccess": "Email confirmé ! Redirection...",
+    "emailVerifyCodePlaceholder": "000000"
   },
   "home": {
     "heroTitle": "Débloquez votre mobile",

@@ -11,6 +11,7 @@ const Notification = require('../models/Notification');
 const ProviderService = require('../models/ProviderService');
 const { notifyAllAdmins } = require('../utils/notifications');
 const { enqueueOrder }   = require('../services/providerEngine');
+const { sendOrderStatus, sendOrderConfirmation, sendAdminNewOrder } = require('../utils/sendEmail');
 const { randomBytes } = require('crypto');
 const License = require('../models/License');
 
@@ -85,7 +86,7 @@ router.put('/admin/:id', protect, admin, async (req, res) => {
     if (adminNotes !== undefined) updateFields.adminNotes = adminNotes;
 
     const order = await Order.findByIdAndUpdate(req.params.id, { $set: updateFields }, { new: true })
-      .populate('userId',       'name email balance role createdAt isActive')
+      .populate('userId',       'name email balance role createdAt isActive language')
       .populate('serviceId',    'name category price deliveryTime fieldsRequired licenseDuration')
       .populate('catalogItemId','name licenseDuration');
 
@@ -99,6 +100,13 @@ router.put('/admin/:id', protect, admin, async (req, res) => {
         message: `Les identifiants pour votre commande "${order.serviceDetails?.name || 'Service'}" sont prêts. Consultez votre commande pour les récupérer.`,
         type:    'success',
       });
+    }
+
+    // Email de notification de statut de commande — non bloquant
+    if (status && order.userId?.email) {
+      const serviceName = order.serviceDetails?.name || order.serviceId?.name || 'Service';
+      const emailOpts = order.deliveryData ? { deliveryData: order.deliveryData } : {};
+      sendOrderStatus(order.userId, serviceName, status, emailOpts).catch(() => {});
     }
 
     // Création automatique de licence si le service ou l'item catalogue a une durée configurée
@@ -173,17 +181,6 @@ router.get('/:id', protect, async (req, res) => {
 router.post('/', protect, async (req, res) => {
   const userId = req.user.id || req.user._id;
   const { serviceId, catalogItemId, userSubmittedData = {}, quantity, idempotencyKey } = req.body;
-
-  // F31 fix : vérifier la 2FA côté serveur
-  try {
-    const userCheck = await User.findById(userId).select('twoFactorEnabled').lean();
-    if (!userCheck?.twoFactorEnabled) {
-      return res.status(403).json({ success: false, message: 'L\'authentification à deux facteurs (2FA) est requise pour passer une commande.' });
-    }
-  } catch (twoFaErr) {
-    console.error('[ORDER] 2FA check error:', twoFaErr.message);
-    return res.status(500).json({ success: false, message: 'Erreur de vérification du compte. Réessayez.' });
-  }
 
   // F32 fix : valider serviceId comme ObjectId valide ; limiter la taille de userSubmittedData
   if (serviceId && !mongoose.Types.ObjectId.isValid(serviceId)) {
@@ -308,6 +305,17 @@ router.post('/', protect, async (req, res) => {
         title:   '🛒 Nouvelle commande catalogue',
         message: `${user.name} a commandé "${item.name}"${catQty > 1 ? ` (${catQty} crédits)` : ''} — ${new Intl.NumberFormat('fr-FR').format(catAmount)} FG.`,
         type: 'info',
+      }).catch(() => {});
+
+      // Emails non-bloquants
+      sendOrderConfirmation(
+        { email: user.email, name: user.name, language: user.language },
+        { orderId: order._id, serviceName: item.name, amount: catAmount, quantity: catQty, date: order.createdAt }
+      ).catch(() => {});
+      sendAdminNewOrder({
+        clientName: user.name, clientEmail: user.email,
+        serviceName: item.name, amount: catAmount, quantity: catQty,
+        orderId: order._id, date: order.createdAt,
       }).catch(() => {});
 
       return res.status(201).json({
@@ -451,6 +459,17 @@ router.post('/', protect, async (req, res) => {
       message: `${user.name} a commandé "${service.name}"${finalQty > 1 ? ` (${finalQty} crédits)` : ''} — ${new Intl.NumberFormat('fr-FR').format(finalAmount)} FG.`,
       type: 'info',
     }).catch(err => console.warn('[ORDER] Notification admin non envoyée:', err.message));
+
+    // Emails non-bloquants
+    sendOrderConfirmation(
+      { email: user.email, name: user.name, language: user.language },
+      { orderId: order._id, serviceName: service.name, amount: finalAmount, quantity: finalQty, date: order.createdAt }
+    ).catch(() => {});
+    sendAdminNewOrder({
+      clientName: user.name, clientEmail: user.email,
+      serviceName: service.name, amount: finalAmount, quantity: finalQty,
+      orderId: order._id, date: order.createdAt,
+    }).catch(() => {});
 
     // Enqueue vers le moteur fournisseur si une association active existe
     ProviderService.findOne({ serviceId, isActive: true }).lean()

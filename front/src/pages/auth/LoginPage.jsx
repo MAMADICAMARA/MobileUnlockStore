@@ -1,7 +1,7 @@
 // src/pages/auth/LoginPage.jsx
 import { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, LogIn, Shield, KeyRound, Smartphone, ArrowLeft } from 'lucide-react';
+import { Eye, EyeOff, LogIn, Shield, KeyRound, Smartphone, ArrowLeft, Mail } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
@@ -12,12 +12,14 @@ const LoginPage = () => {
   const { login, isAuthenticated, user } = useAuth();
   const { t } = useTranslation();
 
-  const [formData, setFormData]             = useState({ email: '', password: '' });
-  const [twoFactorCode, setTwoFactorCode]   = useState('');
-  const [showPassword, setShowPassword]     = useState(false);
-  const [loading, setLoading]               = useState(false);
-  const [error, setError]                   = useState('');
-  const [twoFactorRequired, setTwoFactorRequired] = useState(false);
+  const [formData, setFormData]                     = useState({ email: '', password: '' });
+  const [twoFactorCode, setTwoFactorCode]           = useState('');
+  const [emailOtp, setEmailOtp]                     = useState('');
+  const [showPassword, setShowPassword]             = useState(false);
+  const [loading, setLoading]                       = useState(false);
+  const [error, setError]                           = useState('');
+  const [twoFactorRequired, setTwoFactorRequired]   = useState(false);
+  const [emailOtpRequired, setEmailOtpRequired]     = useState(false);
 
   useEffect(() => {
     if (isAuthenticated && user) {
@@ -44,12 +46,22 @@ const LoginPage = () => {
         password: formData.password,
       };
 
+      if (emailOtpRequired && emailOtp) {
+        payload.emailOtp = emailOtp.trim();
+      }
+
       if (twoFactorRequired && twoFactorCode) {
         payload.twoFactorCode = twoFactorCode.trim();
       }
 
       const response = await api.post('/api/auth/login', payload);
       const data = response.data;
+
+      if (data.emailOtpRequired) {
+        setEmailOtpRequired(true);
+        setLoading(false);
+        return;
+      }
 
       if (data.twoFactorRequired) {
         setTwoFactorRequired(true);
@@ -123,15 +135,71 @@ const LoginPage = () => {
             GSM<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">FACILE</span>
           </h1>
           <p className="text-slate-400 text-sm mt-2">
-            {twoFactorRequired ? t('auth.twoFactorSubtitle') : t('auth.subtitle')}
+            {twoFactorRequired
+              ? t('auth.twoFactorSubtitle')
+              : emailOtpRequired
+                ? t('auth.emailOtpSubtitle', 'Vérification par email')
+                : t('auth.subtitle')}
           </p>
         </div>
 
         {/* Carte principale */}
         <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl">
 
+          {/* Étape Email OTP */}
+          {emailOtpRequired && !twoFactorRequired && (
+            <form onSubmit={handleSubmit} className="space-y-5">
+              <div className="flex flex-col items-center gap-3 p-5 bg-cyan-500/10 rounded-2xl border border-cyan-500/20 text-center">
+                <div className="w-12 h-12 rounded-xl bg-cyan-500/20 flex items-center justify-center">
+                  <Mail className="w-6 h-6 text-cyan-400" />
+                </div>
+                <p className="text-sm text-slate-300">
+                  {t('auth.emailOtpInstructions', 'Un code de vérification a été envoyé à votre adresse email. Saisissez-le ci-dessous.')}
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-slate-300 mb-1.5">
+                  {t('auth.emailOtpCode', 'Code reçu par email')}
+                </label>
+                <div className="relative">
+                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
+                  <input
+                    type="text" value={emailOtp}
+                    onChange={e => { setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                    placeholder="000000" maxLength={6} autoFocus inputMode="numeric"
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 text-2xl tracking-[0.5em] font-mono text-center transition-all"
+                  />
+                </div>
+              </div>
+
+              {error && (
+                <div className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl px-4 py-3 text-sm">
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit" disabled={loading || emailOtp.length !== 6}
+                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold text-base hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_25px_-5px_rgba(34,211,238,0.4)] hover:shadow-[0_0_35px_-5px_rgba(34,211,238,0.6)] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                {loading
+                  ? <><span className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" /> {t('auth.verifying')}</>
+                  : <><Shield className="w-5 h-5" /> {t('auth.verifyCode')}</>}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => { setEmailOtpRequired(false); setEmailOtp(''); setError(''); }}
+                className="w-full py-2.5 rounded-xl border border-white/10 text-slate-400 hover:text-white hover:border-white/20 text-sm transition-all"
+              >
+                {t('auth.backToLogin')}
+              </button>
+            </form>
+          )}
+
           {/* Étape 1 — Email + mot de passe */}
-          {!twoFactorRequired && (
+          {!twoFactorRequired && !emailOtpRequired && (
             <form onSubmit={handleSubmit} className="space-y-5">
               <div>
                 <label className="block text-sm font-medium text-slate-300 mb-1.5">
@@ -233,7 +301,7 @@ const LoginPage = () => {
 
               <button
                 type="button"
-                onClick={() => { setTwoFactorRequired(false); setTwoFactorCode(''); setError(''); }}
+                onClick={() => { setTwoFactorRequired(false); setEmailOtpRequired(false); setTwoFactorCode(''); setEmailOtp(''); setError(''); }}
                 className="w-full py-2.5 rounded-xl border border-white/10 text-slate-400 hover:text-white hover:border-white/20 text-sm transition-all"
               >
                 {t('auth.backToLogin')}
