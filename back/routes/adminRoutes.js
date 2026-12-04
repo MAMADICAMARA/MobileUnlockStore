@@ -59,6 +59,7 @@ const Notification    = require('../models/Notification');
 
 const BalanceMovement = require('../models/BalanceMovement');
 
+const { sendAdminRecharge } = require('../utils/sendEmail');
 
 
 
@@ -176,6 +177,32 @@ router.param('id', (req, res, next, id) => {
 
 // â”€â”€â”€ Utilisateurs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+
+// ─── Vérification rapide d'un utilisateur (existence + solde) ────────────────
+router.get('/check-user', protect, admin, async (req, res) => {
+  const { email } = req.query;
+  if (!email || !email.includes('@')) {
+    return res.status(400).json({ success: false, message: 'Email requis.' });
+  }
+  try {
+    const user = await User.findOne({ email: email.trim().toLowerCase() })
+      .select('name email balance role isActive isEmailVerified').lean();
+    if (!user) {
+      return res.status(404).json({ success: false, exists: false, message: 'Aucun compte trouvé pour cet email.' });
+    }
+    return res.json({
+      success: true, exists: true,
+      name:    user.name,
+      email:   user.email,
+      balance: user.balance,
+      role:    user.role,
+      isActive: user.isActive,
+      isEmailVerified: user.isEmailVerified,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erreur serveur.' });
+  }
+});
 
 router.get('/users', protect, admin, async (req, res) => {
 
@@ -584,8 +611,10 @@ router.post('/recharge-balance', protect, admin, async (req, res) => {
 
     console.log(`âœ… Recharge rÃ©ussie: ${email} +${parsedAmount} FG â†’ nouveau solde: ${updatedUser.balance} FG`);
 
+    // Email de confirmation de recharge admin — non bloquant
+    sendAdminRecharge(updatedUser, parsedAmount, updatedUser.balance).catch(() => {});
 
-    res.status(200).json({ success: true, message: 'Balance rechargÃ©e avec succÃ¨s', newBalance: updatedUser.balance });
+    res.status(200).json({ success: true, message: 'Balance rechargée avec succès', newBalance: updatedUser.balance });
 
 
   } catch (error) {

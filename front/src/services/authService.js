@@ -14,23 +14,8 @@ const authService = {
   // ────────────────────────────── INSCRIPTION ──────────────────────────────
   register: (userData) => api.post('/api/auth/register', userData),
 
-  // ────────────────────────────── VÉRIFICATION CODE INSCRIPTION ──────────────────────────────
-  /*
-  verifySignupCode: (email, code) => api.post('/api/auth/verify-signup-code', { email, code }),
-
-  resendSignupCode: (email) => api.post('/api/auth/resend-signup-code', { email }),
-  */
-
-  // Mock quand la fonctionnalité est désactivée
-  verifySignupCode: (email, code) => {
-    console.log(`[PAUSE] verifySignupCode appelé pour ${email} - code ${code}`);
-    return Promise.resolve({ data: { status: 'info', message: 'Vérification code inscription temporairement désactivée' } });
-  },
-
-  resendSignupCode: (email) => {
-    console.log(`[PAUSE] resendSignupCode appelé pour ${email}`);
-    return Promise.resolve({ data: { status: 'info', message: 'Renvoi code inscription désactivé temporairement' } });
-  },
+  // ────────────────────────────── VÉRIFICATION EMAIL INSCRIPTION ──────────────────────────────
+  verifyEmail: (userId, code) => api.post('/api/auth/verify-email', { userId, code }),
 
   // ────────────────────────────── RESET PASSWORD ──────────────────────────────
   requestReset: (email) => api.post('/api/auth/request-reset', { email }),

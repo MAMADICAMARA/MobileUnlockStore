@@ -58,6 +58,7 @@ import PaymentProvidersPage from './pages/admin/PaymentProvidersPage';
 import ActivityPage from './pages/client/ActivityPage';
 import AdminActivityPage from './pages/admin/AdminActivityPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
+import AdminProfilePage from './pages/admin/AdminProfilePage';
 import PaymentProviderConfig from './pages/admin/PaymentProviderConfig';
 import PaymentTransactionsPage from './pages/admin/PaymentTransactionsPage';
 import PaymentSuccessPage from './pages/payment/PaymentSuccessPage';
@@ -211,6 +212,7 @@ function App() {
           <Route path="payment-transactions" element={<PaymentTransactionsPage />} />
           <Route path="activity" element={<AdminActivityPage />} />
           <Route path="analytics" element={<AdminAnalyticsPage />} />
+          <Route path="profile" element={<AdminProfilePage />} />
         </Route>
 
         {/* Pages de retour de paiement — accessibles à tout utilisateur connecté,

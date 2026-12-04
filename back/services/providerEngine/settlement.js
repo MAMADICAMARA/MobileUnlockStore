@@ -10,6 +10,7 @@ const Order = require('../../models/Order');
 const User = require('../../models/User');
 const ProviderEvent = require('../../models/ProviderEvent');
 const { notifyUser, notifyAllAdmins } = require('../notify');
+const { sendOrderStatus } = require('../../utils/sendEmail');
 const { ENGINE_STATE, LOCAL_STATUS, TERMINAL_ENGINE_STATES, localStatusForEngineState } = require('../providers/core/states');
 const { redact } = require('../providers/core/redact');
 
@@ -62,8 +63,12 @@ async function deliverOrder(orderId, { status, replay, amount, currency, provide
   if (targetEngineState === ENGINE_STATE.SUCCESS) {
     const replaySnippet = replay ? ` — Résultat : ${String(replay).slice(0, 300)}` : '';
     notifyUser({ userId: updated.userId, title: '✅ Commande traitée', message: `Votre commande "${serviceName}" est terminée${replaySnippet}.`, type: 'success' }).catch(() => {});
+    User.findById(updated.userId).select('email name language').lean()
+      .then(u => { if (u) sendOrderStatus(u, serviceName, 'Terminé', { replay }).catch(() => {}); }).catch(() => {});
   } else {
     notifyUser({ userId: updated.userId, title: '❌ Commande rejetée', message: `Votre commande "${serviceName}" a été rejetée par le fournisseur. Contactez le support si nécessaire.`, type: 'error' }).catch(() => {});
+    User.findById(updated.userId).select('email name language').lean()
+      .then(u => { if (u) sendOrderStatus(u, serviceName, 'Rejeté').catch(() => {}); }).catch(() => {});
   }
 
   return { delivered: true, alreadyDelivered: false };
@@ -77,6 +82,9 @@ async function markNotPlaced(orderId, { reason }) {
   );
   if (!updated) return { marked: false };
   await ProviderEvent.create({ providerId: updated.providerId, orderId, type: 'delivery', outcome: ENGINE_STATE.NOT_PLACED, stateAfter: ENGINE_STATE.NOT_PLACED, message: reason, dedupeKey: `not-placed-${orderId}` }).catch(() => {});
+  const serviceName = (updated.serviceDetails && updated.serviceDetails.name) || 'Service';
+  User.findById(updated.userId).select('email name language').lean()
+    .then(u => { if (u) sendOrderStatus(u, serviceName, 'Échoué').catch(() => {}); }).catch(() => {});
   return { marked: true };
 }
 
@@ -120,6 +128,9 @@ async function refundOrderOnce(orderId, { reason, adminId } = {}) {
   }).catch(() => {});
 
   notifyUser({ userId: order.userId, title: 'Remboursement', message: `Votre solde a été crédité de ${amount} pour la commande #${orderId}.`, type: 'info' }).catch(() => {});
+  const refundServiceName = (order.serviceDetails && order.serviceDetails.name) || 'Service';
+  User.findById(order.userId).select('email name language').lean()
+    .then(u => { if (u) sendOrderStatus(u, refundServiceName, 'Remboursé').catch(() => {}); }).catch(() => {});
 
   return { refunded: true, alreadyRefunded: false };
 }

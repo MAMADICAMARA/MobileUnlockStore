@@ -7,6 +7,7 @@ const PaymentTransaction = require('../models/PaymentTransaction');
 const PaymentProvider    = require('../models/PaymentProvider');
 const { decrypt } = require('./encryption');
 const { notifyUser, notifyAllAdmins } = require('./notifications');
+const { sendRecharge } = require('./sendEmail');
 
 const generateInternalRef = () => `TX-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
 
@@ -160,6 +161,11 @@ const confirmAndCredit = async ({ internalRef, providerStatus, rawResponse, prov
     message: `Transaction ${marked.internalRef} confirmée — ${new Intl.NumberFormat('fr-FR').format(marked.amountCredited)} FG créditée.`,
     type: 'success',
   });
+
+  // Email de confirmation de recharge — non bloquant
+  User.findById(marked.userId).select('name email language').lean()
+    .then(u => { if (u) sendRecharge(u, marked.amountCredited).catch(() => {}); })
+    .catch(() => {});
 
   return 'credited';
 };
