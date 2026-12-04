@@ -55,6 +55,7 @@ const adminService = {
 
   // ─── RECHARGE BALANCE ─────────────────────────────────────────────────────
   rechargeUserBalance: (data) => api.post('/api/admin/recharge-balance', data),
+  checkUser: (email) => api.get('/api/admin/check-user', { params: { email } }),
 
   // ─── RÔLES & EMPLOYÉS ─────────────────────────────────────────────────────
   changeUserRole:  (data) => api.post('/api/admin/change-role', data),

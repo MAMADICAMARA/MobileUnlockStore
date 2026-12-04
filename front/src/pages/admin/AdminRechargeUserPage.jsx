@@ -2,12 +2,19 @@
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { toast } from 'react-toastify';
-import { Wallet, Mail, Banknote, CheckCircle, AlertCircle, Loader } from 'lucide-react';
+import { Wallet, Mail, Banknote, CheckCircle, AlertCircle, Loader, Search, User, ShieldCheck, ShieldOff } from 'lucide-react';
 import adminService from '../../services/adminService';
+
+const fmtBalance = (n) => new Intl.NumberFormat('fr-FR').format(n ?? 0);
 
 const AdminRechargeUserPage = () => {
   const [status, setStatus] = useState('idle'); // idle | loading | success | error
   const [message, setMessage] = useState('');
+
+  // Vérification client
+  const [checking, setChecking]       = useState(false);
+  const [clientInfo, setClientInfo]   = useState(null); // null | { exists, name, email, balance, ... }
+  const [checkError, setCheckError]   = useState('');
 
   const {
     register,
@@ -17,7 +24,26 @@ const AdminRechargeUserPage = () => {
     formState: { errors }
   } = useForm({ defaultValues: { email: '', amount: '' } });
 
-  const amount = watch('amount');
+  const amount    = watch('amount');
+  const emailValue = watch('email');
+
+  const handleCheckUser = async () => {
+    const email = (emailValue || '').trim();
+    if (!email.includes('@')) return;
+    setChecking(true);
+    setCheckError('');
+    setClientInfo(null);
+    try {
+      const res = await adminService.checkUser(email);
+      setClientInfo(res.data);
+    } catch (err) {
+      const msg = err.response?.data?.message || 'Utilisateur introuvable.';
+      setCheckError(msg);
+      setClientInfo({ exists: false });
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const onSubmit = async (data) => {
     setStatus('loading');
@@ -37,6 +63,8 @@ const AdminRechargeUserPage = () => {
       setMessage(`Solde rechargé de ${Number(data.amount).toLocaleString('fr-FR')} FG avec succès.`);
       toast.success('Solde rechargé avec succès !');
       reset();
+      setClientInfo(null);
+      setCheckError('');
     } catch (err) {
       console.error('❌ Erreur recharge:', err);
       const msg = err.response?.data?.error
@@ -125,6 +153,56 @@ const AdminRechargeUserPage = () => {
                   <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
                   {errors.email.message}
                 </p>
+              )}
+
+              {/* Bouton vérifier */}
+              <button
+                type="button"
+                onClick={handleCheckUser}
+                disabled={checking || !(emailValue || '').includes('@')}
+                className="mt-2 w-full flex items-center justify-center gap-2 py-2.5 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed text-slate-700 dark:text-slate-200 rounded-xl text-sm font-semibold transition-colors border border-slate-200 dark:border-slate-600"
+              >
+                {checking
+                  ? <><Loader className="w-4 h-4 animate-spin" /> Recherche…</>
+                  : <><Search className="w-4 h-4" /> Vérifier le client</>}
+              </button>
+
+              {/* Fiche client */}
+              {clientInfo && clientInfo.exists && (
+                <div className="mt-3 p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-200 dark:border-emerald-700 rounded-xl space-y-2">
+                  <div className="flex items-center gap-2 mb-1">
+                    <User className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <span className="text-sm font-bold text-emerald-800 dark:text-emerald-300">Client trouvé</span>
+                    {clientInfo.isActive
+                      ? <span className="ml-auto text-xs text-emerald-600 dark:text-emerald-400 font-medium">● Actif</span>
+                      : <span className="ml-auto text-xs text-red-500 font-medium">● Désactivé</span>}
+                  </div>
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+                    <span className="text-slate-500 dark:text-slate-400">Nom</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">{clientInfo.name}</span>
+                    <span className="text-slate-500 dark:text-slate-400">Rôle</span>
+                    <span className="font-semibold text-slate-800 dark:text-slate-200 capitalize">{clientInfo.role}</span>
+                    <span className="text-slate-500 dark:text-slate-400">Email vérifié</span>
+                    <span className="font-semibold">
+                      {clientInfo.isEmailVerified
+                        ? <span className="text-emerald-600 dark:text-emerald-400 flex items-center gap-1"><ShieldCheck className="w-3.5 h-3.5" /> Oui</span>
+                        : <span className="text-amber-500 flex items-center gap-1"><ShieldOff className="w-3.5 h-3.5" /> Non</span>}
+                    </span>
+                  </div>
+                  <div className="mt-2 pt-2 border-t border-emerald-200 dark:border-emerald-700 flex items-center justify-between">
+                    <span className="text-xs text-slate-500 dark:text-slate-400">Solde actuel</span>
+                    <span className="text-lg font-black text-emerald-700 dark:text-emerald-300">
+                      {fmtBalance(clientInfo.balance)} <span className="text-sm font-semibold text-slate-500">FG</span>
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {(clientInfo && !clientInfo.exists || checkError) && (
+                <div className="mt-3 flex items-start gap-2 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-700 rounded-xl">
+                  <AlertCircle className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />
+                  <p className="text-xs text-red-700 dark:text-red-400 font-medium">{checkError || 'Aucun compte trouvé pour cet email.'}</p>
+                </div>
               )}
             </div>
 

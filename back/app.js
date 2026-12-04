@@ -21,7 +21,7 @@ const faqRoutes              = require('./routes/faqRoutes');
 const app = express();
 
 // ─── CORS ────────────────────────────────────────────────────────────────────
-const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173')
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:4173')
   .split(',').map(o => o.trim()).filter(Boolean);
 
 app.use(cors({

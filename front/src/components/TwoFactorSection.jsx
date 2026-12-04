@@ -1,12 +1,9 @@
 // src/components/TwoFactorSection.jsx
-// Bloc 2FA à intégrer dans DashboardPage.jsx
-// Remplace le faux bloc "2FA actif" existant
-
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Shield, ShieldCheck, ShieldOff, QrCode, KeyRound, Check, X } from 'lucide-react';
 import api from '../services/api';
 
-const TwoFactorSection = ({ user, onStatusChange }) => {
+const TwoFactorSection = ({ user, onStatusChange, autoSetup = false }) => {
   const [step, setStep]         = useState('idle'); // idle | setup | enable | disable
   const [qrCode, setQrCode]     = useState('');
   const [secret, setSecret]     = useState('');
@@ -28,9 +25,36 @@ const TwoFactorSection = ({ user, onStatusChange }) => {
       setSecret(res.data.secret);
       setStep('setup');
     } catch (err) {
-      setError(err?.response?.data?.message || 'Erreur lors de la configuration.');
+      setError(err?.message || 'Erreur lors de la configuration.');
     } finally { setLoading(false); }
   };
+
+  // Auto-démarrer si autoSetup=true et 2FA non encore activé
+  // Pattern "ignore" pour éviter le double-appel de React StrictMode en dev
+  useEffect(() => {
+    if (!autoSetup || isEnabled || !user) return;
+    let ignore = false;
+
+    const doAutoSetup = async () => {
+      setLoading(true); setError('');
+      try {
+        const res = await api.post('/api/auth/2fa/setup');
+        if (!ignore) {
+          setQrCode(res.data.qrCode);
+          setSecret(res.data.secret);
+          setStep('setup');
+        }
+      } catch (err) {
+        if (!ignore) setError(err?.message || 'Erreur lors de la configuration.');
+      } finally {
+        if (!ignore) setLoading(false);
+      }
+    };
+
+    doAutoSetup();
+    return () => { ignore = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoSetup, isEnabled, user?.twoFactorEnabled]);
 
   // ── Activer après scan du QR ──────────────────────────────────────────────
   const handleEnable = async (e) => {
@@ -43,7 +67,7 @@ const TwoFactorSection = ({ user, onStatusChange }) => {
       onStatusChange?.({ twoFactorEnabled: true });
       setTimeout(reset, 3000);
     } catch (err) {
-      setError(err?.response?.data?.message || 'Code invalide. Réessayez.');
+      setError(err?.message || 'Code invalide. Réessayez.');
     } finally { setLoading(false); }
   };
 
@@ -58,7 +82,7 @@ const TwoFactorSection = ({ user, onStatusChange }) => {
       onStatusChange?.({ twoFactorEnabled: false });
       setTimeout(reset, 2000);
     } catch (err) {
-      setError(err?.response?.data?.message || 'Code invalide.');
+      setError(err?.message || 'Code invalide.');
     } finally { setLoading(false); }
   };
 
@@ -85,7 +109,7 @@ const TwoFactorSection = ({ user, onStatusChange }) => {
             ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
             : 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400'
         }`}>
-          {isEnabled ? '✅ Activé' : '⚫ Désactivé'}
+          {isEnabled ? 'Activé' : 'Désactivé'}
         </span>
       </div>
 

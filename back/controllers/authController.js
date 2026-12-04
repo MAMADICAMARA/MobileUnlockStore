@@ -3,8 +3,16 @@ const User            = require('../models/User');
 const { logActivity } = require('../utils/activityLogger');
 const jwt      = require('jsonwebtoken');
 const bcrypt   = require('bcrypt');
+const crypto   = require('crypto');
 const { generateSecret, generateURI, verify } = require('otplib');
 const QRCode  = require('qrcode');
+const { sendWelcome, sendEmailOTP, sendEmailVerification } = require('../utils/sendEmail');
+
+const INACTIVITY_THRESHOLD_MS = 4 * 60 * 60 * 1000; // 4 heures
+const EMAIL_OTP_TTL_MS        = 15 * 60 * 1000;      // 15 minutes
+const EMAIL_VERIFY_TTL_MS     = 15 * 60 * 1000;      // 15 minutes
+
+const hashOtp = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
 
 // TolÃ©rance de 30s (Â±1 pas de temps) pour absorber le dÃ©calage d'horloge entre
 // le serveur et l'appareil de l'utilisateur â€” Ã©quivalent Ã  l'ancien `window: 1`.
@@ -36,31 +44,99 @@ const register = async (req, res) => {
       return res.status(400).json({ message: 'Cet email est dÃ©jÃ  utilisÃ©.' });
     }
 
-    const user = await User.create({ name, email, password, role: 'client', country, language, phone });
+    // Si un compte vérifié existe déjà → refuser
+    const existing = await User.findOne({ email }).select('+emailVerifyCode +emailVerifyExpires +password');
+    if (existing && existing.isEmailVerified) {
+      return res.status(400).json({ message: 'Cet email est déjà utilisé.' });
+    }
+
+    // Générer le code de vérification (6 chiffres, haché)
+    const verifyCode    = String(Math.floor(100000 + Math.random() * 900000));
+    const verifyHash    = hashOtp(verifyCode);
+    const verifyExpires = new Date(Date.now() + EMAIL_VERIFY_TTL_MS);
+
+    let user;
+    if (existing && !existing.isEmailVerified) {
+      existing.name    = name;
+      existing.password = password;
+      existing.country  = country;
+      existing.language = language;
+      existing.phone    = phone;
+      existing.emailVerifyCode    = verifyHash;
+      existing.emailVerifyExpires = verifyExpires;
+      await existing.save();
+      user = existing;
+    } else {
+      user = await User.create({
+        name, email, password, role: 'client', country, language, phone,
+        isEmailVerified: false,
+        emailVerifyCode: verifyHash,
+        emailVerifyExpires: verifyExpires,
+      });
+    }
+
+    sendEmailVerification({ email, name, language }, verifyCode).catch(() => {});
+
+    return res.status(202).json({ emailVerificationRequired: true, userId: user._id });
+  } catch (error) {
+    console.error('Erreur register:', error.message);
+    res.status(500).json({ message: "Erreur lors de l'inscription." });
+  }
+};
+
+// ─── VERIFY EMAIL — étape 2 : vérifier le code et activer le compte ──────────
+const verifyEmail = async (req, res) => {
+  try {
+    const { userId, code } = req.body;
+    if (!userId || !code) {
+      return res.status(400).json({ message: 'userId et code requis.' });
+    }
+
+    const user = await User.findById(userId)
+      .select('+emailVerifyCode +emailVerifyExpires +password');
+
+    if (!user) return res.status(404).json({ message: 'Compte introuvable.' });
+
+    if (user.isEmailVerified) {
+      const token = generateToken(user._id, user.role, user.email, user.name, user.isMaintenanceAllowed);
+      return res.status(200).json({ token, _id: user._id, name: user.name, email: user.email,
+        role: user.role, balance: user.balance, language: user.language,
+        isMaintenanceAllowed: user.isMaintenanceAllowed, twoFactorEnabled: user.twoFactorEnabled });
+    }
+    if (!user.emailVerifyCode || !user.emailVerifyExpires) {
+      return res.status(400).json({ message: "Aucun code en attente. Recommencez l'inscription." });
+    }
+    if (new Date(user.emailVerifyExpires).getTime() < Date.now()) {
+      return res.status(400).json({ message: 'Code expiré (15 min). Relancez la page pour en recevoir un nouveau.' });
+    }
+    if (hashOtp(code) !== user.emailVerifyCode) {
+      return res.status(401).json({ message: 'Code incorrect.' });
+    }
+
+    await User.findByIdAndUpdate(user._id, {
+      $set: { isEmailVerified: true, emailVerifyCode: null, emailVerifyExpires: null },
+    });
 
     await logActivity({
       userId: user._id, userEmail: user.email, userName: user.name,
       action: 'REGISTER', category: 'auth',
-      details: { country, language }, req, status: 'success',
+      details: { country: user.country, language: user.language }, req, status: 'success',
     });
+
+    sendWelcome({ email: user.email, name: user.name, language: user.language }).catch(() => {});
 
     const token = generateToken(user._id, user.role, user.email, user.name, user.isMaintenanceAllowed);
-
-    res.status(201).json({
+    return res.status(201).json({
       token,
-      _id:                 user._id,
-      name:                user.name,
-      email:               user.email,
-      role:                user.role,
-      balance:             user.balance,
-      country:             user.country,
-      language:            user.language,
+      _id: user._id, name: user.name, email: user.email,
+      role: user.role, balance: user.balance, language: user.language,
+      country: user.country,
       isMaintenanceAllowed: user.isMaintenanceAllowed,
-      twoFactorEnabled:    user.twoFactorEnabled,
+      twoFactorEnabled: user.twoFactorEnabled,
     });
   } catch (error) {
-    console.error('Erreur register:', error.message);
-    res.status(500).json({ message: 'Erreur lors de l\'inscription.' });
+    console.error('Erreur verifyEmail:', error.message);
+    res.status(500).json({ message: 'Erreur lors de la vérification.' });
   }
 };
 
@@ -71,14 +147,14 @@ const LOCK_DURATION_MS    = 15 * 60 * 1000; // 15 minutes
 // â”€â”€â”€ LOGIN â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const login = async (req, res) => {
   try {
-    const { email, password, twoFactorCode } = req.body;
+    const { email, password, twoFactorCode, emailOtp } = req.body;
 
     if (!email || !password) {
       return res.status(400).json({ message: 'Email et mot de passe requis.' });
     }
 
     const user = await User.findOne({ email })
-      .select('+password +twoFactorSecret +failedLoginAttempts +lockUntil');
+      .select('+password +twoFactorSecret +failedLoginAttempts +lockUntil +lastLoginAt +emailOtpCode +emailOtpExpires +emailVerifyCode');
 
     // B-1 fix : vÃ©rifier le verrouillage avant la comparaison mot de passe
     if (user && user.lockUntil && user.lockUntil > Date.now()) {
@@ -108,32 +184,119 @@ const login = async (req, res) => {
     }
 
     if (!user.isActive) {
-      return res.status(403).json({ message: 'Votre compte est dÃ©sactivÃ©. Contactez l\'administrateur.' });
+      return res.status(403).json({ message: "Votre compte est désactivé. Contactez l'administrateur." });
     }
 
-    // âœ… Si 2FA activÃ© â€” vÃ©rifier le code TOTP
-    if (user.twoFactorEnabled) {
-      if (!twoFactorCode) {
-        // Signaler au frontend qu'il doit demander le code 2FA
-        return res.status(202).json({ twoFactorRequired: true }); // 202 = "action requise, pas terminÃ©e"
+    // Bloquer uniquement si un code de vérification est encore en attente
+    // (comptes existants avant la feature : isEmailVerified=false mais emailVerifyCode=null → laisser passer)
+    if (!user.isEmailVerified && user.emailVerifyCode) {
+      return res.status(403).json({
+        message: "Votre adresse email n'a pas encore ete verifiee. Verifiez vos emails et completez votre inscription.",
+        emailNotVerified: true,
+      });
+    }
+
+    // ── Email OTP après 4h d'inactivité ──────────────────────────────────────
+    const needsEmailOtp = user.lastLoginAt &&
+      (Date.now() - new Date(user.lastLoginAt).getTime()) > INACTIVITY_THRESHOLD_MS;
+
+    if (needsEmailOtp) {
+      if (!emailOtp) {
+        const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+        await User.findByIdAndUpdate(user._id, {
+          $set: {
+            emailOtpCode:    hashOtp(otpCode),
+            emailOtpExpires: new Date(Date.now() + EMAIL_OTP_TTL_MS),
+          },
+        });
+        await sendEmailOTP({ email: user.email, name: user.name, language: user.language }, otpCode);
+        return res.status(202).json({ emailOtpRequired: true });
       }
 
+      if (!user.emailOtpCode || !user.emailOtpExpires) {
+        return res.status(400).json({ message: 'Aucun code OTP en attente. Reconnectez-vous.' });
+      }
+      if (new Date(user.emailOtpExpires).getTime() < Date.now()) {
+        return res.status(400).json({ message: 'Code OTP expiré. Reconnectez-vous pour en recevoir un nouveau.' });
+      }
+      if (hashOtp(emailOtp) !== user.emailOtpCode) {
+        return res.status(401).json({ message: 'Code OTP invalide.' });
+      }
+      await User.findByIdAndUpdate(user._id, {
+        $set: { emailOtpCode: null, emailOtpExpires: null },
+      });
+    }
+
+    // ── 2ème facteur ─────────────────────────────────────────────────────────
+    const isAdmin = user.role === 'admin';
+
+    // Admin : email OTP obligatoire à chaque connexion (remplace TOTP)
+    if (isAdmin) {
+      if (!emailOtp) {
+        const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+        await User.findByIdAndUpdate(user._id, {
+          $set: {
+            emailOtpCode:    hashOtp(otpCode),
+            emailOtpExpires: new Date(Date.now() + EMAIL_OTP_TTL_MS),
+          },
+        });
+        await sendEmailOTP({ email: user.email, name: user.name, language: user.language }, otpCode);
+        return res.status(202).json({ emailOtpRequired: true });
+      }
+
+      // Vérifier l'OTP admin
+      if (!user.emailOtpCode || !user.emailOtpExpires) {
+        return res.status(400).json({ message: 'Aucun code en attente. Reconnectez-vous.' });
+      }
+      if (new Date(user.emailOtpExpires).getTime() < Date.now()) {
+        return res.status(400).json({ message: 'Code expire. Reconnectez-vous pour en recevoir un nouveau.' });
+      }
+      if (hashOtp(String(emailOtp)) !== user.emailOtpCode) {
+        const attempts = (user.failedLoginAttempts || 0) + 1;
+        const update   = { failedLoginAttempts: attempts };
+        if (attempts >= MAX_FAILED_ATTEMPTS) {
+          update.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
+        }
+        await User.findByIdAndUpdate(user._id, { $set: update });
+        if (attempts >= MAX_FAILED_ATTEMPTS) {
+          return res.status(423).json({
+            message: 'Compte administrateur verrouille. Reessayez dans 15 minutes.',
+          });
+        }
+        const remaining = MAX_FAILED_ATTEMPTS - attempts;
+        return res.status(401).json({
+          message: 'Code incorrect. ' + remaining + ' tentative(s) restante(s) avant verrouillage.',
+        });
+      }
+      // OTP valide → effacer
+      await User.findByIdAndUpdate(user._id, {
+        $set: { emailOtpCode: null, emailOtpExpires: null },
+      });
+    }
+
+    // Clients : TOTP si activé (optionnel)
+    if (!isAdmin && user.twoFactorEnabled) {
+      if (!twoFactorCode) {
+        return res.status(202).json({ twoFactorRequired: true });
+      }
       const { valid } = await verify({
         token:          twoFactorCode,
         secret:         user.twoFactorSecret,
         epochTolerance: TOTP_EPOCH_TOLERANCE,
       });
-
       if (!valid) {
-        return res.status(401).json({ message: 'Code 2FA invalide ou expirÃ©.' });
+        return res.status(401).json({ message: 'Code 2FA invalide ou expiré.' });
       }
     }
 
-    // B-1 fix : rÃ©initialiser le compteur d'Ã©checs sur connexion rÃ©ussie
-    if ((user.failedLoginAttempts || 0) > 0 || user.lockUntil) {
-      await User.findByIdAndUpdate(user._id, {
-        $set: { failedLoginAttempts: 0, lockUntil: null },
-      });
+    // Mettre à jour lastLoginAt + réinitialiser le compteur d'échecs
+    {
+      const upd = { lastLoginAt: new Date() };
+      if ((user.failedLoginAttempts || 0) > 0 || user.lockUntil) {
+        upd.failedLoginAttempts = 0;
+        upd.lockUntil = null;
+      }
+      await User.findByIdAndUpdate(user._id, { $set: upd });
     }
 
     const token = generateToken(user._id, user.role, user.email, user.name, user.isMaintenanceAllowed);
@@ -227,7 +390,6 @@ const enable2FA = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Lancez d\'abord la configuration 2FA.' });
     }
 
-    // VÃ©rifier que le code correspond bien au secret
     const { valid } = await verify({
       token:          String(code),
       secret:         user.twoFactorSecret,
@@ -235,7 +397,7 @@ const enable2FA = async (req, res) => {
     });
 
     if (!valid) {
-      return res.status(400).json({ success: false, message: 'Code invalide. VÃ©rifiez votre application.' });
+      return res.status(400).json({ success: false, message: 'Code invalide. Verifiez votre application.' });
     }
 
     user.twoFactorEnabled = true;
@@ -359,4 +521,4 @@ const changePassword = async (req, res) => {
   }
 };
 
-module.exports = { register, login, getProfile, updateProfile, changePassword, setup2FA, enable2FA, disable2FA };
+module.exports = { register, verifyEmail, login, getProfile, updateProfile, changePassword, setup2FA, enable2FA, disable2FA };

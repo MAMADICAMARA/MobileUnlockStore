@@ -72,6 +72,9 @@
     "subtitle": "Sign in to your account",
     "twoFactorSubtitle": "Two-step verification",
     "twoFactorInstructions": "Open Google Authenticator or Authy and enter the 6-digit code.",
+    "emailOtpSubtitle": "Email verification",
+    "emailOtpInstructions": "A verification code has been sent to your email address. Enter it below (valid for 15 minutes).",
+    "emailOtpCode": "Code received by email",
     "verificationCode": "Verification code",
     "verifyCode": "Verify code",
     "verifying": "Verifying...",
@@ -88,7 +91,17 @@
     "invalidEmail": "Please enter a valid email.",
     "weakPassword": "Password must contain at least 6 characters, one uppercase letter and one number.",
     "passwordMismatch": "Passwords do not match.",
-    "registerSuccessMsg": "You can now log in."
+    "registerSuccessMsg": "You can now log in.",
+    "emailVerifyTitle": "Confirm your email",
+    "emailVerifySubtitle": "A 6-digit code has been sent to",
+    "emailVerifyInstructions": "Enter the code sent to your email to activate your account (valid 15 minutes).",
+    "emailVerifyCode": "Confirmation code",
+    "emailVerifyBtn": "Activate my account",
+    "emailVerifying": "Verifying...",
+    "emailVerifyResend": "Resend code",
+    "emailVerifyResending": "Sending...",
+    "emailVerifySuccess": "Email confirmed! Redirecting...",
+    "emailVerifyCodePlaceholder": "000000"
   },
   "home": {
     "heroTitle": "Unlock your mobile",

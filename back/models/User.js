@@ -83,6 +83,16 @@ const UserSchema = new mongoose.Schema({
     default: 'fr',
   },
 
+  // Vérification email à l'inscription
+  isEmailVerified:     { type: Boolean, default: false },
+  emailVerifyCode:     { type: String,  default: null, select: false },
+  emailVerifyExpires:  { type: Date,    default: null, select: false },
+
+  // Email OTP (connexion après 4h d'inactivité)
+  lastLoginAt:    { type: Date,   default: null, select: false },
+  emailOtpCode:   { type: String, default: null, select: false },
+  emailOtpExpires:{ type: Date,   default: null, select: false },
+
 }, {
   timestamps: true,
 });

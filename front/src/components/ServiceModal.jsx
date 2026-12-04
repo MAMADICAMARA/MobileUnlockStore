@@ -336,10 +336,6 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
   };
 
   const handleNext = () => {
-    if (!user?.twoFactorEnabled) {
-      setError("🔐 Sécurité requise\n\nVous devez activer l'authentification à deux facteurs (2FA) avant de passer une commande.");
-      return;
-    }
     if (!isBalanceSufficient) {
       setError('💰 Solde insuffisant\n\nVeuillez recharger votre compte pour continuer.');
       return;
@@ -720,15 +716,6 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
                       )}
                     </div>
                   </div>
-                  {!user?.twoFactorEnabled && error.includes('2FA') && (
-                    <button
-                      type="button"
-                      onClick={() => { onClose(); navigate(securityPath); }}
-                      className="mt-3 w-full py-2 px-4 bg-amber-500 hover:bg-amber-400 text-white rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-2"
-                    >
-                      <Shield className="w-3.5 h-3.5" /> Activer le 2FA maintenant
-                    </button>
-                  )}
                   {error.includes('Solde insuffisant') && user?.role !== 'utilisateur-employer' && (
                     <button
                       type="button"
