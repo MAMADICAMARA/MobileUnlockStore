@@ -17,7 +17,6 @@ import { useOrderTracking } from '../context/OrderTrackingContext';
 import { useTranslation } from 'react-i18next';
 import { localizeService } from '../utils/localizeService';
 
-const CREDIT_MIN_QUANTITY = 10;
 
 const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
   const { user, updateUserBalance } = useAuth();
@@ -90,7 +89,14 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
       setServiceDetails(service);
       const fields = getFormFields(service);
       const initial = {};
-      fields.forEach(f => { initial[f.name] = f.defaultValue ?? ''; });
+      fields.forEach(f => {
+        if (/^(quantity|qty|credits?)$/i.test(f.name) && f.min != null) {
+          // Initialiser à la valeur par défaut ou au minimum configuré (jamais vide)
+          initial[f.name] = f.defaultValue != null ? Number(f.defaultValue) : Number(f.min);
+        } else {
+          initial[f.name] = f.defaultValue ?? '';
+        }
+      });
       setFormFields(initial);
       setFetchingDetails(false);
       return;
@@ -105,7 +111,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
         const initial = {};
         fields.forEach(f => {
           if (f.name?.toLowerCase() === 'quantity') {
-            initial[f.name] = f.min ?? f.defaultValue ?? CREDIT_MIN_QUANTITY;
+            initial[f.name] = f.min ?? f.defaultValue ?? 1;
           } else {
             initial[f.name] = f.defaultValue ?? '';
           }
@@ -146,20 +152,17 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
   const theme = themes[category] || themes.IMEI;
   const Icon  = theme.icon;
 
+  // min/max services manuels Credit — 100 % depuis la DB, aucune valeur codée en dur
   const resolveQtyMin = () => {
     if (category !== 'Credit') return 1;
     const fromModel = serviceDetails?.minQuantity;
-    if (typeof fromModel === 'number' && fromModel >= 1) {
-      return Math.max(fromModel, CREDIT_MIN_QUANTITY);
-    }
-    return CREDIT_MIN_QUANTITY;
+    return (typeof fromModel === 'number' && fromModel >= 1) ? fromModel : 1;
   };
 
   const resolveQtyMax = () => {
     if (category !== 'Credit') return undefined;
     const fromModel = serviceDetails?.maxQuantity;
-    if (typeof fromModel === 'number' && fromModel > 0) return fromModel;
-    return undefined;
+    return (typeof fromModel === 'number' && fromModel > 0) ? fromModel : undefined;
   };
 
   const getFormFields = (svc) => {
@@ -167,14 +170,34 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
     const qMax = resolveQtyMax();
 
     if (svc?.source === 'catalog' && Array.isArray(svc?.fields) && svc.fields.length) {
-      return svc.fields.map(f => ({
-        name:        f.name,
-        label:       f.label || f.name,
-        type:        f.type || 'text',
-        required:    f.required ?? false,
-        placeholder: f.regex ? `Format: ${f.regex}` : '',
-        validation:  f.regex ? { pattern: f.regex, message: `Format invalide` } : null,
-      }));
+      // min/max : prendre le plus restrictif entre la config fournisseur (quantity.min/max)
+      // et l'override admin (minQuantity/maxQuantity), tous deux issus de la DB
+      const providerQtyMin = svc.quantity?.min != null ? Number(svc.quantity.min) : null;
+      const adminQtyMin    = svc.minQuantity    != null ? Number(svc.minQuantity)    : null;
+      const catalogQtyMin  = (providerQtyMin != null && adminQtyMin != null) ? Math.max(providerQtyMin, adminQtyMin)
+                           : (providerQtyMin ?? adminQtyMin);
+
+      const providerQtyMax = svc.quantity?.max != null ? Number(svc.quantity.max) : null;
+      const adminQtyMax    = svc.maxQuantity    != null ? Number(svc.maxQuantity)    : null;
+      const catalogQtyMax  = (providerQtyMax != null && adminQtyMax != null) ? Math.min(providerQtyMax, adminQtyMax)
+                           : (providerQtyMax ?? adminQtyMax);
+
+      return svc.fields.map(f => {
+        const isQtyField = /^(quantity|qty|credits?)$/i.test(f.name);
+        const resolvedMin = f.min != null ? Number(f.min) : (isQtyField && catalogQtyMin != null ? catalogQtyMin : undefined);
+        const resolvedMax = f.max != null ? Number(f.max) : (isQtyField && catalogQtyMax != null ? catalogQtyMax : undefined);
+        return {
+          name:        f.name,
+          label:       f.label || f.name,
+          type:        f.type || 'text',
+          required:    f.required ?? false,
+          placeholder: f.regex ? `Format: ${f.regex}` : '',
+          validation:  f.regex ? { pattern: f.regex, message: `Format invalide` } : null,
+          ...(resolvedMin !== undefined ? { min: resolvedMin } : {}),
+          ...(resolvedMax !== undefined ? { max: resolvedMax } : {}),
+          ...(f.defaultValue != null ? { defaultValue: f.defaultValue } : {}),
+        };
+      });
     }
 
     if (svc?.fieldsRequired?.length) {
@@ -226,22 +249,27 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
 
   const formFieldDefs = getFormFields(serviceDetails);
 
-  const quantityFieldDef = category === 'Credit'
-    ? formFieldDefs.find(f => f.name?.toLowerCase() === 'quantity')
+  // Chercher un champ quantité pour Credit ET pour tous les produits catalogue
+  const quantityFieldDef = (category === 'Credit' || service?.source === 'catalog')
+    ? formFieldDefs.find(f => /^(quantity|qty|credits?)$/i.test(f.name))
     : null;
   const qtyFieldName = quantityFieldDef?.name;
   const qtyMin     = quantityFieldDef?.min ?? 1;
   const qtyMax     = quantityFieldDef?.max;
   const rawQty     = qtyFieldName ? parseInt(formFields[qtyFieldName], 10) : 1;
-  const effectiveQty = qtyFieldName && Number.isFinite(rawQty) && rawQty >= qtyMin ? rawQty : (qtyFieldName ? qtyMin : 1);
+  // effectiveQty reflète la vraie valeur saisie (ou 0 si vide/invalide) —
+  // on ne force plus le min ici pour que le message d'erreur soit cohérent avec ce que l'user voit
+  const effectiveQty = qtyFieldName ? (Number.isFinite(rawQty) ? rawQty : 0) : 1;
   const unitPrice  = service.price || 0;
-  const totalPrice = quantityFieldDef ? unitPrice * effectiveQty : unitPrice;
+  const totalPrice = quantityFieldDef ? unitPrice * Math.max(effectiveQty, 1) : unitPrice;
 
   const currentBalance      = user?.balance ?? userBalance ?? 0;
   const isBalanceSufficient = currentBalance >= totalPrice;
   const remainingBalance    = currentBalance - totalPrice;
 
-  const isContinueDisabled = !isBalanceSufficient || (category === 'Credit' && effectiveQty < qtyMin);
+  // Le bouton Continuer n'est bloqué QUE par le solde insuffisant —
+  // la quantité insuffisante est gérée par handleNext avec un message explicite
+  const isContinueDisabled = !isBalanceSufficient;
 
   const handleFieldChange = (e) => {
     const { name, value } = e.target;
@@ -296,18 +324,20 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
         setError('📧 Adresse email invalide');
         return false;
       }
-      if (field.name === 'quantity' && field.type === 'number') {
+      if (/^(quantity|qty|credits?)$/i.test(field.name) && (field.type === 'number' || field.min != null)) {
         const n = parseInt(value, 10);
         if (!Number.isFinite(n)) {
-          setError(`⚠️ Quantité invalide — doit être un nombre entier.`);
+          setError(`⚠️ "${field.label || field.name}" invalide — doit être un nombre entier.`);
           return false;
         }
-        if (n < qtyMin) {
-          setError(`⚠️ Quantité minimale — La quantité minimale est ${qtyMin} crédit(s). Vous avez saisi : ${n}.`);
+        const fMin = field.min ?? 1;
+        const fMax = field.max ?? null;
+        if (n < fMin) {
+          setError(`⚠️ Quantité minimale — La quantité minimale est ${fMin}. Vous avez saisi : ${n}.`);
           return false;
         }
-        if (qtyMax != null && n > qtyMax) {
-          setError(`⚠️ Quantité maximale — La quantité maximale est ${qtyMax} crédit(s). Vous avez saisi : ${n}.`);
+        if (fMax != null && n > fMax) {
+          setError(`⚠️ Quantité maximale — La quantité maximale est ${fMax}. Vous avez saisi : ${n}.`);
           return false;
         }
       }
@@ -340,8 +370,8 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
       setError('💰 Solde insuffisant\n\nVeuillez recharger votre compte pour continuer.');
       return;
     }
-    if (category === 'Credit' && quantityFieldDef && effectiveQty < qtyMin) {
-      setError(`⚠️ Quantité invalide — champ "Quantité"\n\nLa quantité minimale est ${qtyMin} crédit(s).\nValeur actuelle : ${effectiveQty}.`);
+    if (quantityFieldDef && effectiveQty < qtyMin) {
+      setError(`⚠️ Quantité insuffisante — champ "${quantityFieldDef.label || 'Quantité'}"\n\nLa quantité minimale est ${qtyMin}.\nValeur actuelle : ${effectiveQty}.`);
       return;
     }
     if (validateForm()) { setError(''); setStep(2); }
@@ -706,6 +736,22 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
                 </div>
               )}
 
+              {/* Avertissement quantité minimale — affiché dès que la valeur passe sous le seuil */}
+              {quantityFieldDef && effectiveQty < qtyMin && (
+                <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-semibold text-amber-300">
+                      Quantité minimale non atteinte
+                    </p>
+                    <p className="text-xs text-amber-400/80 mt-0.5">
+                      Le champ <strong>«&nbsp;{quantityFieldDef.label || 'Quantité'}&nbsp;»</strong> requiert au minimum <strong>{qtyMin}</strong>.
+                      Valeur actuelle&nbsp;: <strong>{effectiveQty}</strong>.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {error && (
                 <div className="p-4 bg-red-500/10 border border-red-500/20 rounded-xl">
                   <div className="flex items-start gap-3">
@@ -733,6 +779,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
                   className="flex-1 px-4 py-3 bg-white/5 border border-white/10 text-slate-400 rounded-xl hover:bg-white/10 hover:text-white transition-all text-sm font-medium">
                   Annuler
                 </button>
+                
                 <button type="button" onClick={handleNext} disabled={isContinueDisabled}
                   className="flex-1 px-4 py-3 bg-gradient-to-r from-cyan-500 to-violet-600 text-white rounded-xl hover:opacity-90 disabled:opacity-30 disabled:cursor-not-allowed transition-all text-sm font-semibold flex items-center justify-center gap-2 group">
                   Continuer
@@ -787,7 +834,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
                   Retour
                 </button>
                 <button type="button" onClick={handleSubmit}
-                  disabled={loading || !isBalanceSufficient || effectiveQty < qtyMin}
+                  disabled={loading || !isBalanceSufficient}
                   className="flex-1 px-4 py-3 bg-gradient-to-r from-emerald-500 to-cyan-500 text-white rounded-xl hover:opacity-90 disabled:opacity-30 transition-all text-sm font-semibold">
                   {loading
                     ? <span className="flex items-center justify-center gap-2"><Loader className="w-4 h-4 animate-spin" /> Traitement...</span>

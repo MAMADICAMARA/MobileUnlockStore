@@ -95,6 +95,17 @@ const changePasswordLimiter = rateLimit({
   skip: (req) => req.method === 'OPTIONS',
 });
 
+// Vérification OTP email — strict : 10 tentatives / 15 minutes par IP
+// (code à 6 chiffres = 900 000 combinaisons → brute force possible sans ce limiteur)
+const verifyEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  standardHeaders: true,
+  legacyHeaders:   false,
+  handler: rateLimitHandler('Trop de tentatives de vérification. Réessayez dans 15 minutes.'),
+  skip: (req) => req.method === 'OPTIONS',
+});
+
 // API général — 200 requêtes / minute par IP
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
@@ -109,6 +120,7 @@ const apiLimiter = rateLimit({
 app.use('/api/auth/register',        registerLimiter);
 app.use('/api/auth/login',           loginLimiter);
 app.use('/api/auth/change-password', changePasswordLimiter);
+app.use('/api/auth/verify-email',    verifyEmailLimiter);
 app.use('/api',                       apiLimiter);
 
 // ─── Health check ─────────────────────────────────────────────────────────────

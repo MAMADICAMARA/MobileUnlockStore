@@ -845,20 +845,60 @@ exports.getCatalogGroups = async (req, res) => {
   }
 };
 
+const SAFE_URL_RE = /^https?:\/\//i;
+const sanitizeImageUrl = (raw) => {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  const u = raw.trim().slice(0, 2000);
+  return SAFE_URL_RE.test(u) ? u : null;
+};
+
 exports.createCatalogGroup = async (req, res) => {
   try {
-    const { name } = req.body;
+    const { name, imageUrl } = req.body;
     if (!name || typeof name !== 'string' || !name.trim()) return fail(res, 400, 'INVALID_INPUT', 'Nom de groupe requis');
     const trimmed = name.trim().slice(0, 100);
+    const url     = sanitizeImageUrl(imageUrl);
     const provider = await Provider.findById(req.params.id);
     if (!provider) return fail(res, 404, 'NOT_FOUND', 'Fournisseur introuvable');
     const exists = (provider.catalogGroups || []).some(g => g.name.toLowerCase() === trimmed.toLowerCase());
     if (exists) return fail(res, 409, 'CONFLICT', 'Un groupe avec ce nom existe déjà');
-    provider.catalogGroups = [...(provider.catalogGroups || []), { name: trimmed }];
+    provider.catalogGroups = [...(provider.catalogGroups || []), { name: trimmed, imageUrl: url }];
     await provider.save();
+    // Propager l'image aux items de ce groupe qui n'ont pas encore d'imageUrl propre
+    if (url) {
+      await ProviderCatalogItem.updateMany(
+        { providerId: provider._id, publishedGroup: trimmed, $or: [{ imageUrl: null }, { imageUrl: '' }] },
+        { $set: { imageUrl: url } },
+      );
+    }
     return res.status(201).json({ success: true, data: provider.catalogGroups });
   } catch (err) {
     return sendError(res, err, 'Erreur création du groupe');
+  }
+};
+
+exports.updateCatalogGroup = async (req, res) => {
+  try {
+    const groupName = (req.params.groupName || '').trim();
+    const { imageUrl } = req.body;
+    if (!groupName) return fail(res, 400, 'INVALID_INPUT', 'Nom de groupe requis');
+    const url = sanitizeImageUrl(imageUrl);
+    const provider = await Provider.findById(req.params.id);
+    if (!provider) return fail(res, 404, 'NOT_FOUND', 'Fournisseur introuvable');
+    const group = (provider.catalogGroups || []).find(g => g.name === groupName);
+    if (!group) return fail(res, 404, 'NOT_FOUND', 'Groupe introuvable');
+    group.imageUrl = url;
+    await provider.save();
+    // Propager l'image aux items de ce groupe sans imageUrl propre
+    if (url) {
+      await ProviderCatalogItem.updateMany(
+        { providerId: provider._id, publishedGroup: groupName, $or: [{ imageUrl: null }, { imageUrl: '' }] },
+        { $set: { imageUrl: url } },
+      );
+    }
+    return res.json({ success: true, data: provider.catalogGroups });
+  } catch (err) {
+    return sendError(res, err, 'Erreur mise à jour du groupe');
   }
 };
 
@@ -871,6 +911,17 @@ exports.bulkAssignGroup = async (req, res) => {
       { _id: { $in: itemIds }, providerId: req.params.id },
       { $set: { publishedGroup: group } },
     );
+    // Propager l'image du groupe aux items nouvellement assignés qui n'ont pas d'imageUrl propre
+    if (group) {
+      const provider = await Provider.findById(req.params.id).select('catalogGroups').lean();
+      const grp = (provider?.catalogGroups || []).find(g => g.name === group);
+      if (grp?.imageUrl) {
+        await ProviderCatalogItem.updateMany(
+          { _id: { $in: itemIds }, providerId: req.params.id, $or: [{ imageUrl: null }, { imageUrl: '' }] },
+          { $set: { imageUrl: grp.imageUrl } },
+        );
+      }
+    }
     return res.json({ success: true, data: { modified: result.modifiedCount ?? result.nModified ?? 0 } });
   } catch (err) {
     return sendError(res, err, 'Erreur assignation des groupes');

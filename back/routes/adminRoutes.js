@@ -457,6 +457,13 @@ router.post('/recharge-balance', protect, admin, async (req, res) => {
 
 
       return res.status(400).json({ error: 'Email et montant sont requis' });
+    }
+
+    // Validation du type email — protection contre injection NoSQL ($ne, $gt, etc.)
+    if (typeof email !== 'string' || !email.includes('@')) {
+
+
+      return res.status(400).json({ error: 'Email invalide.' });
 
 
     }
@@ -510,7 +517,7 @@ router.post('/recharge-balance', protect, admin, async (req, res) => {
 
 
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
 
 
     if (!user) {

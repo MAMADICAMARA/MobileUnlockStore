@@ -15,8 +15,38 @@ connectDB().catch(err => {
   process.exit(1);
 });
 
+// ─── Validation des variables d'environnement critiques ──────────────────────
+const REQUIRED_ENV = ['JWT_SECRET', 'ENCRYPTION_KEY', 'MONGO_URI'];
+const missingEnv = REQUIRED_ENV.filter(k => !process.env[k]);
+if (missingEnv.length) {
+  console.error(`❌ FATAL: variables d'environnement manquantes: ${missingEnv.join(', ')}`);
+  process.exit(1);
+}
+if (process.env.NODE_ENV === 'production') {
+  if ((process.env.SITE_BASE_URL || '').includes('localhost')) {
+    console.error('❌ FATAL: SITE_BASE_URL contient "localhost" en production — les webhooks de paiement ne fonctionneront pas.');
+    process.exit(1);
+  }
+  if ((process.env.ENCRYPTION_KEY || '').length !== 32) {
+    console.error('❌ FATAL: ENCRYPTION_KEY doit faire exactement 32 caractères.');
+    process.exit(1);
+  }
+}
+
 // ─── Sécurité HTTP headers ────────────────────────────────────────────────────
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc:  ["'none'"],
+      scriptSrc:   ["'none'"],
+      styleSrc:    ["'none'"],
+      imgSrc:      ["'none'"],
+      connectSrc:  ["'self'"],
+      frameAncestors: ["'none'"],
+    },
+  },
+  crossOriginResourcePolicy: { policy: 'same-origin' },
+}));
 
 // ─── Rate limiting ────────────────────────────────────────────────────────────
 // ✅ Géré uniquement dans app.js (évite la double limitation avec des compteurs

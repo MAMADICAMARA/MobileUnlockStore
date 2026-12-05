@@ -36,6 +36,7 @@ async function deliverOrder(orderId, { status, replay, amount, currency, provide
         ...(currency ? { providerCurrency: currency } : {}),
         ...(providerOrderUuid ? { providerOrderUuid } : {}),
         providerTerminalAt: new Date(),
+        ...(targetEngineState === ENGINE_STATE.SUCCESS ? { completedAt: new Date() } : {}),
       },
     },
     { new: true },
