@@ -20,6 +20,10 @@ const faqRoutes              = require('./routes/faqRoutes');
 
 const app = express();
 
+// Render (et la plupart des hébergeurs cloud) placent l'app derrière un reverse proxy.
+// Sans cette ligne, express-rate-limit ne peut pas lire X-Forwarded-For et rejette les requêtes.
+app.set('trust proxy', 1);
+
 // ─── CORS ────────────────────────────────────────────────────────────────────
 const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:4173')
   .split(',').map(o => o.trim()).filter(Boolean);
