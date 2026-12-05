@@ -14,29 +14,89 @@ const siteName = () => process.env.EMAIL_FROM_NAME || 'GSM Facile';
 const siteUrl  = () => process.env.FRONTEND_URL   || 'https://gsmfacile.com';
 
 // ── Transporteur Gmail ────────────────────────────────────────────────────────
+// tls.rejectUnauthorized=false en dev uniquement : certains proxys/antivirus locaux
+// (Kaspersky, Zscaler…) injectent leur propre certificat root dans la chaîne TLS,
+// ce qui fait échouer la vérification de Node.js avec "self-signed certificate".
+// En production, la vérification reste activée.
+const tlsDev = process.env.NODE_ENV !== 'production' ? { tls: { rejectUnauthorized: false } } : {};
+
 let _transporter = null;
 const getTransporter = () => {
   if (!_transporter) {
+    // Port 587 + STARTTLS (préféré au port 465/SSL qui est souvent bloqué par les proxys)
     _transporter = nodemailer.createTransport({
-      service: 'gmail',
+      host: 'smtp.gmail.com',
+      port: 587,
+      secure: false,
       auth: { user: process.env.GMAIL_USER, pass: process.env.GMAIL_APP_PASSWORD },
+      ...tlsDev,
     });
   }
   return _transporter;
 };
 const FROM = () => `"${siteName()}" <${process.env.GMAIL_USER || process.env.EMAIL_FROM}>`;
 
+// ── Transporteur Ethereal (développement local uniquement) ────────────────────
+// Crée un compte temporaire Ethereal et affiche l'URL de prévisualisation dans
+// le terminal. Aucun email n'est réellement envoyé — utile quand Gmail est
+// bloqué en local ou que les credentials ne sont pas encore configurés.
+let _etherealTransporter = null;
+let _etherealPromise = null;
+async function getEtherealTransporter() {
+  if (_etherealTransporter) return _etherealTransporter;
+  // Évite la création de plusieurs comptes si deux appels arrivent simultanément
+  if (!_etherealPromise) {
+    _etherealPromise = nodemailer.createTestAccount().then(testAccount => {
+      _etherealTransporter = nodemailer.createTransport({
+        host: 'smtp.ethereal.email',
+        port: 587,
+        secure: false,
+        auth: { user: testAccount.user, pass: testAccount.pass },
+        ...tlsDev,
+      });
+      console.log('\n📧 [EMAIL DEV] Ethereal activé — prévisualisez vos emails sur https://ethereal.email');
+      console.log(`   Compte : ${testAccount.user} / ${testAccount.pass}\n`);
+      return _etherealTransporter;
+    });
+  }
+  return _etherealPromise;
+}
+
 // ── Envoi ────────────────────────────────────────────────────────────────────
 async function send({ to, subject, html, text }) {
-  if (!process.env.GMAIL_USER || !process.env.GMAIL_APP_PASSWORD) {
-    logger.log(`[EMAIL SKIPPED] To: ${to} | ${subject}`);
+  const isDev = process.env.NODE_ENV !== 'production';
+  const hasGmail = process.env.GMAIL_USER && process.env.GMAIL_APP_PASSWORD;
+
+  // En production sans Gmail → erreur visible
+  if (!hasGmail && !isDev) {
+    console.error(`[EMAIL ERROR] GMAIL_USER / GMAIL_APP_PASSWORD manquants. Email non envoyé à ${to}`);
     return;
   }
+
+  // Tenter Gmail si les credentials sont présents
+  if (hasGmail) {
+    try {
+      await getTransporter().sendMail({ from: FROM(), to, subject, html, text });
+      logger.log(`[EMAIL SENT] To: ${to} | ${subject}`);
+      return;
+    } catch (err) {
+      // En dev, on bascule sur Ethereal ; en prod, on logue l'erreur
+      console.error(`[EMAIL ERROR] Gmail: ${err.message}`);
+      if (!isDev) return;
+      console.warn('[EMAIL DEV] Bascule sur Ethereal (Gmail KO)…');
+    }
+  }
+
+  // Dev sans Gmail (ou Gmail KO) → Ethereal
   try {
-    await getTransporter().sendMail({ from: FROM(), to, subject, html, text });
-    logger.log(`[EMAIL SENT] To: ${to} | ${subject}`);
+    const t = await getEtherealTransporter();
+    const info = await t.sendMail({ from: FROM(), to, subject, html, text });
+    const url = nodemailer.getTestMessageUrl(info);
+    console.log(`\n📧 [EMAIL DEV] To: ${to}`);
+    console.log(`   Sujet : ${subject}`);
+    console.log(`   👉 Prévisualisation : ${url}\n`);
   } catch (err) {
-    logger.log(`[EMAIL ERROR] To: ${to} | ${err.message}`);
+    console.error(`[EMAIL ERROR] Ethereal: ${err.message}`);
   }
 }
 

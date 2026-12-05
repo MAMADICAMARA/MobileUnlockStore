@@ -25,9 +25,10 @@ router.post('/providers/:id/test',        protect, admin, pc.testProviderConnect
 router.post('/providers/:id/catalog',                protect, admin, pc.syncProviderCatalog);
 router.get('/providers/:id/catalog',                 protect, admin, pc.getProviderCatalog);
 router.patch('/providers/:id/catalog/:itemId',       protect, admin, pc.updateCatalogItem);
-router.get('/providers/:id/catalog-groups',          protect, admin, pc.getCatalogGroups);
-router.post('/providers/:id/catalog-groups',         protect, admin, pc.createCatalogGroup);
-router.post('/providers/:id/catalog/bulk-group',     protect, admin, pc.bulkAssignGroup);
+router.get('/providers/:id/catalog-groups',                        protect, admin, pc.getCatalogGroups);
+router.post('/providers/:id/catalog-groups',                       protect, admin, pc.createCatalogGroup);
+router.put('/providers/:id/catalog-groups/:groupName',             protect, admin, pc.updateCatalogGroup);
+router.post('/providers/:id/catalog/bulk-group',                   protect, admin, pc.bulkAssignGroup);
 router.put('/providers/:id/automation',              protect, admin, pc.setProviderAutomation);
 
 // ─── Associations service ↔ fournisseur ────────────────────────────────────

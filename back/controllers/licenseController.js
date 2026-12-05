@@ -1,6 +1,7 @@
 // back/controllers/licenseController.js
-const License = require('../models/License');
-const Order   = require('../models/Order');
+const License          = require('../models/License');
+const Order            = require('../models/Order');
+const computeExpiresAt = require('../utils/computeExpiresAt');
 
 /**
  * @desc    Récupérer les licences de l'utilisateur connecté
@@ -31,34 +32,43 @@ exports.getMyResults = async (req, res) => {
 
     // 2. Commandes terminées avec données de retour (deliveryData non vide ou providerReplay)
     const orders = await Order.find({ userId, status: 'Terminé' })
-      .populate('serviceId', 'name')
+      .populate('serviceId',     'name licenseDuration')
+      .populate('catalogItemId', 'licenseDuration')
       .sort({ createdAt: -1 })
       .lean();
 
     const orderItems = orders
       .filter(o => {
-        // exclure si une licence existe déjà pour cette commande
         if (licenseOrderIds.has(o._id.toString())) return false;
-        // garder si deliveryData non vide ou providerReplay présent
+        // Toujours inclure les commandes catalogue (accès logiciel, crédits…)
+        // même sans code livré — elles portent une durée de licence implicite.
+        // Pour les services manuels, n'afficher que si une donnée est disponible.
+        if (o.catalogItemId) return true;
         const dd = o.deliveryData || {};
         return Object.keys(dd).length > 0 || !!o.providerReplay;
       })
       .map(o => {
         const dd = o.deliveryData || {};
-        // Inclure providerReplay comme champ supplémentaire si présent
         const fields = { ...dd };
-        if (o.providerReplay && !fields.unlockCode) {
-          fields.unlockCode = o.providerReplay;
+        if (o.providerReplay && !fields.unlockCode) fields.unlockCode = o.providerReplay;
+
+        // Calculer expiryDate depuis licenseDuration (service ou catalogue), tout depuis la DB
+        let expiryDate = null;
+        const activatedAt = o.completedAt || o.providerTerminalAt || o.createdAt;
+        const dur = o.serviceId?.licenseDuration || o.catalogItemId?.licenseDuration;
+        if (dur && (dur.years || dur.months || dur.days || dur.hours)) {
+          expiryDate = computeExpiresAt(activatedAt, dur);
         }
+
         return {
-          _id:         o._id,
+          _id:           o._id,
           isOrderResult: true,
-          productName: o.serviceId?.name || o.serviceDetails?.name || 'Service',
-          deliveryData: fields,
-          activatedAt: o.completedAt || o.updatedAt,
-          expiryDate:  null,
-          orderId:     o._id,
-          createdAt:   o.createdAt,
+          productName:   o.serviceId?.name || o.serviceDetails?.name || 'Service',
+          deliveryData:  fields,
+          activatedAt,
+          expiryDate,
+          orderId:       o._id,
+          createdAt:     o.createdAt,
         };
       });
 

@@ -98,6 +98,7 @@ const adminService = {
   updateCatalogItem:       (id, itemId, data)      => api.patch(`/api/providers/${id}/catalog/${itemId}`, data),
   getCatalogGroups:        (id)                    => api.get(`/api/providers/${id}/catalog-groups`),
   createCatalogGroup:      (id, data)              => api.post(`/api/providers/${id}/catalog-groups`, data),
+  updateCatalogGroup:      (id, name, data)        => api.put(`/api/providers/${id}/catalog-groups/${encodeURIComponent(name)}`, data),
   bulkAssignGroup:         (id, data)              => api.post(`/api/providers/${id}/catalog/bulk-group`, data),
   setProviderAutomation:   (id, data)              => api.put(`/api/providers/${id}/automation`, data),
 

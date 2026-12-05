@@ -13,7 +13,8 @@ const { notifyAllAdmins } = require('../utils/notifications');
 const { enqueueOrder }   = require('../services/providerEngine');
 const { sendOrderStatus, sendOrderConfirmation, sendAdminNewOrder } = require('../utils/sendEmail');
 const { randomBytes } = require('crypto');
-const License = require('../models/License');
+const License          = require('../models/License');
+const computeExpiresAt = require('../utils/computeExpiresAt');
 
 // Extrait la première valeur significative de deliveryData pour servir de clé de licence
 const extractLicenseKey = (deliveryData) => {
@@ -44,16 +45,31 @@ const fixUserRole = (user) => {
   }
 };
 
+
 // ✅ GET /api/orders/my — Commandes de l'utilisateur connecté
 router.get('/my', protect, async (req, res) => {
   try {
     const userId = req.user.id || req.user._id;
     const orders = await Order.find({ userId })
-      .populate('userId',    'name email balance role')
-      .populate('serviceId', 'name category price deliveryTime fieldsRequired')
+      .populate('userId',        'name email balance role')
+      .populate('serviceId',     'name category price deliveryTime fieldsRequired licenseDuration')
+      .populate('catalogItemId', 'licenseDuration')
       .sort({ createdAt: -1 });
 
-    res.json({ success: true, count: orders.length, data: orders });
+    const data = orders.map(o => {
+      const obj = o.toObject({ virtuals: true });
+      // Expiration uniquement sur les commandes effectivement terminées
+      if (obj.status === 'Terminé') {
+        const dur = obj.serviceId?.licenseDuration || obj.catalogItemId?.licenseDuration;
+        if (dur && (dur.years || dur.months || dur.days || dur.hours)) {
+          const base = obj.completedAt || obj.providerTerminalAt || obj.createdAt;
+          obj.expiresAt = computeExpiresAt(base, dur);
+        }
+      }
+      return obj;
+    });
+
+    res.json({ success: true, count: data.length, data });
   } catch (error) {
     console.error('Erreur commandes utilisateur:', error);
     res.status(500).json({ success: false, message: 'Erreur lors du chargement de vos commandes' });
@@ -241,9 +257,17 @@ router.post('/', protect, async (req, res) => {
       if ((quantity !== undefined && quantity !== null) && Number(quantity) > 1) {
         catQty = Number(quantity); // top-level quantity prioritaire si > 1
       }
-      // Validation min/max définis sur l'article catalogue
-      const catMinQty = (item.quantity?.min != null && Number.isFinite(Number(item.quantity.min))) ? Number(item.quantity.min) : 1;
-      const catMaxQty = (item.quantity?.max != null && Number.isFinite(Number(item.quantity.max))) ? Number(item.quantity.max) : null;
+      // Validation min/max — prend le plus restrictif entre la config fournisseur (quantity.min/max)
+      // et l'override admin (minQuantity/maxQuantity), tous deux lus depuis la DB
+      const providerMin = (item.quantity?.min != null && Number.isFinite(Number(item.quantity.min))) ? Number(item.quantity.min) : 1;
+      const adminMin    = (item.minQuantity    != null && Number.isFinite(Number(item.minQuantity)))    ? Number(item.minQuantity)    : 1;
+      const catMinQty   = Math.max(providerMin, adminMin);
+
+      const providerMax = (item.quantity?.max != null && Number.isFinite(Number(item.quantity.max))) ? Number(item.quantity.max) : null;
+      const adminMax    = (item.maxQuantity    != null && Number.isFinite(Number(item.maxQuantity)))    ? Number(item.maxQuantity)    : null;
+      const catMaxQty   = (providerMax != null && adminMax != null) ? Math.min(providerMax, adminMax)
+                        : (providerMax ?? adminMax);
+
       if (catQty < catMinQty) return res.status(400).json({ success: false, message: `Quantité minimale : ${catMinQty}` });
       if (catMaxQty !== null && catQty > catMaxQty) return res.status(400).json({ success: false, message: `Quantité maximale : ${catMaxQty}` });
       const catAmount = item.sellingPrice * catQty;

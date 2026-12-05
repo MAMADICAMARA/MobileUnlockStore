@@ -4,7 +4,7 @@ import {
   Search, Filter, Calendar, Package, Clock, CheckCircle,
   AlertCircle, Eye, ChevronDown, ChevronUp, ArrowUpDown,
   ShoppingBag, Banknote, X, Loader, FileText, Info,
-  Layers, Hash, Terminal, MessageSquare, RefreshCw
+  Layers, Hash, Terminal, MessageSquare, RefreshCw, CalendarClock
 } from 'lucide-react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -100,7 +100,8 @@ const OrderHistoryPage = () => {
     return () => clearInterval(interval);
   }, [fetchOrders]);
 
-  const formatDate  = (d) => { if (!d) return '—'; return new Intl.DateTimeFormat('fr-FR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(d)); };
+  const formatDate   = (d) => { if (!d) return '—'; return new Intl.DateTimeFormat('fr-FR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit' }).format(new Date(d)); };
+  const formatExpiry = (d) => { if (!d) return null; return new Intl.DateTimeFormat('fr-FR', { day:'2-digit', month:'2-digit', year:'numeric', hour:'2-digit', minute:'2-digit', second:'2-digit' }).format(new Date(d)); };
   // formatPrice fourni par useCurrency — FG si Guinée, $ sinon
   const handleSort  = (key) => setSortConfig(prev => ({ key, direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc' }));
 
@@ -288,7 +289,7 @@ const OrderHistoryPage = () => {
               <table className="min-w-full">
                 <thead>
                   <tr className="border-b border-white/10">
-                    {[['Service / Réf','serviceName'],['Date d\'achat','createdAt'],['Statut',null],['Prix total','amount'],['Détails',null]].map(([label, key]) => (
+                    {[['Service / Réf','serviceName'],['Date d\'achat','createdAt'],['Expiration',null],['Statut',null],['Prix total','amount'],['Détails',null]].map(([label, key]) => (
                       <th key={label} className={`px-6 py-4 text-xs font-semibold text-slate-400 uppercase tracking-wider ${label==='Prix total'?'text-right':label==='Détails'?'text-center':'text-left'}`}>
                         {key
                           ? <button onClick={() => handleSort(key)} className="group flex items-center gap-0.5 hover:text-slate-200 transition-colors">{label}<SortIcon column={key} /></button>
@@ -321,6 +322,16 @@ const OrderHistoryPage = () => {
                           <div className="flex items-center text-xs text-slate-400 gap-1.5">
                             <Calendar className="w-3.5 h-3.5 flex-shrink-0" />{formatDate(order?.createdAt)}
                           </div>
+                        </td>
+                        <td className="px-6 py-4">
+                          {order.expiresAt ? (
+                            <div className="flex items-start gap-1.5">
+                              <CalendarClock className="w-3.5 h-3.5 flex-shrink-0 text-violet-400 mt-0.5" />
+                              <span className="text-xs text-violet-300 font-mono leading-tight">{formatExpiry(order.expiresAt)}</span>
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-600">—</span>
+                          )}
                         </td>
                         <td className="px-6 py-4">
                           <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${conf.badgeColor} ${conf.borderColor}`}>
@@ -364,6 +375,12 @@ const OrderHistoryPage = () => {
                       <div className="flex items-center gap-1"><Calendar className="w-3 h-3" />{formatDate(order?.createdAt)}</div>
                       <span className="font-bold text-white text-sm">{formatPrice(order?.amount)}</span>
                     </div>
+                    {order.expiresAt && (
+                      <div className="flex items-center gap-1.5 mt-1.5 text-xs text-violet-400 font-mono">
+                        <CalendarClock className="w-3 h-3 flex-shrink-0" />
+                        <span>Expire&nbsp;: {formatExpiry(order.expiresAt)}</span>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -399,7 +416,7 @@ const OrderHistoryPage = () => {
                   <h3 className="font-bold text-white mb-4 flex items-center gap-2 text-sm">
                     <Info className="w-4 h-4 text-cyan-400" /> Statut général & Facturation
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm">
+                  <div className={`grid grid-cols-1 gap-4 text-sm ${selectedOrder.expiresAt ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
                     <div>
                       <p className="text-xs text-slate-500 uppercase font-semibold mb-2 tracking-wider">Statut actuel</p>
                       {(() => {
@@ -420,6 +437,14 @@ const OrderHistoryPage = () => {
                       <p className="text-xs text-slate-500 uppercase font-semibold mb-2 tracking-wider">Date de soumission</p>
                       <p className="text-slate-200 font-medium text-sm">{formatDate(selectedOrder.createdAt)}</p>
                     </div>
+                    {selectedOrder.expiresAt && (
+                      <div className="bg-violet-500/10 border border-violet-500/20 rounded-xl p-3">
+                        <p className="text-xs text-violet-400 uppercase font-semibold mb-2 tracking-wider flex items-center gap-1">
+                          <CalendarClock className="w-3.5 h-3.5" /> Date d'expiration
+                        </p>
+                        <p className="text-violet-200 font-mono font-bold text-sm">{formatExpiry(selectedOrder.expiresAt)}</p>
+                      </div>
+                    )}
                   </div>
                 </div>
 

@@ -137,7 +137,7 @@ const ProviderSchema = new mongoose.Schema({
     removedCount:     { type: Number, default: 0 },
   },
 
-  catalogGroups: { type: [{ _id: false, name: { type: String, required: true, trim: true } }], default: [] },
+  catalogGroups: { type: [{ _id: false, name: { type: String, required: true, trim: true }, imageUrl: { type: String, default: null } }], default: [] },
 }, {
   timestamps: true,
 });

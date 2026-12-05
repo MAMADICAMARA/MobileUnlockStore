@@ -51,7 +51,7 @@ const register = async (req, res) => {
     }
 
     // Générer le code de vérification (6 chiffres, haché)
-    const verifyCode    = String(Math.floor(100000 + Math.random() * 900000));
+    const verifyCode    = String(crypto.randomInt(100000, 1000000));
     const verifyHash    = hashOtp(verifyCode);
     const verifyExpires = new Date(Date.now() + EMAIL_VERIFY_TTL_MS);
 
@@ -202,7 +202,7 @@ const login = async (req, res) => {
 
     if (needsEmailOtp) {
       if (!emailOtp) {
-        const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+        const otpCode = String(crypto.randomInt(100000, 1000000));
         await User.findByIdAndUpdate(user._id, {
           $set: {
             emailOtpCode:    hashOtp(otpCode),
@@ -233,7 +233,7 @@ const login = async (req, res) => {
     // Admin : email OTP obligatoire à chaque connexion (remplace TOTP)
     if (isAdmin) {
       if (!emailOtp) {
-        const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+        const otpCode = String(crypto.randomInt(100000, 1000000));
         await User.findByIdAndUpdate(user._id, {
           $set: {
             emailOtpCode:    hashOtp(otpCode),

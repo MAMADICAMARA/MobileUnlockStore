@@ -245,14 +245,26 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
               Groupe <span className="font-normal text-gray-400 text-xs">— regroupe plusieurs produits sous un même nom</span>
             </label>
             {groups.length > 0 ? (
-              <select
-                value={publishedGroup}
-                onChange={e => { setPublishedGroup(e.target.value); setSaved(false); }}
-                className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-              >
-                <option value="">— Aucun groupe —</option>
-                {groups.map(g => <option key={g} value={g}>{g}</option>)}
-              </select>
+              <>
+                <select
+                  value={publishedGroup}
+                  onChange={e => { setPublishedGroup(e.target.value); setSaved(false); }}
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                >
+                  <option value="">— Aucun groupe —</option>
+                  {groups.map(g => <option key={g.name} value={g.name}>{g.name}{g.imageUrl ? ' 🖼️' : ''}</option>)}
+                </select>
+                {/* Aperçu image du groupe sélectionné */}
+                {publishedGroup && (() => {
+                  const grp = groups.find(g => g.name === publishedGroup);
+                  return grp?.imageUrl ? (
+                    <div className="mt-2 flex items-center gap-2 p-2 bg-indigo-50 dark:bg-indigo-900/20 border border-indigo-200 dark:border-indigo-500/30 rounded-lg">
+                      <img src={grp.imageUrl} alt="" className="w-8 h-8 object-contain rounded" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                      <p className="text-xs text-indigo-600 dark:text-indigo-400">Image héritée du groupe <strong>{grp.name}</strong></p>
+                    </div>
+                  ) : null;
+                })()}
+              </>
             ) : (
               <p className="text-xs text-gray-400 dark:text-gray-500 italic py-1">
                 Aucun groupe créé — utilisez le bouton <strong>Groupes</strong> sur la page du catalogue.
@@ -524,12 +536,22 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
 };
 
 // ─── Modal gestion des groupes ───────────────────────────────────────────────
-const GroupModal = ({ providerId, items, onSaved, onClose }) => {
+const GroupModal = ({ providerId, existingGroups, items, onSaved, onClose }) => {
+  const [tab, setTab]               = useState('create'); // 'create' | 'manage'
   const [groupName, setGroupName]   = useState('');
+  const [groupImageUrl, setGroupImageUrl] = useState('');
+  const [imageUploading, setImageUploading] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState('');
   const [search, setSearch]         = useState('');
   const [selectedIds, setSelectedIds] = useState(new Set());
   const [saving, setSaving]         = useState(false);
   const [error, setError]           = useState('');
+  // Edition d'un groupe existant
+  const [editingGroup, setEditingGroup] = useState(null); // { name, imageUrl }
+  const [editImageUrl, setEditImageUrl] = useState('');
+  const [editUploading, setEditUploading] = useState(false);
+  const [editUploadError, setEditUploadError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
   const overlayRef = useRef(null);
 
   useEffect(() => {
@@ -549,12 +571,32 @@ const GroupModal = ({ providerId, items, onSaved, onClose }) => {
     next.has(id) ? next.delete(id) : next.add(id);
     return next;
   });
-
   const toggleAll = () => {
-    if (selectedIds.size === filtered.length) {
-      setSelectedIds(new Set());
-    } else {
-      setSelectedIds(new Set(filtered.map(i => i._id)));
+    setSelectedIds(filtered.length > 0 && selectedIds.size === filtered.length
+      ? new Set()
+      : new Set(filtered.map(i => i._id)));
+  };
+
+  const handleImageUpload = async (e, setter, setUploading, setError) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) { setError('Sélectionnez une image valide.'); return; }
+    if (file.size > 5 * 1024 * 1024) { setError('Image trop grande (max 5 Mo).'); return; }
+    setError('');
+    setUploading(true);
+    const localUrl = URL.createObjectURL(file);
+    setter(localUrl);
+    try {
+      const { data } = await adminService.uploadServiceImage(file);
+      URL.revokeObjectURL(localUrl);
+      setter(data.url);
+    } catch (err) {
+      URL.revokeObjectURL(localUrl);
+      setter('');
+      setError(err?.response?.data?.message || err?.message || 'Erreur upload.');
+    } finally {
+      setUploading(false);
+      e.target.value = '';
     }
   };
 
@@ -563,7 +605,7 @@ const GroupModal = ({ providerId, items, onSaved, onClose }) => {
     setSaving(true);
     setError('');
     try {
-      await adminService.createCatalogGroup(providerId, { name: groupName.trim() });
+      await adminService.createCatalogGroup(providerId, { name: groupName.trim(), imageUrl: groupImageUrl.trim() || null });
       if (selectedIds.size > 0) {
         await adminService.bulkAssignGroup(providerId, { itemIds: [...selectedIds], publishedGroup: groupName.trim() });
       }
@@ -573,6 +615,22 @@ const GroupModal = ({ providerId, items, onSaved, onClose }) => {
       setError(err.response?.data?.message || err.message || 'Erreur');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openEdit = (grp) => { setEditingGroup(grp); setEditImageUrl(grp.imageUrl || ''); setEditUploadError(''); };
+  const handleEditSave = async () => {
+    if (!editingGroup) return;
+    setEditSaving(true);
+    setEditUploadError('');
+    try {
+      await adminService.updateCatalogGroup(providerId, editingGroup.name, { imageUrl: editImageUrl.trim() || null });
+      onSaved();
+      setEditingGroup(null);
+    } catch (err) {
+      setEditUploadError(err?.response?.data?.message || err?.message || 'Erreur');
+    } finally {
+      setEditSaving(false);
     }
   };
 
@@ -589,122 +647,204 @@ const GroupModal = ({ providerId, items, onSaved, onClose }) => {
         <div className="flex items-center justify-between p-5 border-b border-gray-100 dark:border-white/10">
           <div className="flex items-center gap-2">
             <Layers className="w-5 h-5 text-indigo-500" />
-            <h2 className="text-base font-bold text-gray-900 dark:text-white">Nouveau groupe</h2>
+            <h2 className="text-base font-bold text-gray-900 dark:text-white">Groupes de produits</h2>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-gray-600 dark:hover:text-white p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-white/10 transition">
             <X className="w-5 h-5" />
           </button>
         </div>
 
+        {/* Onglets */}
+        <div className="flex border-b border-gray-100 dark:border-white/10">
+          {[{ key: 'create', label: 'Nouveau groupe' }, { key: 'manage', label: `Gérer (${existingGroups.length})` }].map(t => (
+            <button key={t.key} onClick={() => setTab(t.key)}
+              className={`flex-1 py-2.5 text-sm font-medium transition ${tab === t.key ? 'text-indigo-600 dark:text-indigo-400 border-b-2 border-indigo-600' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+
         <div className="flex-1 overflow-y-auto p-5 space-y-4 min-h-0">
-          {/* Nom */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
-              Nom du groupe <span className="text-red-500">*</span>
-            </label>
-            <input
-              type="text"
-              maxLength={100}
-              value={groupName}
-              onChange={e => { setGroupName(e.target.value); setError(''); }}
-              placeholder="ex : UNLOCKTOOL, CHIMERATOOL…"
-              autoFocus
-              className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-            />
-          </div>
 
-          {/* Séparateur */}
-          <div className="border-t border-gray-100 dark:border-white/10" />
-
-          {/* Recherche + liste */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
-                Ajouter des produits
-                <span className="ml-1 font-normal text-gray-400 text-xs">(optionnel)</span>
-              </p>
-              {selectedIds.size > 0 && (
-                <span className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">{selectedIds.size} sélectionné(s)</span>
-              )}
-            </div>
-
-            {/* Barre de recherche */}
-            <div className="relative mb-3">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-              <input
-                type="text"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-                placeholder="Rechercher par nom ou ID…"
-                className="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-              />
-            </div>
-
-            {/* Tout sélectionner */}
-            {filtered.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleAll}
-                className="w-full text-xs text-indigo-600 dark:text-indigo-400 hover:underline text-left mb-2 font-medium"
-              >
-                {allSelected ? 'Tout désélectionner' : `Tout sélectionner (${filtered.length})`}
-              </button>
-            )}
-
-            {/* Liste scrollable */}
-            <div className="max-h-64 overflow-y-auto rounded-xl border border-gray-200 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/5">
-              {filtered.length === 0 && (
-                <p className="text-sm text-gray-400 text-center py-6">Aucun produit trouvé</p>
-              )}
-              {filtered.map(item => (
-                <label
-                  key={item._id}
-                  className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5 transition ${
-                    selectedIds.has(item._id) ? 'bg-indigo-50 dark:bg-indigo-900/20' : ''
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(item._id)}
-                    onChange={() => toggle(item._id)}
-                    className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 shrink-0"
-                  />
-                  <span className="flex-1 min-w-0">
-                    <span className="block text-sm text-gray-900 dark:text-white truncate">{item.name}</span>
-                    <span className="text-xs text-gray-400">{item.externalId} · {item.serviceType || '—'}</span>
-                  </span>
-                  {item.isPublished && (
-                    <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 shrink-0">Publié</span>
-                  )}
+          {/* ── Onglet : Nouveau groupe ── */}
+          {tab === 'create' && (
+            <>
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  Nom du groupe <span className="text-red-500">*</span>
                 </label>
-              ))}
-            </div>
-          </div>
+                <input
+                  type="text" maxLength={100} value={groupName}
+                  onChange={e => { setGroupName(e.target.value); setError(''); }}
+                  placeholder="ex : UNLOCKTOOL, CHIMERATOOL…"
+                  autoFocus
+                  className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                />
+              </div>
 
-          {error && (
-            <p className="flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400">
-              <AlertTriangle className="w-4 h-4 shrink-0" />{error}
-            </p>
+              {/* Image du groupe */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
+                  <Upload className="inline w-3.5 h-3.5 mr-1" />
+                  Image du groupe <span className="font-normal text-gray-400 text-xs">— s'applique à tous les services du groupe</span>
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="url" maxLength={2000}
+                    value={imageUploading ? '' : groupImageUrl}
+                    onChange={e => { setGroupImageUrl(e.target.value); setImageUploadError(''); }}
+                    placeholder="https://example.com/image.png"
+                    disabled={imageUploading}
+                    className="flex-1 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm disabled:opacity-50"
+                  />
+                  <input id="grpImgInput" type="file" accept="image/*" className="hidden"
+                    onChange={e => handleImageUpload(e, setGroupImageUrl, setImageUploading, setImageUploadError)} />
+                  <button type="button" disabled={imageUploading}
+                    onClick={() => document.getElementById('grpImgInput').click()}
+                    className="shrink-0 px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition text-sm flex items-center gap-1.5 disabled:opacity-50">
+                    {imageUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <><Upload className="w-4 h-4" /><span>Upload</span></>}
+                  </button>
+                </div>
+                {imageUploadError && <p className="text-xs text-red-500 mt-1">{imageUploadError}</p>}
+                {groupImageUrl && !imageUploading && (
+                  <div className="mt-2 rounded-xl overflow-hidden border border-gray-200 dark:border-white/15 h-20 bg-gray-50 dark:bg-white/5 flex items-center justify-center">
+                    <img src={groupImageUrl} alt="aperçu" className="max-h-full max-w-full object-contain"
+                      onError={e => { e.currentTarget.style.display = 'none'; }} />
+                  </div>
+                )}
+              </div>
+
+              <div className="border-t border-gray-100 dark:border-white/10" />
+
+              {/* Produits à assigner */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <p className="text-sm font-semibold text-gray-700 dark:text-gray-200">
+                    Ajouter des produits <span className="font-normal text-gray-400 text-xs">(optionnel)</span>
+                  </p>
+                  {selectedIds.size > 0 && (
+                    <span className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">{selectedIds.size} sélectionné(s)</span>
+                  )}
+                </div>
+                <div className="relative mb-3">
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                  <input type="text" value={search} onChange={e => setSearch(e.target.value)}
+                    placeholder="Rechercher par nom ou ID…"
+                    className="w-full pl-9 pr-3 py-2 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
+                  />
+                </div>
+                {filtered.length > 0 && (
+                  <button type="button" onClick={toggleAll}
+                    className="w-full text-xs text-indigo-600 dark:text-indigo-400 hover:underline text-left mb-2 font-medium">
+                    {allSelected ? 'Tout désélectionner' : `Tout sélectionner (${filtered.length})`}
+                  </button>
+                )}
+                <div className="max-h-48 overflow-y-auto rounded-xl border border-gray-200 dark:border-white/10 divide-y divide-gray-100 dark:divide-white/5">
+                  {filtered.length === 0 && <p className="text-sm text-gray-400 text-center py-6">Aucun produit trouvé</p>}
+                  {filtered.map(item => (
+                    <label key={item._id} className={`flex items-center gap-3 px-3 py-2.5 cursor-pointer hover:bg-gray-50 dark:hover:bg-white/5 transition ${selectedIds.has(item._id) ? 'bg-indigo-50 dark:bg-indigo-900/20' : ''}`}>
+                      <input type="checkbox" checked={selectedIds.has(item._id)} onChange={() => toggle(item._id)}
+                        className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500 w-4 h-4 shrink-0" />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-sm text-gray-900 dark:text-white truncate">{item.name}</span>
+                        <span className="text-xs text-gray-400">{item.externalId} · {item.serviceType || '—'}</span>
+                      </span>
+                      {item.isPublished && <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/40 text-indigo-600 dark:text-indigo-400 shrink-0">Publié</span>}
+                    </label>
+                  ))}
+                </div>
+              </div>
+              {error && <p className="flex items-center gap-1.5 text-sm text-red-600 dark:text-red-400"><AlertTriangle className="w-4 h-4 shrink-0" />{error}</p>}
+            </>
+          )}
+
+          {/* ── Onglet : Gérer groupes existants ── */}
+          {tab === 'manage' && (
+            <>
+              {existingGroups.length === 0 && (
+                <p className="text-sm text-gray-400 text-center py-8">Aucun groupe — créez-en un dans l'onglet "Nouveau groupe".</p>
+              )}
+              <div className="space-y-3">
+                {existingGroups.map(grp => (
+                  <div key={grp.name} className="border border-gray-200 dark:border-white/15 rounded-xl overflow-hidden">
+                    <div className="flex items-center gap-3 px-3 py-2.5 bg-gray-50 dark:bg-white/5">
+                      {grp.imageUrl
+                        ? <img src={grp.imageUrl} alt="" className="w-8 h-8 object-contain rounded shrink-0" onError={e => { e.currentTarget.style.display = 'none'; }} />
+                        : <div className="w-8 h-8 rounded bg-gray-200 dark:bg-white/10 flex items-center justify-center shrink-0"><Layers className="w-4 h-4 text-gray-400" /></div>
+                      }
+                      <span className="flex-1 text-sm font-medium text-gray-900 dark:text-white truncate">{grp.name}</span>
+                      <button type="button" onClick={() => editingGroup?.name === grp.name ? setEditingGroup(null) : openEdit(grp)}
+                        className="text-xs text-indigo-600 dark:text-indigo-400 hover:underline font-medium shrink-0">
+                        {editingGroup?.name === grp.name ? 'Fermer' : 'Modifier image'}
+                      </button>
+                    </div>
+                    {editingGroup?.name === grp.name && (
+                      <div className="p-3 space-y-2 border-t border-gray-100 dark:border-white/10">
+                        <div className="flex gap-2">
+                          <input type="url" maxLength={2000} value={editUploading ? '' : editImageUrl}
+                            onChange={e => { setEditImageUrl(e.target.value); setEditUploadError(''); }}
+                            placeholder="https://example.com/image.png"
+                            disabled={editUploading}
+                            className="flex-1 px-3 py-2 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm disabled:opacity-50"
+                          />
+                          <input id="grpEditImgInput" type="file" accept="image/*" className="hidden"
+                            onChange={e => handleImageUpload(e, setEditImageUrl, setEditUploading, setEditUploadError)} />
+                          <button type="button" disabled={editUploading}
+                            onClick={() => document.getElementById('grpEditImgInput').click()}
+                            className="shrink-0 px-2.5 py-2 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 transition text-sm flex items-center gap-1 disabled:opacity-50">
+                            {editUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
+                          </button>
+                        </div>
+                        {editUploadError && <p className="text-xs text-red-500">{editUploadError}</p>}
+                        {editImageUrl && !editUploading && (
+                          <div className="rounded-lg overflow-hidden border border-gray-200 dark:border-white/15 h-16 bg-gray-50 dark:bg-white/5 flex items-center justify-center">
+                            <img src={editImageUrl} alt="aperçu" className="max-h-full max-w-full object-contain"
+                              onError={e => { e.currentTarget.style.display = 'none'; }} />
+                          </div>
+                        )}
+                        <div className="flex gap-2">
+                          <button type="button" onClick={() => { setEditImageUrl(''); setEditUploadError(''); }}
+                            className="flex-1 py-1.5 rounded-lg border border-gray-200 dark:border-white/15 text-gray-500 dark:text-gray-400 text-xs font-medium hover:bg-gray-50 dark:hover:bg-white/5 transition">
+                            Supprimer image
+                          </button>
+                          <button type="button" onClick={handleEditSave} disabled={editSaving}
+                            className="flex-1 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold transition flex items-center justify-center gap-1">
+                            {editSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                            {editSaving ? 'Sauvegarde…' : 'Enregistrer'}
+                          </button>
+                        </div>
+                        <p className="text-xs text-gray-400 dark:text-gray-500">L'image sera appliquée aux services du groupe sans image propre.</p>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="p-5 border-t border-gray-100 dark:border-white/10 flex gap-3">
-          <button
-            onClick={onClose}
-            className="flex-1 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 text-sm font-medium transition"
-          >
-            Annuler
-          </button>
-          <button
-            onClick={handleConfirm}
-            disabled={saving || !groupName.trim()}
-            className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold transition flex items-center justify-center gap-2"
-          >
-            {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
-            {saving ? 'Création…' : selectedIds.size > 0 ? `Créer et assigner (${selectedIds.size})` : 'Créer le groupe'}
-          </button>
-        </div>
+        {/* Footer — uniquement sur l'onglet création */}
+        {tab === 'create' && (
+          <div className="p-5 border-t border-gray-100 dark:border-white/10 flex gap-3">
+            <button onClick={onClose}
+              className="flex-1 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 text-sm font-medium transition">
+              Annuler
+            </button>
+            <button onClick={handleConfirm} disabled={saving || !groupName.trim()}
+              className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-sm font-semibold transition flex items-center justify-center gap-2">
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+              {saving ? 'Création…' : selectedIds.size > 0 ? `Créer et assigner (${selectedIds.size})` : 'Créer le groupe'}
+            </button>
+          </div>
+        )}
+        {tab === 'manage' && (
+          <div className="p-5 border-t border-gray-100 dark:border-white/10">
+            <button onClick={onClose}
+              className="w-full py-2.5 rounded-xl border border-gray-200 dark:border-white/15 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10 text-sm font-medium transition">
+              Fermer
+            </button>
+          </div>
+        )}
       </div>
     </div>,
     document.body
@@ -728,7 +868,7 @@ const ProviderCatalogPage = () => {
   const [showFilter, setShowFilter]   = useState('all');
   const [typeFilter, setTypeFilter]     = useState('');
   const [selected, setSelected]         = useState(null);
-  const [catalogGroups, setCatalogGroups] = useState([]);
+  const [catalogGroups, setCatalogGroups] = useState([]); // objets complets { name, imageUrl }
   const [showGroupModal, setShowGroupModal] = useState(false);
 
   const loadCatalog = useCallback(async () => {
@@ -750,7 +890,7 @@ const ProviderCatalogPage = () => {
       setPagination(catRes.data?.pagination || null);
       setSync(catRes.data?.sync || null);
       setProvider(provRes.data?.data || null);
-      setCatalogGroups((grpRes.data?.data || []).map(g => g.name));
+      setCatalogGroups(grpRes.data?.data || []);
     } catch (err) {
       console.error('Erreur chargement catalogue:', err);
     } finally {
@@ -1033,6 +1173,7 @@ const ProviderCatalogPage = () => {
       {showGroupModal && (
         <GroupModal
           providerId={id}
+          existingGroups={catalogGroups}
           items={items.filter(i => !i.removedAt)}
           onSaved={loadCatalog}
           onClose={() => setShowGroupModal(false)}

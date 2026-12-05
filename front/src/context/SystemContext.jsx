@@ -5,7 +5,7 @@
 //   - Toujours autoriser un admin connecté
 //   - Toujours autoriser un client avec isMaintenanceAllowed = true
 //   - Tout le reste est redirigé vers /maintenance
-import { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import systemService from '../services/systemService';
 import { useAuth } from './AuthContext';
@@ -20,12 +20,16 @@ const ALWAYS_ALLOWED_PATHS = ['/login', '/maintenance'];
 export const SystemProvider = ({ children }) => {
   const [maintenanceMode, setMaintenanceMode] = useState(false);
   const { user, loading: authLoading } = useAuth();
-  const navigate  = useNavigate();
-  const location  = useLocation();
+  const navigate     = useNavigate();
+  const location     = useLocation();
+  // Ref pour lire pathname sans en faire une dépendance de useCallback
+  // (évite la boucle : navigate → pathname change → checkStatus recrée → useEffect
+  //  relance → navigate → ...)
+  const pathnameRef  = useRef(location.pathname);
+  useEffect(() => { pathnameRef.current = location.pathname; }, [location.pathname]);
 
   const checkStatus = useCallback(async () => {
     // ⚠️ Ne rien faire tant que l'état d'authentification n'est pas stabilisé
-    // (évite de rediriger un admin vers /maintenance pendant le chargement initial)
     if (authLoading) return;
 
     try {
@@ -33,31 +37,28 @@ export const SystemProvider = ({ children }) => {
       const data = res.data;
       setMaintenanceMode(!!data.maintenanceMode);
 
-      const isAdmin              = user?.role === 'admin';
-      // data.isMaintenanceAllowed vient de la DB (live) — plus fiable que le JWT
-      const isAllowedClient      = !!data.isMaintenanceAllowed || !!user?.isMaintenanceAllowed;
-      const isOnAlwaysAllowedRoute = ALWAYS_ALLOWED_PATHS.includes(location.pathname);
+      const pathname            = pathnameRef.current;
+      const isAdmin             = user?.role === 'admin';
+      const isAllowedClient     = !!data.isMaintenanceAllowed || !!user?.isMaintenanceAllowed;
+      const isOnAlwaysAllowed   = ALWAYS_ALLOWED_PATHS.includes(pathname);
+      const hasFullAccess       = isAdmin || isAllowedClient;
 
-      const hasFullAccess = isAdmin || isAllowedClient;
-
-      if (data.maintenanceMode && !hasFullAccess && !isOnAlwaysAllowedRoute) {
+      if (data.maintenanceMode && !hasFullAccess && !isOnAlwaysAllowed) {
         sessionStorage.setItem('maintenanceMessage', data.maintenanceMessage || '');
         navigate('/maintenance', { replace: true });
       }
 
-      // Retour automatique si maintenance terminée et qu'on était bloqué dessus
-      if (!data.maintenanceMode && location.pathname === '/maintenance') {
+      if (!data.maintenanceMode && pathname === '/maintenance') {
         navigate('/', { replace: true });
       }
 
-      // ✅ Si un admin ou client autorisé se retrouve sur /maintenance, le laisser sortir
-      if (data.maintenanceMode && hasFullAccess && location.pathname === '/maintenance') {
+      if (data.maintenanceMode && hasFullAccess && pathname === '/maintenance') {
         navigate('/', { replace: true });
       }
     } catch {
       // Silencieux — ne jamais bloquer l'utilisateur sur une erreur réseau
     }
-  }, [user, authLoading, location.pathname, navigate]);
+  }, [user, authLoading, navigate]); // location.pathname retiré des dépendances
 
   useEffect(() => {
     checkStatus();
