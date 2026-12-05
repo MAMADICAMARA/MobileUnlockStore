@@ -5,8 +5,10 @@ node_modules/
 .env
 .env.local
 .env.*.local
+.env.production
 back/.env
 front/.env
+front/.env.production
 
 # Rapports de failles — décrivent des failles exploitables, ne jamais publier (dépôt public)
 FAILLES_A_TRAITER.txt
