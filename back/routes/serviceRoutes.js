@@ -64,7 +64,7 @@ router.get('/popular', async (req, res) => {
         { $limit: 20 },
         { $lookup: { from: 'providercatalogitems', localField: '_id', foreignField: '_id', as: 'c' } },
         { $unwind: '$c' },
-        { $match: { 'c.removedAt': null, 'c.available': true } },
+        { $match: { 'c.removedAt': null, 'c.available': true, 'c.isPublished': true } },
         { $project: { _id: '$c._id', name: '$c.name', price: '$c.price', category: '$c.category', description: '$c.description', imageUrl: '$c.imageUrl', orderCount: 1 } },
       ]),
     ]);
@@ -85,7 +85,7 @@ router.get('/recent', async (req, res) => {
   try {
     const [services, catalog] = await Promise.all([
       Service.find({ isActive: { $ne: false } }).sort({ createdAt: -1 }).limit(20).lean(),
-      ProviderCatalogItem.find({ removedAt: null, available: true }).sort({ createdAt: -1 }).limit(20).lean(),
+      ProviderCatalogItem.find({ removedAt: null, available: true, isPublished: true }).sort({ createdAt: -1 }).limit(20).lean(),
     ]);
 
     const normalize = (arr) => arr.map((i) => ({
