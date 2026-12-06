@@ -22,7 +22,7 @@ const Footer = () => {
                 <Cpu className="h-5 w-5" />
               </span>
               <span className="text-lg font-bold text-white">
-                MobileUnlock<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">Store</span>
+                GSM<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">Facile</span>
               </span>
             </Link>
             <p className="text-sm text-slate-400 leading-relaxed">
@@ -61,7 +61,6 @@ const Footer = () => {
             <ul className="space-y-2.5">
               {[
                 { to: '/',         labelKey: 'footer.links.home'    },
-                { to: '/faq',      labelKey: 'footer.links.faq'     },
                 { to: '/contact',  labelKey: 'footer.links.contact' },
                 { to: '/login',    labelKey: 'nav.login'            },
                 { to: '/register', labelKey: 'auth.register'        },
@@ -82,7 +81,7 @@ const Footer = () => {
               <li>
                 <a href="mailto:support@mobileunlockstore.com" className="flex items-center gap-2 text-sm text-slate-400 hover:text-cyan-400 transition-colors">
                   <Mail className="h-4 w-4 text-cyan-500 shrink-0" />
-                  support@mobileunlockstore.com
+                  gsmfacileinfo@gmail.com
                 </a>
               </li>
               <li>
@@ -111,7 +110,7 @@ const Footer = () => {
         {/* Bottom bar */}
         <div className="mt-12 flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-8 sm:flex-row">
           <p className="text-xs text-slate-500">
-            &copy; {year} MobileUnlockStore. {t('footer.allRights')}
+            &copy; {year} GSMFacile. {t('footer.allRights')}
           </p>
           <div className="flex items-center gap-6">
             <a href="/mentions-legales" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">

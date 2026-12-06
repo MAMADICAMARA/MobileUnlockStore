@@ -20,7 +20,7 @@ import Footer from '../components/Footer';
 import BackgroundSignal from '../components/BackgroundSignal';
 import WorldCoverageMap from '../components/WorldCoverageMap';
 import ServiceSlider from '../components/ServiceSlider';
-import serviceService, { getPopularServices } from '../services/serviceService';
+import { getPopularServices, getRecentServices } from '../services/serviceService';
 
 /* ─── Static data (non-translatable parts) ──────────────────────── */
 const SLIDE_URLS = [
@@ -150,15 +150,8 @@ const HomePage = () => {
       .then((res) => setPopularServices(res?.data?.services || []))
       .catch(() => {});
 
-    serviceService
-      .getServices({ limit: 1000 })
-      .then((res) => {
-        const list = (res?.data?.services || res?.data || [])
-          .slice()
-          .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-          .slice(0, 20);
-        setNewServices(list);
-      })
+    getRecentServices()
+      .then((res) => setNewServices(res?.data?.services || []))
       .catch(() => {});
 
   }, []);
@@ -278,7 +271,7 @@ const HomePage = () => {
             HERO — mobile (≤ 768px only)
         ══════════════════════════════════════════════════ */}
         <section
-          className="md:hidden relative mx-4 mt-4 mb-2 overflow-hidden"
+          className="md:hidden relative mx-4 mt-4 mb-0 overflow-hidden"
           style={{
             borderRadius: 20,
             padding: '24px 16px 28px',
@@ -341,7 +334,7 @@ const HomePage = () => {
         {/* ═══════════════════════════════════════════════
             CATEGORIES
         ══════════════════════════════════════════════════ */}
-        <section className="w-full px-4 sm:px-6 lg:px-12 py-2">
+        <section className="w-full px-4 sm:px-6 lg:px-12 pt-0 pb-2">
           <div className="mx-auto max-w-6xl">
             <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
               <div>

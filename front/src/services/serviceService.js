@@ -35,6 +35,7 @@ const serviceService = {
 export default serviceService;
 
 export const getPopularServices = () => api.get('/api/services/popular');
+export const getRecentServices  = () => api.get('/api/services/recent');
 export const getPublicStats     = () => api.get('/api/services/stats');
 
 // // src/services/serviceService.js
