@@ -19,8 +19,6 @@ import Header from '../components/Header';
 import Footer from '../components/Footer';
 import BackgroundSignal from '../components/BackgroundSignal';
 import WorldCoverageMap from '../components/WorldCoverageMap';
-import ServiceSlider from '../components/ServiceSlider';
-import { getPopularServices, getRecentServices } from '../services/serviceService';
 
 /* ─── Static data (non-translatable parts) ──────────────────────── */
 const SLIDE_URLS = [
@@ -97,8 +95,6 @@ const HomePage = () => {
   const [isAutoPlay, setIsAutoPlay]     = useState(true);
   const [mousePosition, setMousePosition] = useState({ x: 0, y: 0 });
   const [fanIdx, setFanIdx]             = useState(0);
-  const [popularServices, setPopularServices] = useState([]);
-  const [newServices, setNewServices]   = useState([]);
 
   /* Translated data — rebuilt on language change */
   const sliderImages = SLIDE_URLS.map((url, i) => ({
@@ -144,17 +140,6 @@ const HomePage = () => {
     return () => clearInterval(id);
   }, [categories.length]);
 
-  /* Popular & new services + live stats */
-  useEffect(() => {
-    getPopularServices()
-      .then((res) => setPopularServices(res?.data?.services || []))
-      .catch(() => {});
-
-    getRecentServices()
-      .then((res) => setNewServices(res?.data?.services || []))
-      .catch(() => {});
-
-  }, []);
 
   const nextSlide = () => setCurrent((p) => (p + 1) % sliderImages.length);
   const prevSlide = () => setCurrent((p) => (p - 1 + sliderImages.length) % sliderImages.length);
@@ -382,68 +367,6 @@ const HomePage = () => {
             </div>
           </div>
         </section>
-
-        {/* ═══════════════════════════════════════════════
-            SERVICES LES PLUS COMMANDES
-        ══════════════════════════════════════════════════ */}
-        {popularServices.length > 0 && (
-          <section className="w-full px-4 sm:px-6 lg:px-12 py-1">
-            <div className="mx-auto max-w-6xl">
-              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20 mb-2">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{t('home.popularBadge')}</span>
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                    {t('home.popularTitle')}
-                  </h2>
-                  <p className="mt-1 text-slate-400 text-sm">
-                    {t('home.popularDesc')}
-                  </p>
-                </div>
-                <Link
-                  to="/services"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors"
-                >
-                  {t('home.seeAll')} <ArrowRight className="w-4 h-4" />
-                </Link>
-              </div>
-              <ServiceSlider services={popularServices} intervalMs={3000} showNew={false} />
-            </div>
-          </section>
-        )}
-
-        {/* ═══════════════════════════════════════════════
-            SERVICES NOUVELLEMENT AJOUTES
-        ══════════════════════════════════════════════════ */}
-        {newServices.length > 0 && (
-          <section className="w-full px-4 sm:px-6 lg:px-12 py-1">
-            <div className="mx-auto max-w-6xl">
-              <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-green-500/10 text-green-400 text-xs font-medium border border-green-500/20 mb-2">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    <span>{t('home.newBadge')}</span>
-                  </div>
-                  <h2 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
-                    {t('home.newTitle')}
-                  </h2>
-                  <p className="mt-1 text-slate-400 text-sm">
-                    {t('home.newDesc')}
-                  </p>
-                </div>
-                <Link
-                  to="/services"
-                  className="inline-flex items-center gap-1.5 text-sm font-medium text-green-400 hover:text-green-300 transition-colors"
-                >
-                  {t('home.seeAll')} <ArrowRight className="w-4 h-4" />
-                </Link>
-              </div>
-              <ServiceSlider services={newServices} intervalMs={3500} showNew={true} />
-            </div>
-          </section>
-        )}
 
         {/* ═══════════════════════════════════════════════
             COMMENT CA MARCHE

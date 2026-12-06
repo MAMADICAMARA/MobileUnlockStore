@@ -117,11 +117,15 @@ const ProductTicker = () => {
         style={{ animation: 'ticker 28s linear infinite', width: 'max-content' }}
       >
         {doubled.map((svc, i) => (
-          <span key={i} className="inline-flex items-center gap-1.5 px-4 text-[11px] text-slate-400">
+          <Link
+            key={i}
+            to={`/services?serviceId=${svc._id}`}
+            className="inline-flex items-center gap-1.5 px-4 text-[11px] text-slate-400 hover:text-white transition-colors cursor-pointer"
+          >
             {DOT}
-            <span className="font-medium text-slate-300">{svc.name}</span>
+            <span className="font-medium text-slate-300 hover:text-cyan-300 transition-colors">{svc.name}</span>
             <span className="text-cyan-500/80 font-mono font-semibold">{fmtPrice(svc.price)} GNF</span>
-          </span>
+          </Link>
         ))}
       </div>
     </div>

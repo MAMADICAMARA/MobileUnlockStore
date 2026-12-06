@@ -34,7 +34,8 @@ const ServicesPage = () => {
   useEffect(() => { setPageLoaded(true); }, []);
 
   useEffect(() => {
-    const category = new URLSearchParams(location.search).get('category')?.toLowerCase();
+    const params   = new URLSearchParams(location.search);
+    const category = params.get('category')?.toLowerCase();
     const filterFromUrl = {
       imei: 'IMEI',
       server: 'Server',
@@ -43,6 +44,15 @@ const ServicesPage = () => {
     }[category];
     setFilter(filterFromUrl || 'Tous');
   }, [location.search]);
+
+  // Ouvrir automatiquement le modal du service demandé via ?serviceId=
+  useEffect(() => {
+    if (!services.length) return;
+    const id = new URLSearchParams(location.search).get('serviceId');
+    if (!id) return;
+    const match = services.find((s) => String(s._id) === id || String(s.id) === id);
+    if (match) handleServiceClick(match);
+  }, [services, location.search]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const normalizeCategory = (raw = '') => {
     const cat = raw.toString().toLowerCase().trim();
