@@ -588,6 +588,66 @@ async function sendEmailVerification(user, code) {
   });
 }
 
+// ════════════════════════════════════════════════════════════════════════════════
+// 8. MESSAGE DE CONTACT (formulaire public /contact)
+// ════════════════════════════════════════════════════════════════════════════════
+async function sendContactMessage({ name, email, subject, message }) {
+  const adminEmail = process.env.ADMIN_EMAIL;
+  if (!adminEmail) {
+    console.warn('[CONTACT] ADMIN_EMAIL non défini — email non envoyé.');
+    return;
+  }
+
+  const site = siteName();
+  const escaped = (s) => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const msgHtml = escaped(message).replace(/\n/g, '<br>');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#0f172a;font-family:'Helvetica Neue',Arial,sans-serif;">
+  <table width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:28px 12px;">
+    <table width="540" cellpadding="0" cellspacing="0" style="max-width:540px;width:100%;">
+      <tr><td style="background:#1a56db;border-radius:12px 12px 0 0;padding:14px 28px;">
+        <span style="color:#fff;font-size:11px;font-weight:800;letter-spacing:2px;text-transform:uppercase;">✉️ &nbsp;Message de contact — ${escaped(site)}</span>
+      </td></tr>
+      <tr><td style="background:#1e293b;border-radius:0 0 12px 12px;padding:28px 32px;">
+        <table width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="padding:10px 12px;font-size:12px;color:#94a3b8;border-bottom:1px solid #334155;white-space:nowrap;">De</td>
+            <td style="padding:10px 12px;font-size:13px;font-weight:600;color:#f1f5f9;border-bottom:1px solid #334155;">${escaped(name)}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;font-size:12px;color:#94a3b8;border-bottom:1px solid #334155;">Email</td>
+            <td style="padding:10px 12px;font-size:13px;color:#94a3b8;border-bottom:1px solid #334155;">${escaped(email)}</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;font-size:12px;color:#94a3b8;border-bottom:1px solid #334155;">Sujet</td>
+            <td style="padding:10px 12px;font-size:13px;font-weight:600;color:#f1f5f9;border-bottom:1px solid #334155;">${escaped(subject)}</td>
+          </tr>
+        </table>
+        <div style="margin-top:20px;padding:16px;background:#0f172a;border-radius:8px;border:1px solid #334155;">
+          <p style="margin:0;font-size:14px;color:#cbd5e1;line-height:1.7;">${msgHtml}</p>
+        </div>
+        <div style="text-align:center;margin:24px 0 8px;">
+          <a href="mailto:${escaped(email)}?subject=Re: ${escaped(subject)}" style="display:inline-block;background:#1a56db;color:#fff;text-decoration:none;font-size:13px;font-weight:800;padding:11px 28px;border-radius:8px;letter-spacing:.5px;">Répondre à ${escaped(name)} →</a>
+        </div>
+      </td></tr>
+      <tr><td style="padding:14px 0;text-align:center;">
+        <p style="margin:0;font-size:11px;color:#475569;">Alerte automatique ${escaped(site)} · Ne pas répondre à cet email</p>
+      </td></tr>
+    </table>
+  </td></tr></table>
+</body></html>`;
+
+  await send({
+    to: adminEmail,
+    subject: `✉️ [Contact] ${name} — ${subject}`,
+    html,
+    text: `De: ${name} (${email})\nSujet: ${subject}\n\n${message}`,
+  });
+}
+
 module.exports = {
   sendWelcome,
   sendEmailVerification,
@@ -597,4 +657,5 @@ module.exports = {
   sendRecharge,
   sendAdminRecharge,
   sendAdminNewOrder,
+  sendContactMessage,
 };

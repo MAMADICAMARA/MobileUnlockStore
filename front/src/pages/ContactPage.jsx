@@ -1,80 +1,209 @@
 // src/pages/ContactPage.jsx
-import Header from '../components/Header';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Mail, Phone, MapPin, Send, CheckCircle, AlertCircle, MessageSquare } from 'lucide-react';
+import Header from '../components/Header';
 import Footer from '../components/Footer';
+import BackgroundSignal from '../components/BackgroundSignal';
+import api from '../services/api';
 
-/**
- * Composant pour la page de contact.
- * Affiche un formulaire de contact et les coordonnées de l'entreprise.
- */
+const CONTACT_INFO = [
+  { icon: MapPin, label: 'Adresse',    value: 'Guinée, Conakry' },
+  { icon: Mail,   label: 'Email',      value: 'gsmfacile.contact@gmail.com' },
+  { icon: Phone,  label: 'Téléphone',  value: '+224 612 56 37 02' },
+];
+
+const inputCls =
+  'w-full bg-white/5 border border-white/10 rounded-xl px-4 py-3 text-white placeholder-slate-500 ' +
+  'focus:outline-none focus:border-cyan-500/50 focus:bg-white/[0.08] transition-all';
+const labelCls = 'block text-sm font-medium text-slate-300 mb-1.5';
+
 const ContactPage = () => {
-  
-  // Gestionnaire de soumission de formulaire (à implémenter)
-  const handleSubmit = (event) => {
-    event.preventDefault();
-    // Logique pour envoyer le message (par exemple, appel API)
-    alert('Fonctionnalité à implémenter : envoi du message.');
+  const [form, setForm]       = useState({ name: '', email: '', subject: '', message: '' });
+  const [status, setStatus]   = useState('idle'); // idle | loading | success | error
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const handleChange = (e) => setForm((f) => ({ ...f, [e.target.name]: e.target.value }));
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setStatus('loading');
+    setErrorMsg('');
+    try {
+      await api.post('/api/support/contact', form);
+      setStatus('success');
+      setForm({ name: '', email: '', subject: '', message: '' });
+    } catch (err) {
+      setErrorMsg(err?.response?.data?.message || 'Une erreur est survenue. Réessayez.');
+      setStatus('error');
+    }
   };
 
   return (
-    <div className="bg-gray-50 min-h-screen">
+    <div className="relative isolate w-full min-h-screen bg-[#070b1a]">
+      <BackgroundSignal intensity={1.2} />
       <Header />
-      <main className="container mx-auto px-4 py-12">
-        <h1 className="text-3xl font-bold text-blue-700 mb-8">Contactez-nous</h1>
-        <p className="mb-6 text-gray-600">Une question, un problème ? Remplissez le formulaire ci-dessous ou contactez-nous par email.</p>
-        
-        <div className="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-2 gap-12 bg-white p-8 rounded-lg shadow-md">
-          {/* Formulaire de contact */}
-          <form onSubmit={handleSubmit} className="space-y-6">
-            <div>
-              <label htmlFor="name" className="block text-sm font-medium text-gray-700">Nom complet</label>
-              <input type="text" id="name" name="name" required className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" />
-            </div>
-            <div>
-              <label htmlFor="email" className="block text-sm font-medium text-gray-700">Adresse e-mail</label>
-              <input type="email" id="email" name="email" required className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" />
-            </div>
-            <div>
-              <label htmlFor="subject" className="block text-sm font-medium text-gray-700">Sujet</label>
-              <input type="text" id="subject" name="subject" required className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500" />
-            </div>
-            <div>
-              <label htmlFor="message" className="block text-sm font-medium text-gray-700">Votre message</label>
-              <textarea id="message" name="message" rows="4" required className="mt-1 block w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"></textarea>
-            </div>
-            <div>
-              <button type="submit" className="w-full bg-blue-600 text-white py-3 px-4 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500">
-                Envoyer le message
-              </button>
-            </div>
-          </form>
 
-          {/* Informations de contact */}
-          <div className="space-y-6">
-            <h2 className="text-2xl font-bold text-gray-800">Nos coordonnées</h2>
-            <p className="text-gray-600">
-              Vous avez une question ? N'hésitez pas à nous contacter directement. Notre équipe est là pour vous aider.
-            </p>
-            <div className="space-y-4">
-              <div className="flex items-start">
-                <span className="mt-1 mr-3 text-blue-600">📍</span>
-                <p className="text-gray-700">GUINEE</p>
+      <main className="w-full overflow-x-hidden">
+        <section className="w-full px-4 sm:px-6 lg:px-12 py-16">
+          <div className="mx-auto max-w-6xl">
+
+            {/* ── Header ───────────────────────────────────────── */}
+            <div className="text-center mb-12">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/10 text-cyan-400 text-xs font-medium border border-cyan-500/20 mb-4">
+                <MessageSquare className="w-3.5 h-3.5" />
+                <span>Contactez-nous</span>
               </div>
-              <div className="flex items-start">
-                <span className="mt-1 mr-3 text-blue-600">📧</span>
-                <p className="text-gray-700">CamusUlockStore566@gmail.com</p>
-              </div>
-              <div className="flex items-start">
-                <span className="mt-1 mr-3 text-blue-600">📞</span>
-                <p className="text-gray-700">612-56-37-02</p>
-              </div>
+              <h1 className="text-4xl sm:text-5xl font-black text-white tracking-tight mb-4">
+                Une{' '}
+                <span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">
+                  question
+                </span>{' '}
+                ?
+              </h1>
+              <p className="text-slate-400 max-w-xl mx-auto">
+                Notre équipe est disponible pour vous aider. Remplissez le formulaire
+                et nous vous répondrons dans les plus brefs délais.
+              </p>
             </div>
-            <p className="text-gray-600">
-              Pour les demandes de support technique, veuillez utiliser le système de tickets dans votre <Link to="/client/support" className="text-blue-600 hover:underline">espace client</Link> .
-            </p>
+
+            <div className="grid gap-8 lg:grid-cols-5">
+
+              {/* ── Coordonnées ──────────────────────────────────── */}
+              <div className="lg:col-span-2 space-y-4">
+                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
+                  <h2 className="text-lg font-bold text-white mb-5">Nos coordonnées</h2>
+                  <div className="space-y-4">
+                    {CONTACT_INFO.map(({ icon: Icon, label, value }) => (
+                      <div key={label} className="flex items-start gap-3">
+                        <div className="w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center flex-shrink-0 mt-0.5">
+                          <Icon className="w-4 h-4 text-cyan-400" />
+                        </div>
+                        <div>
+                          <p className="text-xs text-slate-500 mb-0.5">{label}</p>
+                          <p className="text-sm text-slate-200">{value}</p>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6">
+                  <p className="text-sm text-slate-400 leading-relaxed">
+                    Pour les demandes de support technique, utilisez le système de
+                    tickets dans votre{' '}
+                    <Link
+                      to="/client/support"
+                      className="text-cyan-400 hover:text-cyan-300 underline underline-offset-2"
+                    >
+                      espace client
+                    </Link>
+                    .
+                  </p>
+                </div>
+              </div>
+
+              {/* ── Formulaire ───────────────────────────────────── */}
+              <div className="lg:col-span-3">
+                <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-6 sm:p-8">
+
+                  {status === 'success' ? (
+                    <div className="flex flex-col items-center justify-center py-12 text-center">
+                      <div className="w-16 h-16 rounded-2xl bg-green-500/10 border border-green-500/20 flex items-center justify-center mb-4">
+                        <CheckCircle className="w-8 h-8 text-green-400" />
+                      </div>
+                      <h3 className="text-xl font-bold text-white mb-2">Message envoyé !</h3>
+                      <p className="text-slate-400 mb-6">
+                        Nous avons bien reçu votre message et vous répondrons dès que possible.
+                      </p>
+                      <button
+                        onClick={() => setStatus('idle')}
+                        className="px-6 py-2.5 rounded-xl bg-white/10 border border-white/20 text-white font-medium hover:bg-white/15 transition-all"
+                      >
+                        Envoyer un autre message
+                      </button>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleSubmit} className="space-y-5">
+                      <div className="grid gap-5 sm:grid-cols-2">
+                        <div>
+                          <label className={labelCls}>Nom complet</label>
+                          <input
+                            type="text" name="name" required minLength={2} maxLength={100}
+                            value={form.name} onChange={handleChange}
+                            placeholder="Votre nom"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className={labelCls}>Adresse e-mail</label>
+                          <input
+                            type="email" name="email" required
+                            value={form.email} onChange={handleChange}
+                            placeholder="votre@email.com"
+                            className={inputCls}
+                          />
+                        </div>
+                      </div>
+
+                      <div>
+                        <label className={labelCls}>Sujet</label>
+                        <input
+                          type="text" name="subject" required minLength={3} maxLength={200}
+                          value={form.subject} onChange={handleChange}
+                          placeholder="De quoi s'agit-il ?"
+                          className={inputCls}
+                        />
+                      </div>
+
+                      <div>
+                        <label className={labelCls}>Message</label>
+                        <textarea
+                          name="message" required minLength={10} maxLength={2000}
+                          value={form.message} onChange={handleChange}
+                          rows={6}
+                          placeholder="Décrivez votre demande..."
+                          className={inputCls + ' resize-none'}
+                        />
+                      </div>
+
+                      {status === 'error' && (
+                        <div className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 text-sm">
+                          <AlertCircle className="w-4 h-4 flex-shrink-0" />
+                          {errorMsg}
+                        </div>
+                      )}
+
+                      <button
+                        type="submit"
+                        disabled={status === 'loading'}
+                        className="w-full inline-flex items-center justify-center gap-2 px-6 py-4 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_30px_-5px_rgba(34,211,238,0.4)] hover:shadow-[0_0_40px_-5px_rgba(34,211,238,0.6)] disabled:opacity-60 disabled:cursor-not-allowed"
+                      >
+                        {status === 'loading' ? (
+                          <>
+                            <svg className="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24">
+                              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
+                              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z" />
+                            </svg>
+                            Envoi en cours…
+                          </>
+                        ) : (
+                          <>
+                            <Send className="w-4 h-4" />
+                            Envoyer le message
+                          </>
+                        )}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              </div>
+
+            </div>
           </div>
-        </div>
+        </section>
       </main>
+
       <Footer />
     </div>
   );
