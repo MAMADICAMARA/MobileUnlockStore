@@ -25,6 +25,7 @@ import { useTranslation } from 'react-i18next';
 import useAuth from '../hooks/useAuth';
 import { useCurrency } from '../hooks/useCurrency';
 import NotificationBell from './NotificationBell';
+import { getPopularServices } from '../services/serviceService';
 
 /* ------------------------------------------------------------------ */
 /* Données                                                             */
@@ -83,6 +84,49 @@ const EnglishBadge = () => (
 );
 
 const LangFlag = ({ code }) => (code === 'fr' ? <GuineaFlag /> : <EnglishBadge />);
+
+/* ------------------------------------------------------------------ */
+/* Ticker de produits populaires                                       */
+/* ------------------------------------------------------------------ */
+
+const fmtPrice = (p) =>
+  new Intl.NumberFormat('fr-FR', { style: 'decimal', maximumFractionDigits: 0 }).format(p);
+
+const DOT = (
+  <span className="inline-block w-1 h-1 rounded-full bg-cyan-500/50 flex-shrink-0 mx-1" />
+);
+
+const ProductTicker = () => {
+  const [items, setItems] = useState([]);
+
+  useEffect(() => {
+    getPopularServices()
+      .then((res) => setItems(res?.data?.services || []))
+      .catch(() => {});
+  }, []);
+
+  if (!items.length) return null;
+
+  // Dupliquer pour boucle CSS seamless (translateX(-50%))
+  const doubled = [...items, ...items];
+
+  return (
+    <div className="overflow-hidden border-t border-white/[0.06] bg-black/30 py-1">
+      <div
+        className="flex items-center whitespace-nowrap"
+        style={{ animation: 'ticker 28s linear infinite', width: 'max-content' }}
+      >
+        {doubled.map((svc, i) => (
+          <span key={i} className="inline-flex items-center gap-1.5 px-4 text-[11px] text-slate-400">
+            {DOT}
+            <span className="font-medium text-slate-300">{svc.name}</span>
+            <span className="text-cyan-500/80 font-mono font-semibold">{fmtPrice(svc.price)} GNF</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+};
 
 /* ------------------------------------------------------------------ */
 /* Header                                                              */
@@ -371,6 +415,8 @@ const Header = () => {
           </button>
         </div>
       </div>
+
+      <ProductTicker />
 
       {/* ---------- Menu mobile en overlay ---------- */}
       {mobileOpen && (

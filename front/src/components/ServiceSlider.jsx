@@ -32,14 +32,33 @@ const relativeTime = (dateStr) => {
 };
 
 const ServiceSlider = ({ services = [], intervalMs = 3000, showNew = false }) => {
-  const trackRef        = useRef(null);
+  const wrapRef         = useRef(null);
   const autoRef         = useRef(null);
   const resumeRef       = useRef(null);
   const pausedRef       = useRef(false);
+  const touchStartX     = useRef(null);
   const [idx, setIdx]   = useState(0);
+  const [cardW, setCardW] = useState(220);
 
-  const cardW  = 220; // px approx
-  const gap    = 16;  // px
+  // Calculer la largeur de carte en fonction du conteneur
+  useEffect(() => {
+    if (!wrapRef.current) return;
+    const compute = () => {
+      const w = wrapRef.current.offsetWidth;
+      // Mobile < 480 : 1 card visible + peek, Tablet : 2, Desktop : auto
+      let size;
+      if (w < 480)       size = Math.floor(w * 0.78);  // ~78% de la largeur
+      else if (w < 768)  size = Math.floor(w * 0.46);  // ~2 cards
+      else               size = 220;
+      setCardW(size);
+    };
+    compute();
+    const ro = new ResizeObserver(compute);
+    ro.observe(wrapRef.current);
+    return () => ro.disconnect();
+  }, []);
+
+  const gap = 16;
 
   const step = useCallback((direction = 1) => {
     setIdx((prev) => {
@@ -66,10 +85,7 @@ const ServiceSlider = ({ services = [], intervalMs = 3000, showNew = false }) =>
 
   // Pause when tab hidden
   useEffect(() => {
-    const onVisibility = () => {
-      if (document.hidden) pausedRef.current = true;
-      else pausedRef.current = false;
-    };
+    const onVisibility = () => { pausedRef.current = document.hidden; };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
   }, []);
@@ -79,26 +95,39 @@ const ServiceSlider = ({ services = [], intervalMs = 3000, showNew = false }) =>
     scheduleResume(5000);
   };
 
-  const handleTouchStart = () => { scheduleResume(4000); };
+  // Swipe tactile
+  const handleTouchStart = (e) => {
+    touchStartX.current = e.touches[0].clientX;
+    scheduleResume(500); // pause courte au toucher
+  };
+  const handleTouchEnd = (e) => {
+    if (touchStartX.current === null) return;
+    const delta = touchStartX.current - e.changedTouches[0].clientX;
+    if (Math.abs(delta) > 40) {
+      step(delta > 0 ? 1 : -1);
+      scheduleResume(4000);
+    }
+    touchStartX.current = null;
+  };
 
   if (!services.length) return null;
 
   return (
-    <div className="relative w-full">
-      {/* Slider track wrapper */}
+    <div ref={wrapRef} className="relative w-full">
+      {/* Track */}
       <div
         className="overflow-hidden"
         onMouseEnter={() => { pausedRef.current = true; }}
         onMouseLeave={() => { pausedRef.current = false; }}
         onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
       >
         <div
-          ref={trackRef}
           className="flex gap-4 transition-transform duration-500 ease-out"
           style={{ transform: `translateX(-${idx * (cardW + gap)}px)` }}
         >
           {services.map((svc, i) => {
-            const Icon = CATEGORY_ICONS[svc.category] || Smartphone;
+            const Icon     = CATEGORY_ICONS[svc.category] || Smartphone;
             const gradient = CATEGORY_COLORS[svc.category] || 'from-cyan-500 to-violet-600';
             return (
               <Link
@@ -107,7 +136,6 @@ const ServiceSlider = ({ services = [], intervalMs = 3000, showNew = false }) =>
                 className="relative flex-shrink-0 rounded-xl border border-white/10 bg-white/5 backdrop-blur-sm p-4 hover:border-cyan-500/40 hover:bg-white/8 transition-all duration-200 group"
                 style={{ width: cardW }}
               >
-                {/* New badge */}
                 {showNew && (
                   <span
                     className="absolute top-2 right-2 rounded px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
@@ -117,22 +145,18 @@ const ServiceSlider = ({ services = [], intervalMs = 3000, showNew = false }) =>
                   </span>
                 )}
 
-                {/* Icon */}
                 <div className={`w-9 h-9 rounded-lg bg-gradient-to-br ${gradient} flex items-center justify-center mb-3 shadow-lg`}>
                   <Icon className="w-4 h-4 text-white" />
                 </div>
 
-                {/* Name */}
                 <p className="text-sm font-semibold text-white mb-1 leading-tight line-clamp-2">
                   {svc.name}
                 </p>
 
-                {/* Description */}
                 <p className="text-xs text-slate-400 line-clamp-2 leading-relaxed mb-3">
                   {svc.description}
                 </p>
 
-                {/* Footer */}
                 <div className="flex items-center justify-between mt-auto">
                   {showNew ? (
                     <span className="text-xs" style={{ color: '#4ade80' }}>
@@ -153,24 +177,41 @@ const ServiceSlider = ({ services = [], intervalMs = 3000, showNew = false }) =>
         </div>
       </div>
 
-      {/* Arrows */}
-      <div className="flex items-center justify-end gap-2 mt-4">
-        <button
-          onClick={() => handleArrow(-1)}
-          disabled={idx === 0}
-          className="p-2 rounded-lg border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-          aria-label="Précédent"
-        >
-          <ChevronLeft className="w-4 h-4" />
-        </button>
-        <button
-          onClick={() => handleArrow(1)}
-          disabled={idx >= services.length - 1}
-          className="p-2 rounded-lg border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-all disabled:opacity-30 disabled:cursor-not-allowed"
-          aria-label="Suivant"
-        >
-          <ChevronRight className="w-4 h-4" />
-        </button>
+      {/* Flèches + points de navigation */}
+      <div className="flex items-center justify-between mt-3">
+        {/* Dots */}
+        <div className="flex gap-1.5">
+          {services.map((_, i) => (
+            <button
+              key={i}
+              onClick={() => { setIdx(i); scheduleResume(5000); }}
+              className={`h-1.5 rounded-full transition-all duration-300 ${
+                i === idx ? 'w-5 bg-cyan-400' : 'w-1.5 bg-white/20 hover:bg-white/40'
+              }`}
+              aria-label={`Slide ${i + 1}`}
+            />
+          ))}
+        </div>
+
+        {/* Flèches */}
+        <div className="flex gap-2">
+          <button
+            onClick={() => handleArrow(-1)}
+            disabled={idx === 0}
+            className="p-2 rounded-lg border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+            aria-label="Précédent"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            onClick={() => handleArrow(1)}
+            disabled={idx >= services.length - 1}
+            className="p-2 rounded-lg border border-white/10 bg-white/5 text-slate-300 hover:bg-white/10 hover:text-white transition-all disabled:opacity-30 disabled:cursor-not-allowed"
+            aria-label="Suivant"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </div>
   );

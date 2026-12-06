@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+@keyframes ticker {
+  from { transform: translateX(0); }
+  to   { transform: translateX(-50%); }
+}
+
 /* Bloque le scroll de la page derrière un modal ouvert */
 body.modal-open {
   overflow: hidden;
