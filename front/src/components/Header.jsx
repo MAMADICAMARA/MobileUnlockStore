@@ -197,7 +197,7 @@ const Header = () => {
             <Cpu className="h-5 w-5" />
           </span>
           <span className="text-lg font-bold tracking-tight text-white">
-            MobileUnlock<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">Store</span>
+            GSM<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">Facile</span>
           </span>
         </Link>
 
