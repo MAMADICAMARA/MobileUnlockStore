@@ -41,20 +41,49 @@ const parseProviderReplay = (replay, category) => {
   if (!replay) return null;
   const text = String(replay).trim();
 
-  // Séparateur ✅ (Dhru Rental)
-  if (text.includes('✅')) {
-    const parts = text.split('✅').map(s => s.trim()).filter(Boolean);
+  // Séparateur ✅ ou ✅ (Dhru Rental) — cherche aussi en hex au cas où
+  const checkMark = /✅|✅/;
+  if (checkMark.test(text)) {
+    const parts = text.split(checkMark).map(s => s.trim()).filter(Boolean);
     if (parts.length === 2) {
       return [
         { label: 'Identifiant', value: parts[0], icon: 'user', secret: false },
         { label: 'Mot de passe', value: parts[1], icon: 'lock', secret: true },
       ];
     }
+    // Plus de 2 parties : on prend la 1ère comme identifiant, la dernière comme mdp
+    if (parts.length > 2) {
+      return [
+        { label: 'Identifiant', value: parts[0], icon: 'user', secret: false },
+        { label: 'Mot de passe', value: parts[parts.length - 1], icon: 'lock', secret: true },
+      ];
+    }
   }
 
-  // Séparateur | ou ::: (parfois utilisé par UnlockRapide)
+  // Paires "Label: valeur" ou "Label | valeur" sur plusieurs lignes
+  const lines = text.split(/\n|\r\n/).map(l => l.trim()).filter(Boolean);
+  if (lines.length >= 2) {
+    const pairPattern = /^(.+?)\s*[:=|]\s*(.+)$/;
+    const pairs = lines.map(l => l.match(pairPattern)).filter(Boolean);
+    if (pairs.length >= 2 && pairs.length === lines.length) {
+      return pairs.map(m => {
+        const lbl = m[1].trim();
+        const val = m[2].trim();
+        const isPass = /pass|mdp|password|mot.de.passe/i.test(lbl);
+        const isUser = /login|user|id|identif|email|mail/i.test(lbl);
+        return {
+          label: lbl,
+          value: val,
+          icon: isPass ? 'lock' : isUser ? 'user' : 'hash',
+          secret: isPass,
+        };
+      });
+    }
+  }
+
+  // Séparateur | seul sur une ligne (ex: "user@mail.com | motdepasse")
   if (/^[^|\n]+\|[^|\n]+$/.test(text)) {
-    const parts = text.split('|').map(s => s.trim());
+    const parts = text.split('|').map(s => s.trim()).filter(Boolean);
     if (parts.length === 2) {
       return [
         { label: 'Identifiant', value: parts[0], icon: 'user', secret: false },
@@ -63,23 +92,14 @@ const parseProviderReplay = (replay, category) => {
     }
   }
 
-  // Paires "Label: valeur" sur plusieurs lignes
-  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-  const pairPattern = /^(.+?)\s*[:=]\s*(.+)$/;
-  const pairs = lines.map(l => l.match(pairPattern)).filter(Boolean);
-  if (pairs.length >= 2 && pairs.length === lines.length) {
-    return pairs.map(m => {
-      const lbl = m[1].trim();
-      const val = m[2].trim();
-      const isPass = /pass|mdp|password|mot.de.passe/i.test(lbl);
-      const isUser = /login|user|id|identif|email/i.test(lbl);
-      return {
-        label: lbl,
-        value: val,
-        icon: isPass ? 'lock' : isUser ? 'user' : 'hash',
-        secret: isPass,
-      };
-    });
+  // Séparateur espace simple entre email et mot de passe (ex: "user@mail.com motdepasse")
+  const emailSpacePass = /^(\S+@\S+)\s+(\S+)$/;
+  const emailMatch = text.match(emailSpacePass);
+  if (emailMatch) {
+    return [
+      { label: 'Identifiant', value: emailMatch[1], icon: 'user', secret: false },
+      { label: 'Mot de passe', value: emailMatch[2], icon: 'lock', secret: true },
+    ];
   }
 
   // Fallback : code unique
@@ -108,10 +128,10 @@ const CopyableField = ({ label, value, icon, secret }) => {
           {label}
         </span>
       </div>
-      {/* value row */}
-      <div className="flex items-center gap-3 px-4 py-3">
+      {/* value + actions — empilé sur mobile, inline sur desktop */}
+      <div className="px-4 py-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
         <code
-          className={`flex-1 text-base font-mono font-bold break-all select-all transition-all ${
+          className={`flex-1 text-sm sm:text-base font-mono font-bold break-all transition-all ${
             shown
               ? 'text-gray-900 dark:text-white'
               : 'blur-sm text-gray-900 dark:text-white select-none cursor-pointer'
@@ -121,26 +141,25 @@ const CopyableField = ({ label, value, icon, secret }) => {
         >
           {value}
         </code>
-        <div className="flex items-center gap-1 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0">
           {secret && (
             <button
               onClick={() => setShown(v => !v)}
-              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors text-xs"
               title={shown ? 'Masquer' : 'Révéler'}
             >
               {shown
-                ? <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 4.411m0 0L21 21" /></svg>
-                : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+                ? <><svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 4.411m0 0L21 21" /></svg> Masquer</>
+                : <><svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg> Révéler</>
               }
             </button>
           )}
           <button
             onClick={copy}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/60 transition-colors text-xs font-semibold"
-            title="Copier"
           >
             <Copy className="w-3.5 h-3.5" />
-            {copied ? '✅ Copié' : 'Copier'}
+            {copied ? 'Copié !' : 'Copier'}
           </button>
         </div>
       </div>
@@ -336,7 +355,7 @@ const OrderDetailPage = () => {
   const userSubmittedData = order?.userSubmittedData || {};
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
+    <div className="max-w-4xl mx-auto px-4 py-6 space-y-5">
       {/* Bouton Retour */}
       <button
         onClick={() => navigate('/client/orders')}
@@ -357,7 +376,7 @@ const OrderDetailPage = () => {
 
             <div>
               {/* Titre et catégorie */}
-              <h1 className="text-3xl font-bold text-gray-900 dark:text-white">
+              <h1 className="text-xl sm:text-2xl font-bold text-gray-900 dark:text-white leading-tight">
                 {serviceName}
               </h1>
               <p className="text-gray-500 dark:text-gray-400">
