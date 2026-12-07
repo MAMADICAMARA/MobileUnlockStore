@@ -56,9 +56,11 @@ import ProviderServiceMapping from './pages/admin/ProviderServiceMapping';
 import ProviderDashboard from './pages/admin/ProviderDashboard';
 import PaymentProvidersPage from './pages/admin/PaymentProvidersPage';
 import ActivityPage from './pages/client/ActivityPage';
+import NotificationsPage from './pages/client/NotificationsPage';
 import AdminActivityPage from './pages/admin/AdminActivityPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
 import AdminProfilePage from './pages/admin/AdminProfilePage';
+import AdminSystemLogsPage from './pages/admin/AdminSystemLogsPage';
 import PaymentProviderConfig from './pages/admin/PaymentProviderConfig';
 import PaymentTransactionsPage from './pages/admin/PaymentTransactionsPage';
 import PaymentSuccessPage from './pages/payment/PaymentSuccessPage';
@@ -155,6 +157,7 @@ function App() {
           <Route path="support" element={<SupportPage />} />
           <Route path="add-funds" element={<AddFundsPage />} />
           <Route path="activity" element={<ActivityPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
         </Route>
 
         {/* Routes protégées pour l'espace client */}
@@ -175,6 +178,7 @@ function App() {
           <Route path="profile" element={<ProfilePage />} />
           <Route path="tickets" element={<TicketsPage />} />
           <Route path="activity" element={<ActivityPage />} />
+          <Route path="notifications" element={<NotificationsPage />} />
         </Route>
 
         {/* Routes protégées pour l'espace admin */}
@@ -211,6 +215,8 @@ function App() {
           <Route path="payment-providers/:id" element={<PaymentProviderConfig />} />
           <Route path="payment-transactions" element={<PaymentTransactionsPage />} />
           <Route path="activity" element={<AdminActivityPage />} />
+          <Route path="system-logs" element={<AdminSystemLogsPage />} />
+          <Route path="notifications" element={<NotificationsPage isAdmin />} />
           <Route path="analytics" element={<AdminAnalyticsPage />} />
           <Route path="profile" element={<AdminProfilePage />} />
         </Route>

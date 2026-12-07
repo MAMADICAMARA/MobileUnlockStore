@@ -110,10 +110,10 @@ const verifyEmailLimiter = rateLimit({
   skip: (req) => req.method === 'OPTIONS',
 });
 
-// API général — 200 requêtes / minute par IP
+// API général — 100 requêtes / minute par IP (réduit de 200 → anti-scraping)
 const apiLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 200,
+  max: 100,
   message: { success: false, message: 'Trop de requêtes. Réessayez dans un instant.' },
   standardHeaders: true,
   legacyHeaders:   false,
@@ -125,7 +125,18 @@ app.use('/api/auth/register',        registerLimiter);
 app.use('/api/auth/login',           loginLimiter);
 app.use('/api/auth/change-password', changePasswordLimiter);
 app.use('/api/auth/verify-email',    verifyEmailLimiter);
-app.use('/api',                       apiLimiter);
+app.use('/api',                      apiLimiter);
+
+// Rate limit spécifique sur les routes publiques de catalogue (anti-scraping)
+// 30 req/min par IP — un humain n'en a jamais besoin de plus
+const publicCatalogLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  message: { success: false, message: 'Trop de requêtes sur le catalogue. Réessayez dans un instant.' },
+  standardHeaders: true,
+  legacyHeaders:   false,
+  skip: (req) => req.method === 'OPTIONS',
+});
 
 // ─── Health check ─────────────────────────────────────────────────────────────
 app.get('/', (req, res) => {
@@ -136,6 +147,10 @@ app.get('/', (req, res) => {
 app.use('/api/auth',          authRoutes);
 app.use('/api/admin',         adminRoutes);
 app.use('/api/orders',        orderRoutes);
+// Rate limit anti-scraping sur les routes publiques catalogue (doit être AVANT serviceRoutes)
+app.use('/api/services/popular', publicCatalogLimiter);
+app.use('/api/services/recent',  publicCatalogLimiter);
+app.use('/api/services/stats',   publicCatalogLimiter);
 app.use('/api/services',      serviceRoutes);
 app.use('/api/system',        systemRoutes);
 app.use('/api/licenses',      licenseRoutes);
@@ -153,8 +168,11 @@ app.use('/api/faq',               faqRoutes);
 const activityRoutes = require('./routes/activityRoutes');
 app.use('/api/activity',          activityRoutes);
 
-// ─── Fichiers statiques (uploads) ────────────────────────────────────────────
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+// ─── Fichiers statiques (uploads) — protégés par JWT ─────────────────────────
+// Les fichiers uploadés (reçus, documents) ne doivent pas être accessibles
+// publiquement — on exige un token valide avant de servir le fichier.
+const { protect: _protect } = require('./middleware/authMiddleware');
+app.use('/uploads', _protect, express.static(path.join(__dirname, 'uploads')));
 
 // ─── 404 ─────────────────────────────────────────────────────────────────────
 app.use((req, res) => {
@@ -168,10 +186,32 @@ app.use((err, req, res, next) => {
     return res.status(400).json({ success: false, message: 'Corps de requête JSON invalide.' });
   }
   const status = err.status || err.statusCode || 500;
-  // En production on ne divulgue pas les détails d'erreur internes (5xx)
   const isProd   = process.env.NODE_ENV === 'production';
   const message  = isProd && status >= 500 ? 'Erreur interne du serveur.' : (err.message || 'Erreur interne du serveur.');
-  if (status >= 500) console.error('❌ Erreur globale:', err.message, err.stack);
+  if (status >= 500) {
+    console.error('❌ Erreur globale:', err.message, err.stack);
+    // Log système — erreurs 500 non catchées
+    try {
+      const ActivityLog = require('./models/ActivityLog');
+      const SYSTEM_USER = process.env.SYSTEM_USER_ID || '000000000000000000000000';
+      ActivityLog.create({
+        userId:    SYSTEM_USER,
+        userEmail: 'system@gsmfacile.com',
+        userName:  'Système',
+        action:    'SERVER_ERROR',
+        category:  'system',
+        status:    'failure',
+        ip:        req?.ip || '',
+        userAgent: req?.headers?.['user-agent'] || '',
+        details:   {
+          method:  req?.method,
+          url:     req?.originalUrl,
+          message: err.message,
+          stack:   isProd ? undefined : err.stack?.split('\n').slice(0, 5),
+        },
+      }).catch(() => {});
+    } catch {}
+  }
   res.status(status).json({ status: 'error', message });
 });
 

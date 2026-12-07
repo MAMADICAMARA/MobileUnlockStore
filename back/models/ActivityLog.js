@@ -13,7 +13,7 @@ const ActivityLogSchema = new mongoose.Schema({
   action:    { type: String, required: true },
   category:  {
     type: String,
-    enum: ['auth', 'order', 'payment', 'account', 'admin'],
+    enum: ['auth', 'order', 'payment', 'account', 'admin', 'system'],
     required: true,
   },
   details:   { type: mongoose.Schema.Types.Mixed, default: {} },

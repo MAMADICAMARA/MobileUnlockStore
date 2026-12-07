@@ -15,6 +15,7 @@ const { sendOrderStatus, sendOrderConfirmation, sendAdminNewOrder } = require('.
 const { randomBytes } = require('crypto');
 const License          = require('../models/License');
 const computeExpiresAt = require('../utils/computeExpiresAt');
+const { safeTest }     = require('../utils/safeRegex');
 
 // Extrait la première valeur significative de deliveryData pour servir de clé de licence
 const extractLicenseKey = (deliveryData) => {
@@ -240,8 +241,7 @@ router.post('/', protect, async (req, res) => {
           continue;
         }
         if (val && field.regex) {
-          try { if (!new RegExp(field.regex).test(String(val))) fieldErrors.push(`Format invalide pour "${field.label || field.name}"`); }
-          catch { /* regex invalide → ignorer */ }
+          if (!safeTest(field.regex, String(val))) fieldErrors.push(`Format invalide pour "${field.label || field.name}"`);
         }
         if (val !== undefined && val !== '') dataToStore[field.name] = val;
       }
@@ -420,8 +420,7 @@ router.post('/', protect, async (req, res) => {
         continue;
       }
       if (val && field.regex) {
-        try { if (!new RegExp(field.regex).test(String(val))) fieldErrors.push(`Format invalide pour "${field.label || field.name}"`); }
-        catch { /* regex invalide → ignorer */ }
+        if (!safeTest(field.regex, String(val))) fieldErrors.push(`Format invalide pour "${field.label || field.name}"`);
       }
       if (field.maxLength && val && String(val).length > field.maxLength) {
         fieldErrors.push(`"${field.label || field.name}" dépasse la longueur maximale (${field.maxLength})`);

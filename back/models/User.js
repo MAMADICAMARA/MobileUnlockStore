@@ -48,7 +48,7 @@ const UserSchema = new mongoose.Schema({
   // âœ… 2FA TOTP
   twoFactorSecret: {
     type: String,
-    select: false, // jamais renvoyÃ© par dÃ©faut
+    select: false, // jamais renvoyé par défaut
   },
   twoFactorEnabled: {
     type: Boolean,
@@ -97,7 +97,7 @@ const UserSchema = new mongoose.Schema({
   timestamps: true,
 });
 
-// â”€â”€â”€ Hash password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Hash password ────────────────────────────────────────────────────────────
 UserSchema.pre('save', async function (next) {
   if (!this.isModified('password')) return next();
   const salt = await bcrypt.genSalt(12);
@@ -105,12 +105,12 @@ UserSchema.pre('save', async function (next) {
   next();
 });
 
-// â”€â”€â”€ Compare password â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Compare password ─────────────────────────────────────────────────────────
 UserSchema.methods.matchPassword = async function (enteredPassword) {
   return await bcrypt.compare(enteredPassword, this.password);
 };
 
-// â”€â”€â”€ Generate employee code â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+// ─── Generate employee code ───────────────────────────────────────────────────
 UserSchema.statics.generateEmployeeCode = async function(name, email) {
   const nameChars  = name.replace(/[^a-zA-Z]/g, '').toUpperCase().slice(0, 3);
   const emailChars = email.split('@')[0].slice(0, 2).toUpperCase();

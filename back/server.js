@@ -91,6 +91,24 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 
+  // Log système — démarrage serveur
+  try {
+    const ActivityLog = require('./models/ActivityLog');
+    const SYSTEM_USER = process.env.SYSTEM_USER_ID || '000000000000000000000000';
+    ActivityLog.create({
+      userId:    SYSTEM_USER,
+      userEmail: 'system@gsmfacile.com',
+      userName:  'Système',
+      action:    'SERVER_START',
+      category:  'system',
+      status:    'info',
+      ip:        '',
+      userAgent: '',
+      details:   { port: PORT, env: process.env.NODE_ENV || 'development', version: process.version },
+    }).catch(() => {});
+  } catch {}
+
+
   // ─── Services automatiques fournisseurs ──────────────────────────────────────
   // ⚠️  MIGRATION EN COURS : pollingService + retryService sont les anciens moteurs.
   //     providerEngine est le nouveau (Dhru / UnlockRapide / REST générique).

@@ -1,163 +1,171 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { BellIcon } from '@heroicons/react/24/outline';
 import notificationService from '../services/notificationService';
 import useAuth from '../hooks/useAuth';
 
+const TYPE_COLORS = {
+  error:   'text-red-500',
+  success: 'text-green-500',
+  warning: 'text-yellow-500',
+  info:    'text-blue-500',
+};
+
 const NotificationBell = ({ isAdmin = false }) => {
   const [notifications, setNotifications] = useState([]);
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const { user } = useAuth();
+  const [unread, setUnread]               = useState(0);
+  const [open, setOpen]                   = useState(false);
+  const [loading, setLoading]             = useState(false);
+  const { user }                          = useAuth();
+  const navigate                          = useNavigate();
+  const dropdownRef                       = useRef(null);
+
+  const basePath = isAdmin ? '/admin' : '/client';
+
+  const fetchPreview = async () => {
+    if (!user) return;
+    setLoading(true);
+    try {
+      const res = await notificationService.getPreview();
+      const payload = res?.data;
+      setNotifications(Array.isArray(payload?.data) ? payload.data : []);
+      setUnread(typeof payload?.unread === 'number' ? payload.unread : 0);
+    } catch {
+      setNotifications([]);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchNotifications = async () => {
-      if (!user) return;
-      
-      setLoading(true);
-      try {
-        let response;
-        
-        if (isAdmin) {
-          response = await notificationService.getAll();
-        } else {
-          response = await notificationService.getMine();
-        }
-        
-        // La réponse de l'API est probablement dans response.data.data
-        // ou response.data selon votre backend
-        console.log('Réponse notifications:', response.data); // Pour debug
-        
-        // Vérifier différentes structures possibles
-        if (response.data && response.data.data) {
-          // Si la réponse est { data: [...] }
-          setNotifications(response.data.data);
-        } else if (response.data && Array.isArray(response.data)) {
-          // Si la réponse est directement un tableau
-          setNotifications(response.data);
-        } else {
-          console.warn('Structure de réponse inattendue:', response.data);
-          setNotifications([]);
-        }
-        
-      } catch (err) {
-        console.error('Erreur lors du chargement des notifications:', err);
-        setNotifications([]);
-      } finally {
-        setLoading(false);
+    fetchPreview();
+    // Poll unread count every 60s
+    const timer = setInterval(fetchPreview, 60_000);
+    return () => clearInterval(timer);
+  }, [user]);
+
+  // Close on outside click
+  useEffect(() => {
+    const handler = (e) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setOpen(false);
       }
     };
-    
-    fetchNotifications();
-  }, [isAdmin, user]);
+    if (open) document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [open]);
 
-  const unreadCount = notifications.filter(n => !n.isRead).length;
-
-  const handleMarkAsRead = async (id) => {
+  const handleMarkAsRead = async (id, e) => {
+    e.stopPropagation();
     try {
       await notificationService.markAsRead(id);
-      setNotifications(notifications.map(n => 
-        n._id === id ? { ...n, isRead: true } : n
-      ));
-    } catch (err) {
-      console.error('Erreur lors du marquage de la notification:', err);
-    }
+      setNotifications(prev => prev.map(n => n._id === id ? { ...n, isRead: true } : n));
+      setUnread(prev => Math.max(0, prev - 1));
+    } catch {}
+  };
+
+  const handleMarkAll = async () => {
+    try {
+      await notificationService.markAllAsRead();
+      setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+      setUnread(0);
+    } catch {}
+  };
+
+  const handleSeeAll = () => {
+    setOpen(false);
+    navigate(`${basePath}/notifications`);
+  };
+
+  const toggleOpen = () => {
+    if (!open) fetchPreview();
+    setOpen(v => !v);
   };
 
   if (!user) return null;
 
   return (
-    <div className="relative inline-block text-left">
-      <button 
-        onClick={() => setOpen(!open)} 
-        className="relative p-1 rounded-full hover:bg-gray-100 transition-colors"
+    <div className="relative inline-block" ref={dropdownRef}>
+      {/* Bell button */}
+      <button
+        onClick={toggleOpen}
+        className="relative p-2 rounded-full hover:bg-gray-100 dark:hover:bg-white/10 transition-colors"
         aria-label="Notifications"
       >
-        <BellIcon className="h-7 w-7 text-blue-700" />
-        {unreadCount > 0 && (
-          <span className="absolute -top-1 -right-1 bg-red-600 text-white text-xs rounded-full px-2 py-0.5 font-bold min-w-[20px] text-center">
-            {unreadCount > 99 ? '99+' : unreadCount}
+        <BellIcon className="h-6 w-6 text-blue-600 dark:text-blue-400" />
+        {unread > 0 && (
+          <span className="absolute -top-0.5 -right-0.5 bg-red-500 text-white text-[10px] font-bold rounded-full min-w-[18px] h-[18px] flex items-center justify-center px-1">
+            {unread > 99 ? '99+' : unread}
           </span>
         )}
       </button>
-      
+
+      {/* Dropdown */}
       {open && (
-        <>
-          <div 
-            className="fixed inset-0 z-40" 
-            onClick={() => setOpen(false)}
-          />
-          
-          <div className="absolute right-0 mt-2 w-80 bg-white rounded-lg shadow-xl z-50 border border-gray-200">
-            <div className="p-4 border-b border-gray-200 flex justify-between items-center">
-              <span className="font-bold text-blue-700">Notifications</span>
-              {!loading && (
-                <span className="text-xs text-gray-500">
-                  {notifications.length} totale{notifications.length > 1 ? 's' : ''}
-                </span>
-              )}
-            </div>
-            
-            <ul className="max-h-96 overflow-y-auto">
-              {loading ? (
-                <li className="p-4 text-center text-gray-500">
-                  Chargement...
-                </li>
-              ) : notifications.length === 0 ? (
-                <li className="p-4 text-center text-gray-500">
-                  Aucune notification
-                </li>
-              ) : (
-                notifications.map(n => (
-                  <li 
-                    key={n._id} 
-                    className={`p-4 border-b last:border-b-0 border-gray-100 flex flex-col gap-1 transition-colors ${
-                      n.isRead ? 'bg-white hover:bg-gray-50' : 'bg-blue-50 hover:bg-blue-100'
-                    }`}
-                  >
-                    <div className="flex justify-between items-start gap-2">
-                      <span className={`font-semibold text-sm ${
-                        n.type === 'error' ? 'text-red-600' : 
-                        n.type === 'success' ? 'text-green-600' : 
-                        n.type === 'warning' ? 'text-yellow-600' : 
-                        'text-blue-700'
-                      }`}>
-                        {n.title || 'Notification'}
-                      </span>
-                      
-                      {!n.isRead && (
-                        <button 
-                          onClick={() => handleMarkAsRead(n._id)} 
-                          className="text-xs text-blue-600 hover:text-blue-800 hover:underline whitespace-nowrap"
-                        >
-                          Marquer comme lu
-                        </button>
-                      )}
-                    </div>
-                    
-                    <span className="text-sm text-gray-700 break-words">
-                      {n.message}
-                    </span>
-                    
-                    <span className="text-xs text-gray-400">
-                      {n.createdAt ? new Date(n.createdAt).toLocaleString() : 'Date inconnue'}
-                    </span>
-                  </li>
-                ))
-              )}
-            </ul>
-            
-            {notifications.length > 0 && (
-              <div className="p-3 border-t border-gray-200 text-center">
-                <button 
-                  onClick={() => window.location.href = '/account/notifications'} 
-                  className="text-sm text-blue-600 hover:text-blue-800 hover:underline"
-                >
-                  Voir toutes les notifications
-                </button>
-              </div>
+        <div className="absolute right-0 mt-2 w-80 bg-white dark:bg-gray-900 rounded-xl shadow-2xl z-50 border border-gray-200 dark:border-gray-700 overflow-hidden">
+          {/* Header */}
+          <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-700">
+            <span className="font-semibold text-gray-800 dark:text-gray-100">Notifications</span>
+            {unread > 0 && (
+              <button
+                onClick={handleMarkAll}
+                className="text-xs text-blue-600 dark:text-blue-400 hover:underline"
+              >
+                Tout marquer lu
+              </button>
             )}
           </div>
-        </>
+
+          {/* List */}
+          <ul className="divide-y divide-gray-100 dark:divide-gray-700/50 max-h-80 overflow-y-auto">
+            {loading ? (
+              <li className="px-4 py-6 text-center text-sm text-gray-400">Chargement…</li>
+            ) : notifications.length === 0 ? (
+              <li className="px-4 py-6 text-center text-sm text-gray-400">Aucune notification</li>
+            ) : (
+              notifications.map(n => (
+                <li
+                  key={n._id}
+                  className={`px-4 py-3 flex flex-col gap-0.5 transition-colors cursor-default ${
+                    n.isRead
+                      ? 'bg-white dark:bg-transparent hover:bg-gray-50 dark:hover:bg-white/5'
+                      : 'bg-blue-50 dark:bg-blue-900/20 hover:bg-blue-100 dark:hover:bg-blue-900/30'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <span className={`text-sm font-semibold truncate ${TYPE_COLORS[n.type] ?? TYPE_COLORS.info}`}>
+                      {n.title || 'Notification'}
+                    </span>
+                    {!n.isRead && (
+                      <button
+                        onClick={(e) => handleMarkAsRead(n._id, e)}
+                        className="shrink-0 text-[10px] text-blue-500 hover:underline mt-0.5"
+                      >
+                        Lu
+                      </button>
+                    )}
+                  </div>
+                  <p className="text-xs text-gray-600 dark:text-gray-300 leading-snug line-clamp-2">
+                    {n.message}
+                  </p>
+                  <span className="text-[10px] text-gray-400 mt-0.5">
+                    {n.createdAt ? new Date(n.createdAt).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' }) : ''}
+                  </span>
+                </li>
+              ))
+            )}
+          </ul>
+
+          {/* Footer */}
+          <div className="px-4 py-3 border-t border-gray-100 dark:border-gray-700 text-center">
+            <button
+              onClick={handleSeeAll}
+              className="text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline"
+            >
+              Voir toutes les notifications →
+            </button>
+          </div>
+        </div>
       )}
     </div>
   );
