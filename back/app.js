@@ -165,8 +165,13 @@ app.use('/api/webhook',       webhookRoutes);
 app.use('/api/provider-feedback', providerFeedbackRoutes);
 app.use('/api/faq',               faqRoutes);
 
-const activityRoutes = require('./routes/activityRoutes');
+const activityRoutes   = require('./routes/activityRoutes');
 app.use('/api/activity',          activityRoutes);
+
+const forumRoutes      = require('./routes/forumRoutes');
+const forumAdminRoutes = require('./routes/forumAdminRoutes');
+app.use('/api/forum',             forumRoutes);
+app.use('/api/admin/forum',       forumAdminRoutes);
 
 // ─── Fichiers statiques (uploads) — protégés par JWT ─────────────────────────
 // Les fichiers uploadés (reçus, documents) ne doivent pas être accessibles
