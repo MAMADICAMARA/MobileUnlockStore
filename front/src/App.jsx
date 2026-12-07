@@ -57,6 +57,11 @@ import ProviderDashboard from './pages/admin/ProviderDashboard';
 import PaymentProvidersPage from './pages/admin/PaymentProvidersPage';
 import ActivityPage from './pages/client/ActivityPage';
 import NotificationsPage from './pages/client/NotificationsPage';
+import ForumHomePage from './pages/forum/ForumHomePage';
+import ForumCategoryPage from './pages/forum/ForumCategoryPage';
+import ForumThreadPage from './pages/forum/ForumThreadPage';
+import ForumNewThreadPage from './pages/forum/ForumNewThreadPage';
+import AdminForumPage from './pages/admin/AdminForumPage';
 import AdminActivityPage from './pages/admin/AdminActivityPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
 import AdminProfilePage from './pages/admin/AdminProfilePage';
@@ -137,6 +142,11 @@ function App() {
           <Route path="/maintenance" element={<MaintenancePage />} />
           <Route path="/forgot-password" element={<ResetPasswordPage />} />
           <Route path="/verify-code" element={<CodeVerificationPage />} />
+          {/* Forum — public (lecture), auth requise pour poster */}
+          <Route path="/forum" element={<ForumHomePage />} />
+          <Route path="/forum/:slug" element={<ForumCategoryPage />} />
+          <Route path="/forum/:slug/new" element={<ForumNewThreadPage />} />
+          <Route path="/forum/thread/:id" element={<ForumThreadPage />} />
         </Route>
 
         {/* Routes protégées pour l'espace employé */}
@@ -216,6 +226,7 @@ function App() {
           <Route path="payment-transactions" element={<PaymentTransactionsPage />} />
           <Route path="activity" element={<AdminActivityPage />} />
           <Route path="system-logs" element={<AdminSystemLogsPage />} />
+          <Route path="forum" element={<AdminForumPage />} />
           <Route path="notifications" element={<NotificationsPage isAdmin />} />
           <Route path="analytics" element={<AdminAnalyticsPage />} />
           <Route path="profile" element={<AdminProfilePage />} />

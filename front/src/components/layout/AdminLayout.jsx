@@ -33,6 +33,7 @@ import {
   Wallet,
   History,
   Terminal,
+  MessageSquare,
 } from 'lucide-react';
 
 // ─── Hook thème (dark/light) ──────────────────────────────────────────────────
@@ -115,6 +116,7 @@ const AdminLayout = () => {
     { to: "/admin/change-role", icon: UserCog, label: "Gestion des rôles", color: "from-fuchsia-400 to-pink-400" },
     { to: "/admin/employees", icon: Briefcase, label: "Employés", color: "from-blue-400 to-indigo-400" },
     { to: "/admin/system-logs", icon: Terminal, label: "Log Système", color: "from-cyan-400 to-blue-400" },
+    { to: "/admin/forum", icon: MessageSquare, label: "Forum", color: "from-teal-400 to-cyan-400" },
     { to: "/admin/profile", icon: Shield, label: "Mon profil / 2FA", color: "from-emerald-400 to-teal-400" },
   ];
 
