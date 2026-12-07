@@ -17,6 +17,10 @@ import {
   Copy,
   Key,
   RefreshCw,
+  User,
+  Lock,
+  Server,
+  Hash,
 } from 'lucide-react';
 import orderService, { formatOrderStatus } from '../../services/orderService';
 import { useAuth } from '../../hooks/useAuth';
@@ -24,6 +28,125 @@ import { useCurrency } from '../../hooks/useCurrency';
 
 const TERMINAL_STATUSES = new Set(['Terminé', 'Annulé', 'Remboursé', 'Échoué', 'Rejeté']);
 const TERMINAL_PROVIDER  = new Set(['success', 'rejected', 'failed', 'not_placed', 'manual']);
+
+/**
+ * Parse le texte brut du fournisseur en champs structurés.
+ * Formats reconnus :
+ *  - "id✅mdp"           → Rental : identifiant + mot de passe
+ *  - "id|mdp"            → Rental : identifiant | mot de passe
+ *  - "Login: xxx\nPassword: yyy" → paires label: valeur
+ *  - texte simple        → code unique (IMEI, NCK, etc.)
+ */
+const parseProviderReplay = (replay, category) => {
+  if (!replay) return null;
+  const text = String(replay).trim();
+
+  // Séparateur ✅ (Dhru Rental)
+  if (text.includes('✅')) {
+    const parts = text.split('✅').map(s => s.trim()).filter(Boolean);
+    if (parts.length === 2) {
+      return [
+        { label: 'Identifiant', value: parts[0], icon: 'user', secret: false },
+        { label: 'Mot de passe', value: parts[1], icon: 'lock', secret: true },
+      ];
+    }
+  }
+
+  // Séparateur | ou ::: (parfois utilisé par UnlockRapide)
+  if (/^[^|\n]+\|[^|\n]+$/.test(text)) {
+    const parts = text.split('|').map(s => s.trim());
+    if (parts.length === 2) {
+      return [
+        { label: 'Identifiant', value: parts[0], icon: 'user', secret: false },
+        { label: 'Mot de passe', value: parts[1], icon: 'lock', secret: true },
+      ];
+    }
+  }
+
+  // Paires "Label: valeur" sur plusieurs lignes
+  const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+  const pairPattern = /^(.+?)\s*[:=]\s*(.+)$/;
+  const pairs = lines.map(l => l.match(pairPattern)).filter(Boolean);
+  if (pairs.length >= 2 && pairs.length === lines.length) {
+    return pairs.map(m => {
+      const lbl = m[1].trim();
+      const val = m[2].trim();
+      const isPass = /pass|mdp|password|mot.de.passe/i.test(lbl);
+      const isUser = /login|user|id|identif|email/i.test(lbl);
+      return {
+        label: lbl,
+        value: val,
+        icon: isPass ? 'lock' : isUser ? 'user' : 'hash',
+        secret: isPass,
+      };
+    });
+  }
+
+  // Fallback : code unique
+  const isRental = category === 'Rental';
+  return [{ label: isRental ? 'Identifiant de connexion' : 'Code de déverrouillage', value: text, icon: 'key', secret: false }];
+};
+
+const CopyableField = ({ label, value, icon, secret }) => {
+  const [copied, setCopied] = useState(false);
+  const [shown, setShown]   = useState(!secret);
+
+  const copy = () => {
+    navigator.clipboard.writeText(value).catch(() => {});
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const IconEl = icon === 'lock' ? Lock : icon === 'user' ? User : icon === 'key' ? Key : Hash;
+
+  return (
+    <div className="rounded-xl border border-green-200 dark:border-green-700/50 bg-white dark:bg-gray-800/60 overflow-hidden">
+      {/* label */}
+      <div className="flex items-center gap-2 px-4 py-2 bg-green-50 dark:bg-green-900/20 border-b border-green-200 dark:border-green-700/50">
+        <IconEl className="w-3.5 h-3.5 text-green-600 dark:text-green-400 flex-shrink-0" />
+        <span className="text-xs font-semibold text-green-700 dark:text-green-300 uppercase tracking-wide">
+          {label}
+        </span>
+      </div>
+      {/* value row */}
+      <div className="flex items-center gap-3 px-4 py-3">
+        <code
+          className={`flex-1 text-base font-mono font-bold break-all select-all transition-all ${
+            shown
+              ? 'text-gray-900 dark:text-white'
+              : 'blur-sm text-gray-900 dark:text-white select-none cursor-pointer'
+          }`}
+          onClick={() => !shown && setShown(true)}
+          title={!shown ? 'Cliquez pour révéler' : undefined}
+        >
+          {value}
+        </code>
+        <div className="flex items-center gap-1 flex-shrink-0">
+          {secret && (
+            <button
+              onClick={() => setShown(v => !v)}
+              className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 dark:hover:text-gray-200 transition-colors"
+              title={shown ? 'Masquer' : 'Révéler'}
+            >
+              {shown
+                ? <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 4.411m0 0L21 21" /></svg>
+                : <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" /><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" /></svg>
+              }
+            </button>
+          )}
+          <button
+            onClick={copy}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/60 transition-colors text-xs font-semibold"
+            title="Copier"
+          >
+            <Copy className="w-3.5 h-3.5" />
+            {copied ? '✅ Copié' : 'Copier'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 const OrderDetailPage = () => {
   const { orderId } = useParams();
@@ -42,7 +165,6 @@ const OrderDetailPage = () => {
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [copied, setCopied] = useState(false);
-  const [copiedReplay, setCopiedReplay] = useState(false);
 
   // Récupère les détails de la commande au chargement
   useEffect(() => {
@@ -321,67 +443,57 @@ const OrderDetailPage = () => {
         </div>
       )}
 
-      {/* Code de déverrouillage automatique (via fournisseur) */}
-      {order?.providerReplay && (
-        <div className="bg-green-50 dark:bg-green-900/20 rounded-xl shadow-lg p-6 border border-green-300 dark:border-green-700">
-          <h2 className="text-xl font-bold text-green-900 dark:text-green-100 mb-4 flex items-center gap-2">
-            <Key className="w-5 h-5 text-green-600 dark:text-green-400" />
-            Code de déverrouillage
-          </h2>
+      {/* Données de retour du fournisseur */}
+      {order?.providerReplay && (() => {
+        const fields = parseProviderReplay(order.providerReplay, order?.serviceDetails?.category);
+        const isRental = order?.serviceDetails?.category === 'Rental';
+        const title = isRental ? 'Accès à votre service' : 'Résultat du traitement';
+        const subtitle = isRental
+          ? 'Utilisez ces identifiants pour vous connecter à votre service de location.'
+          : 'Code fourni automatiquement par notre partenaire.';
+        return (
+          <div className="bg-green-50 dark:bg-green-900/20 rounded-xl shadow-lg p-6 border border-green-300 dark:border-green-700">
+            <h2 className="text-xl font-bold text-green-900 dark:text-green-100 mb-1 flex items-center gap-2">
+              <Key className="w-5 h-5 text-green-600 dark:text-green-400" />
+              {title}
+            </h2>
+            <p className="text-sm text-green-700 dark:text-green-400 mb-4">{subtitle}</p>
 
-          <div className="bg-white dark:bg-gray-800 rounded-lg p-4 flex items-center justify-between gap-4">
-            <code className="text-lg font-mono font-bold text-green-700 dark:text-green-300 break-all flex-1 select-all">
-              {order.providerReplay}
-            </code>
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(order.providerReplay).catch(() => {});
-                setCopiedReplay(true);
-                setTimeout(() => setCopiedReplay(false), 2500);
-              }}
-              className="flex-shrink-0 p-2 rounded-lg bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-300 hover:bg-green-200 dark:hover:bg-green-900/60 transition-colors"
-              title="Copier le code"
-            >
-              <Copy className="w-5 h-5" />
-            </button>
+            <div className="space-y-3">
+              {fields.map((f, i) => (
+                <CopyableField key={i} {...f} />
+              ))}
+            </div>
           </div>
+        );
+      })()}
 
-          {copiedReplay && (
-            <p className="text-xs text-green-600 dark:text-green-400 mt-2 font-semibold">✅ Code copié !</p>
-          )}
-
-          <p className="text-sm text-green-700 dark:text-green-300 mt-3">
-            ✅ Code fourni automatiquement par notre partenaire de déverrouillage.
-          </p>
-        </div>
-      )}
-
-      {/* Données de livraison (si disponibles) */}
+      {/* Données de livraison manuelles (si disponibles) */}
       {order?.deliveryData && Object.keys(order.deliveryData).length > 0 && (
-        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-lg p-6 border border-green-200 dark:border-green-800 bg-gradient-to-br from-green-50 to-transparent dark:from-green-900/20 dark:to-transparent">
-          <h2 className="text-xl font-bold text-green-900 dark:text-green-100 mb-4 flex items-center gap-2">
+        <div className="bg-green-50 dark:bg-green-900/20 rounded-xl shadow-lg p-6 border border-green-200 dark:border-green-700">
+          <h2 className="text-xl font-bold text-green-900 dark:text-green-100 mb-1 flex items-center gap-2">
             <CheckCircle className="w-5 h-5 text-green-500" />
-            Données de livraison
+            Informations de livraison
           </h2>
+          <p className="text-sm text-green-700 dark:text-green-400 mb-4">
+            Votre commande a été traitée. Voici les informations fournies.
+          </p>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Afficher chaque donnée de livraison */}
-            {Object.entries(order.deliveryData).map(([key, value]) => (
-              <div key={key} className="bg-white dark:bg-gray-700 rounded-lg p-4">
-                <p className="text-sm text-gray-500 dark:text-gray-400 mb-1 uppercase">
-                  {key.replace(/([A-Z])/g, ' $1').trim()}
-                </p>
-                <p className="text-lg font-mono font-bold text-gray-900 dark:text-white break-all">
-                  {String(value)}
-                </p>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-4 p-4 bg-green-100 dark:bg-green-900/30 rounded-lg">
-            <p className="text-sm text-green-700 dark:text-green-300">
-              ✅ Votre commande a été traitée et les informations de livraison ont été fournies.
-            </p>
+          <div className="space-y-3">
+            {Object.entries(order.deliveryData).map(([key, value]) => {
+              const lbl = key.replace(/([A-Z])/g, ' $1').trim();
+              const isPass = /pass|mdp|password|mot.de.passe/i.test(key);
+              const isUser = /login|user|id|identif|email|mail/i.test(key);
+              return (
+                <CopyableField
+                  key={key}
+                  label={lbl}
+                  value={String(value)}
+                  icon={isPass ? 'lock' : isUser ? 'user' : 'hash'}
+                  secret={isPass}
+                />
+              );
+            })}
           </div>
         </div>
       )}
