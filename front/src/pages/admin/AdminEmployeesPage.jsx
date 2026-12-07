@@ -13,7 +13,8 @@ const AdminEmployeesPage = () => {
         const fetchEmployees = async () => {
             try {
                 const response = await adminService.getAllEmployees();
-                setEmployees(response.employees);
+                const payload = response.data;
+                setEmployees(Array.isArray(payload?.employees) ? payload.employees : Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : []);
                 setLoading(false);
             } catch (err) {
                 const errorMessage = err.response?.data?.error || "Erreur lors du chargement des employés";

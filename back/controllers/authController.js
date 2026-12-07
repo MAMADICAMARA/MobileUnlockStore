@@ -8,9 +8,17 @@ const { generateSecret, generateURI, verify } = require('otplib');
 const QRCode  = require('qrcode');
 const { sendWelcome, sendEmailOTP, sendEmailVerification } = require('../utils/sendEmail');
 
-const INACTIVITY_THRESHOLD_MS = 4 * 60 * 60 * 1000; // 4 heures
-const EMAIL_OTP_TTL_MS        = 15 * 60 * 1000;      // 15 minutes
-const EMAIL_VERIFY_TTL_MS     = 15 * 60 * 1000;      // 15 minutes
+const EMAIL_OTP_TTL_MS    = 15 * 60 * 1000;      // 15 minutes
+const EMAIL_VERIFY_TTL_MS = 15 * 60 * 1000;      // 15 minutes
+const ADMIN_INACTIVITY_MS =  8 * 60 * 60 * 1000; // 8h — seuil OTP email admin
+
+// true si lastLoginAt est antérieur à minuit aujourd'hui (heure serveur)
+const isFirstLoginToday = (lastLoginAt) => {
+  if (!lastLoginAt) return true;
+  const midnight = new Date();
+  midnight.setHours(0, 0, 0, 0);
+  return new Date(lastLoginAt) < midnight;
+};
 
 const hashOtp = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
 
@@ -201,94 +209,66 @@ const login = async (req, res) => {
       });
     }
 
-    // ── Email OTP après 4h d'inactivité ──────────────────────────────────────
-    const needsEmailOtp = user.lastLoginAt &&
-      (Date.now() - new Date(user.lastLoginAt).getTime()) > INACTIVITY_THRESHOLD_MS;
-
-    if (needsEmailOtp) {
-      if (!emailOtp) {
-        const otpCode = String(crypto.randomInt(100000, 1000000));
-        await User.findByIdAndUpdate(user._id, {
-          $set: {
-            emailOtpCode:    hashOtp(otpCode),
-            emailOtpExpires: new Date(Date.now() + EMAIL_OTP_TTL_MS),
-          },
-        });
-        await sendEmailOTP({ email: user.email, name: user.name, language: user.language }, otpCode);
-        return res.status(202).json({ emailOtpRequired: true });
-      }
-
-      if (!user.emailOtpCode || !user.emailOtpExpires) {
-        return res.status(400).json({ message: 'Aucun code OTP en attente. Reconnectez-vous.' });
-      }
-      if (new Date(user.emailOtpExpires).getTime() < Date.now()) {
-        return res.status(400).json({ message: 'Code OTP expiré. Reconnectez-vous pour en recevoir un nouveau.' });
-      }
-      if (hashOtp(emailOtp) !== user.emailOtpCode) {
-        return res.status(401).json({ message: 'Code OTP invalide.' });
-      }
-      await User.findByIdAndUpdate(user._id, {
-        $set: { emailOtpCode: null, emailOtpExpires: null },
-      });
-    }
-
     // ── 2ème facteur ─────────────────────────────────────────────────────────
     const isAdmin = user.role === 'admin';
 
-    // Admin : email OTP obligatoire à chaque connexion
-    if (isAdmin) {
-      if (!emailOtp) {
-        const otpCode = String(crypto.randomInt(100000, 1000000));
-        await User.findByIdAndUpdate(user._id, {
-          $set: {
-            emailOtpCode:    hashOtp(otpCode),
-            emailOtpExpires: new Date(Date.now() + EMAIL_OTP_TTL_MS),
-          },
-        });
-        await sendEmailOTP({ email: user.email, name: user.name, language: user.language }, otpCode);
-        return res.status(202).json({ emailOtpRequired: true });
-      }
-
-      if (!user.emailOtpCode || !user.emailOtpExpires) {
-        return res.status(400).json({ message: 'Aucun code en attente. Reconnectez-vous.' });
-      }
-      if (new Date(user.emailOtpExpires).getTime() < Date.now()) {
-        return res.status(400).json({ message: 'Code expiré. Reconnectez-vous pour en recevoir un nouveau.' });
-      }
-      if (hashOtp(String(emailOtp)) !== user.emailOtpCode) {
-        const attempts = (user.failedLoginAttempts || 0) + 1;
-        const update   = { failedLoginAttempts: attempts };
-        if (attempts >= MAX_FAILED_ATTEMPTS) {
-          update.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
-        }
-        await User.findByIdAndUpdate(user._id, { $set: update });
-        if (attempts >= MAX_FAILED_ATTEMPTS) {
-          return res.status(423).json({
-            message: 'Compte administrateur verrouillé. Réessayez dans 15 minutes.',
-          });
-        }
-        const remaining = MAX_FAILED_ATTEMPTS - attempts;
-        return res.status(401).json({
-          message: `Code incorrect. ${remaining} tentative(s) restante(s) avant verrouillage.`,
-        });
-      }
-      await User.findByIdAndUpdate(user._id, {
-        $set: { emailOtpCode: null, emailOtpExpires: null },
-      });
-    }
-
-    // Clients : TOTP si activé (optionnel)
-    if (!isAdmin && user.twoFactorEnabled) {
+    // TOTP activé (admin ou client) → jamais d'email OTP, le code TOTP suffit
+    if (user.twoFactorEnabled) {
       if (!twoFactorCode) {
         return res.status(202).json({ twoFactorRequired: true });
       }
       const { valid } = await verify({
-        token:          twoFactorCode,
+        token:          String(twoFactorCode),
         secret:         user.twoFactorSecret,
         epochTolerance: TOTP_EPOCH_TOLERANCE,
       });
       if (!valid) {
         return res.status(401).json({ message: 'Code 2FA invalide ou expiré.' });
+      }
+    } else {
+      // Pas de TOTP → vérifier si un OTP email est requis
+      // Admin   : OTP si inactif depuis 8h
+      // Client  : OTP à la 1ère connexion du jour seulement (économie d'emails)
+      const needsEmailOtp = isAdmin
+        ? (Date.now() - new Date(user.lastLoginAt || 0).getTime()) > ADMIN_INACTIVITY_MS
+        : isFirstLoginToday(user.lastLoginAt);
+
+      if (needsEmailOtp) {
+        if (!emailOtp) {
+          const otpCode = String(crypto.randomInt(100000, 1000000));
+          await User.findByIdAndUpdate(user._id, {
+            $set: {
+              emailOtpCode:    hashOtp(otpCode),
+              emailOtpExpires: new Date(Date.now() + EMAIL_OTP_TTL_MS),
+            },
+          });
+          await sendEmailOTP({ email: user.email, name: user.name, language: user.language }, otpCode);
+          return res.status(202).json({ emailOtpRequired: true });
+        }
+
+        if (!user.emailOtpCode || !user.emailOtpExpires) {
+          return res.status(400).json({ message: 'Aucun code en attente. Reconnectez-vous.' });
+        }
+        if (new Date(user.emailOtpExpires).getTime() < Date.now()) {
+          return res.status(400).json({ message: 'Code expiré. Reconnectez-vous pour en recevoir un nouveau.' });
+        }
+        if (hashOtp(String(emailOtp)) !== user.emailOtpCode) {
+          if (isAdmin) {
+            const attempts = (user.failedLoginAttempts || 0) + 1;
+            const update   = { failedLoginAttempts: attempts };
+            if (attempts >= MAX_FAILED_ATTEMPTS) {
+              update.lockUntil = new Date(Date.now() + LOCK_DURATION_MS);
+              await User.findByIdAndUpdate(user._id, { $set: update });
+              return res.status(423).json({ message: 'Compte administrateur verrouillé. Réessayez dans 15 minutes.' });
+            }
+            await User.findByIdAndUpdate(user._id, { $set: update });
+            return res.status(401).json({ message: `Code incorrect. ${MAX_FAILED_ATTEMPTS - attempts} tentative(s) restante(s).` });
+          }
+          return res.status(401).json({ message: 'Code OTP invalide.' });
+        }
+        await User.findByIdAndUpdate(user._id, {
+          $set: { emailOtpCode: null, emailOtpExpires: null },
+        });
       }
     }
 

@@ -284,7 +284,7 @@ const AdminLayout = () => {
 
               {/* Notification Bell */}
               <div className="relative">
-                <NotificationBell />
+                <NotificationBell isAdmin />
               </div>
 
               {/* Profil rapide */}

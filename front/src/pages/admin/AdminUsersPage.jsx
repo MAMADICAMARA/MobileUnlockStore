@@ -147,7 +147,7 @@ const AdminUsersPage = () => {
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
                 <tr>
-                  {['Utilisateur', 'Email', 'Rôle', 'Solde', 'Commandes', 'Inscription', 'Actions'].map(h => (
+                  {['Utilisateur', 'Email', 'Rôle', '2FA', 'Solde', 'Commandes', 'Inscription', 'Actions'].map(h => (
                     <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider">{h}</th>
                   ))}
                 </tr>
@@ -179,6 +179,13 @@ const AdminUsersPage = () => {
                       {/* Rôle */}
                       <td className="px-4 py-4">
                         <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-medium ${rc.color}`}>{rc.label}</span>
+                      </td>
+                      {/* 2FA */}
+                      <td className="px-4 py-4">
+                        {user.twoFactorEnabled
+                          ? <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium bg-green-100 text-green-700"><Shield className="w-3 h-3" /> Activé</span>
+                          : <span className="text-gray-400 text-xs">—</span>
+                        }
                       </td>
                       {/* Solde */}
                       <td className="px-4 py-4 text-sm font-medium text-gray-900">{formatCurrency(user.balance)}</td>
@@ -290,6 +297,7 @@ const AdminUsersPage = () => {
                 <InfoCard icon={CreditCard} label="Solde"         value={formatCurrency(selectedUser.balance)} />
                 <InfoCard icon={Calendar} label="Inscription"     value={formatDate(selectedUser.createdAt)} />
                 <InfoCard icon={Shield}   label="Statut"          value={selectedUser.isActive ? '✅ Actif' : '❌ Inactif'} />
+                <InfoCard icon={Shield}   label="Double auth (2FA)" value={selectedUser.twoFactorEnabled ? '🔐 Activé' : '— Désactivé'} />
                 <InfoCard icon={Hash}     label="ID"              value={selectedUser._id} mono />
                 {selectedUser.employeeCode && (
                   <InfoCard icon={User}   label="Code employé"    value={selectedUser.employeeCode} mono />

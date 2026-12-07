@@ -19,7 +19,7 @@ import {
 } from '@heroicons/react/24/outline';
 
 const AdminChangeRolePage = () => {
-  const { logout } = useAuth();
+  useAuth();
   const [error, setError]     = useState('');
   const [success, setSuccess] = useState('');
   const [userData, setUserData] = useState(null);
@@ -48,11 +48,6 @@ const AdminChangeRolePage = () => {
       setUserData(response.user);
       toast.success(msg);
       reset();
-
-      // ✅ Déconnecter l'utilisateur après le changement de rôle
-      setTimeout(() => {
-        logout();
-      }, 2000);
     } catch (err) {
       const errorMessage = err.response?.data?.error || 'Une erreur est survenue';
       setError(errorMessage);

@@ -17,7 +17,8 @@ const AdminLicensesPage = () => {
     const fetchLicenses = async () => {
       try {
         const response = await adminService.getAllLicenses();
-        setLicenses(response.data);
+        const payload = response.data;
+        setLicenses(Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : []);
       } catch (error) {
         setLicenses([]);
       }
