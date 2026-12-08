@@ -5,7 +5,7 @@ import { Eye, EyeOff, Zap, Plus, Trash2, Loader2, CheckCircle2, XCircle, Copy } 
 import adminService from '../../services/adminService';
 import api from '../../services/api';
 
-const TABS = ['Général', 'Clés API', 'Limites & Montants', 'Webhook'];
+const TABS = ['Général', 'Clés API', 'Limites & Montants', 'Frais', 'Webhook'];
 
 // Signification de key1..key4 selon le provider (voir back/services/payment/*.js)
 const KEY_FIELDS = {
@@ -251,8 +251,61 @@ const PaymentProviderConfig = () => {
             </div>
           )}
 
-          {/* Onglet 4 — Webhook */}
+          {/* Onglet 4 — Frais spécifiques */}
           {tab === 3 && (
+            <div className="space-y-4">
+              <p className="text-sm text-gray-500 dark:text-gray-400">
+                Si activés, ces frais remplacent les frais globaux pour ce provider. Désactivés = frais globaux s'appliquent.
+              </p>
+              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <input type="checkbox" checked={provider.fees?.enabled || false} onChange={e => update('fees.enabled', e.target.checked)} />
+                Activer des frais spécifiques à ce provider
+              </label>
+              {provider.fees?.enabled && (
+                <div className="space-y-4 pl-1">
+                  <div>
+                    <p className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">Type de frais</p>
+                    <div className="flex flex-col gap-1.5">
+                      {[['percentage','Pourcentage seulement'],['fixed','Montant fixe seulement'],['both','Les deux combinés']].map(([v,l]) => (
+                        <label key={v} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                          <input type="radio" name="provFeeType" value={v} checked={provider.fees.type === v} onChange={() => update('fees.type', v)} />
+                          {l}
+                        </label>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md">
+                    <F label="Pourcentage (%)">
+                      <input type="number" min={0} step="0.1" value={provider.fees.percentage || 0} onChange={e => update('fees.percentage', Number(e.target.value))} className="input" />
+                    </F>
+                    <F label={`Montant fixe (${provider.limits?.currency || 'FG'})`}>
+                      <input type="number" min={0} value={provider.fees.fixedAmount || 0} onChange={e => update('fees.fixedAmount', Number(e.target.value))} className="input" />
+                    </F>
+                  </div>
+                  <div>
+                    <p className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">Qui supporte les frais</p>
+                    <div className="flex flex-col gap-1.5">
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                        <input type="radio" name="provFeeApplied" checked={provider.fees.appliedTo === 'client'} onChange={() => update('fees.appliedTo', 'client')} />
+                        Le client (frais ajoutés au montant)
+                      </label>
+                      <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                        <input type="radio" name="provFeeApplied" checked={provider.fees.appliedTo === 'admin'} onChange={() => update('fees.appliedTo', 'admin')} />
+                        La plateforme (frais absorbés)
+                      </label>
+                    </div>
+                  </div>
+                  <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                    <input type="checkbox" checked={provider.fees.displayToClient || false} onChange={e => update('fees.displayToClient', e.target.checked)} />
+                    Afficher les frais au client avant paiement
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Onglet 5 — Webhook */}
+          {tab === 4 && (
             <div className="space-y-4">
               <F label="URL Webhook (à copier chez le provider)">
                 <div className="flex gap-2">

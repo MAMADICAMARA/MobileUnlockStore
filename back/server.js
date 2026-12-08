@@ -125,6 +125,6 @@ app.listen(PORT, () => {
   // ─── Providers de paiement connus (pré-créés, inactifs par défaut) ─────────
   const { seedPaymentProviders } = require('./controllers/paymentProviderController');
   seedPaymentProviders()
-    .then(() => console.log('✅ Providers de paiement initialisés (PayDunya, CinetPay, Binance Pay, Stripe)'))
+    .then(() => console.log('✅ Providers de paiement initialisés (PayDunya, CinetPay, Binance Pay, Stripe, GsmPayme)'))
     .catch(err => console.error('❌ Erreur seed providers de paiement:', err.message));
 });

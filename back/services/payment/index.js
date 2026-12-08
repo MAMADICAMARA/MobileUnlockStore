@@ -4,8 +4,9 @@ const paydunya   = require('./paydunya');
 const cinetpay    = require('./cinetpay');
 const binancepay  = require('./binancepay');
 const stripe      = require('./stripe');
+const gsmpayme    = require('./gsmpayme');
 
-const modules = { paydunya, cinetpay, binancepay, stripe };
+const modules = { paydunya, cinetpay, binancepay, stripe, gsmpayme };
 
 const getPaymentService = (slug) => {
   const service = modules[slug];

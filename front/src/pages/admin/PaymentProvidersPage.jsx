@@ -6,18 +6,6 @@ import adminService from '../../services/adminService';
 
 const TYPE_LABELS = { mobile_money: 'Mobile Money', crypto: 'Crypto', card: 'Carte bancaire' };
 
-const formatFG = (n) => new Intl.NumberFormat('fr-FR').format(n || 0);
-
-const calcPreview = (amount, fees) => {
-  if (!fees?.enabled) return { fees: 0, total: amount };
-  let f = 0;
-  if (fees.type === 'percentage' || fees.type === 'both') f += amount * (Number(fees.percentage) / 100);
-  if (fees.type === 'fixed' || fees.type === 'both') f += Number(fees.fixedAmount);
-  f = Math.round(f);
-  const total = fees.appliedTo === 'client' ? amount + f : amount;
-  return { fees: f, total };
-};
-
 const PaymentProvidersPage = () => {
   const [settings, setSettings] = useState(null);
   const [providers, setProviders] = useState([]);
@@ -44,8 +32,6 @@ const PaymentProvidersPage = () => {
 
   useEffect(() => { fetchAll(); }, []);
 
-  const updateFees = (key, value) => setSettings(prev => ({ ...prev, fees: { ...prev.fees, [key]: value } }));
-
   const handleSaveGlobalToggle = async () => {
     setSavingSettings(true);
     setMessage('');
@@ -60,13 +46,15 @@ const PaymentProvidersPage = () => {
     }
   };
 
+  const updateFees = (key, value) => setSettings(prev => ({ ...prev, fees: { ...prev.fees, [key]: value } }));
+
   const handleSaveFees = async () => {
     setSavingFees(true);
     setMessage('');
     try {
       const res = await adminService.updatePaymentSettings({ fees: settings.fees });
       setSettings(res.data.data);
-      setMessage('✅ Frais enregistrés.');
+      setMessage('✅ Frais Contact Admin enregistrés.');
     } catch (err) {
       setMessage(`❌ ${err.message || 'Erreur'}`);
     } finally {
@@ -84,8 +72,6 @@ const PaymentProvidersPage = () => {
   };
 
   if (loading || !settings) return <div className="p-12 text-center text-gray-500">Chargement...</div>;
-
-  const preview = calcPreview(100000, settings.fees);
 
   return (
     <div className="space-y-6">
@@ -119,81 +105,71 @@ const PaymentProvidersPage = () => {
         </button>
       </div>
 
-      {/* ── Frais applicatifs ── */}
+      {/* ── Frais Contact Admin (WhatsApp) ── */}
       <div className="bg-white dark:bg-slate-800 shadow-md rounded-xl border border-gray-100 dark:border-white/10 p-5 space-y-4">
-        <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-800 dark:text-white">
-          <Wallet className="w-5 h-5" /> Frais applicatifs
-        </h2>
+        <div>
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-gray-800 dark:text-white">
+            <Wallet className="w-5 h-5" /> Frais — Contact Admin (WhatsApp)
+          </h2>
+          <p className="text-xs text-gray-400 dark:text-gray-500 mt-1">
+            S'appliquent uniquement au mode "Contact Admin". Chaque provider automatique a ses propres frais dans son onglet <strong>Config → Frais</strong>.
+          </p>
+        </div>
+
         <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-          <input type="checkbox" checked={settings.fees.enabled} onChange={e => updateFees('enabled', e.target.checked)} />
-          Activer les frais applicatifs
+          <input type="checkbox" checked={settings.fees?.enabled || false}
+            onChange={e => updateFees('enabled', e.target.checked)} />
+          Activer les frais pour le mode Contact Admin
         </label>
 
-        {settings.fees.enabled && (
+        {settings.fees?.enabled && (
           <div className="space-y-4 pl-1">
-            <div>
-              <p className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">Type de frais</p>
-              <div className="flex flex-col gap-1.5">
-                {[
-                  ['percentage', 'Pourcentage seulement'],
-                  ['fixed', 'Montant fixe seulement'],
-                  ['both', 'Les deux combinés'],
-                ].map(([value, label]) => (
-                  <label key={value} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-                    <input type="radio" name="feesType" value={value} checked={settings.fees.type === value}
-                      onChange={() => updateFees('type', value)} />
-                    {label}
-                  </label>
-                ))}
-              </div>
+            <div className="flex flex-col gap-1.5">
+              {[['percentage','Pourcentage seulement'],['fixed','Montant fixe seulement'],['both','Les deux combinés']].map(([v,l]) => (
+                <label key={v} className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                  <input type="radio" name="adminFeeType" value={v} checked={settings.fees.type === v}
+                    onChange={() => updateFees('type', v)} />
+                  {l}
+                </label>
+              ))}
             </div>
-
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-md">
               <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">Pourcentage (%)</label>
-                <input type="number" min={0} step="0.1" value={settings.fees.percentage}
+                <input type="number" min={0} step="0.1" value={settings.fees.percentage || 0}
                   onChange={e => updateFees('percentage', Number(e.target.value))}
                   className="w-full px-3 py-2 border border-gray-300 dark:border-white/10 dark:bg-slate-900 dark:text-white rounded-lg text-sm" />
               </div>
               <div>
                 <label className="block text-xs font-medium text-gray-500 mb-1">Montant fixe (FG)</label>
-                <input type="number" min={0} value={settings.fees.fixedAmount}
+                <input type="number" min={0} value={settings.fees.fixedAmount || 0}
                   onChange={e => updateFees('fixedAmount', Number(e.target.value))}
                   className="w-full px-3 py-2 border border-gray-300 dark:border-white/10 dark:bg-slate-900 dark:text-white rounded-lg text-sm" />
               </div>
             </div>
-
-            <div>
-              <p className="text-sm font-medium text-gray-700 dark:text-gray-200 mb-2">Qui supporte les frais</p>
-              <div className="flex flex-col gap-1.5">
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-                  <input type="radio" name="appliedTo" checked={settings.fees.appliedTo === 'client'} onChange={() => updateFees('appliedTo', 'client')} />
-                  Le client (frais ajoutés au montant)
-                </label>
-                <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-                  <input type="radio" name="appliedTo" checked={settings.fees.appliedTo === 'admin'} onChange={() => updateFees('appliedTo', 'admin')} />
-                  La plateforme (frais absorbés)
-                </label>
-              </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <input type="radio" name="adminFeeApplied" checked={settings.fees.appliedTo === 'client'}
+                  onChange={() => updateFees('appliedTo', 'client')} />
+                Le client supporte les frais
+              </label>
+              <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
+                <input type="radio" name="adminFeeApplied" checked={settings.fees.appliedTo === 'admin'}
+                  onChange={() => updateFees('appliedTo', 'admin')} />
+                La plateforme supporte les frais
+              </label>
             </div>
-
             <label className="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200">
-              <input type="checkbox" checked={settings.fees.displayToClient} onChange={e => updateFees('displayToClient', e.target.checked)} />
-              Afficher les frais au client avant paiement
+              <input type="checkbox" checked={settings.fees.displayToClient || false}
+                onChange={e => updateFees('displayToClient', e.target.checked)} />
+              Afficher les frais au client avant envoi WhatsApp
             </label>
-
-            <div className="p-3 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-sm text-blue-800 dark:text-blue-300">
-              <p className="font-medium mb-1">Aperçu pour une recharge de 100 000 FG :</p>
-              <p>Frais : {formatFG(preview.fees)} FG</p>
-              <p>Total débité : {formatFG(preview.total)} FG</p>
-              <p>Solde crédité : {formatFG(100000)} FG</p>
-            </div>
           </div>
         )}
 
         <button onClick={handleSaveFees} disabled={savingFees}
           className="px-5 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition font-medium text-sm disabled:opacity-50">
-          {savingFees ? 'Enregistrement...' : 'Enregistrer les frais'}
+          {savingFees ? 'Enregistrement...' : 'Enregistrer'}
         </button>
       </div>
 
@@ -210,7 +186,7 @@ const PaymentProvidersPage = () => {
             </thead>
             <tbody className="bg-white dark:bg-slate-800 divide-y divide-gray-200 dark:divide-white/10">
               {providers.map(provider => {
-                const configured = provider.apiKeys?.hasKey1 && provider.apiKeys?.hasKey2;
+                const configured = provider.apiKeys?.hasKey1;
                 return (
                   <tr key={provider._id} className="hover:bg-gray-50 dark:hover:bg-white/5 transition">
                     <td className="px-4 py-3 font-medium text-gray-900 dark:text-white">{provider.name}</td>

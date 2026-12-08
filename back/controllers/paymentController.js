@@ -14,16 +14,17 @@ const sanitizeProvider = (provider, isAdmin = false) => {
   const obj = provider.toObject ? provider.toObject() : { ...provider };
   delete obj.apiKeys;
   if (!isAdmin) {
-    // D-2 fix : clients ne voient que les champs nécessaires au paiement
     return {
-      _id:                  obj._id,
-      name:                 obj.name,
-      slug:                 obj.slug,
-      isActive:             obj.isActive,
-      supportedCurrencies:  obj.supportedCurrencies,
-      logo:                 obj.logo,
-      limits:               obj.limits,
-      feePercent:           obj.feePercent,
+      _id:              obj._id,
+      name:             obj.name,
+      slug:             obj.slug,
+      type:             obj.type,
+      isActive:         obj.isActive,
+      supportedMethods: obj.supportedMethods,
+      logoUrl:          obj.logoUrl,
+      limits:           obj.limits,
+      fees:             obj.fees,
+      quickAmounts:     obj.quickAmounts,
     };
   }
   return obj;
@@ -74,23 +75,47 @@ exports.initiatePayment = async (req, res) => {
     }
 
     const { providerId, amount } = req.body;
+
+    // ── Validation stricte ──────────────────────────────────────────────
+    // providerId : doit être un ObjectId MongoDB valide
+    if (!providerId || !/^[a-f\d]{24}$/i.test(String(providerId))) {
+      return res.status(400).json({ success: false, message: 'Provider invalide.' });
+    }
     const parsedAmount = Number(amount);
+    // amount : nombre fini, positif, pas NaN/Infinity, pas de trick JS
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+      return res.status(400).json({ success: false, message: 'Montant invalide.' });
+    }
+    // Pas de valeur absurde (> 1 milliard dans n'importe quelle devise)
+    if (parsedAmount > 1_000_000_000) {
+      return res.status(400).json({ success: false, message: 'Montant trop élevé.' });
+    }
 
     const provider = await PaymentProvider.findById(providerId);
-    if (!provider || !provider.isActive) {
+    // Provider doit exister ET être actif ET avoir ses clés configurées
+    if (!provider || !provider.isActive || !provider.apiKeys?.key1) {
       return res.status(400).json({ success: false, message: 'Ce provider de paiement n\'est pas disponible.' });
     }
-    if (!Number.isFinite(parsedAmount) || parsedAmount < provider.limits.minAmount || parsedAmount > provider.limits.maxAmount) {
+    // Vérification des limites du provider
+    if (parsedAmount < provider.limits.minAmount || parsedAmount > provider.limits.maxAmount) {
       return res.status(400).json({
         success: false,
         message: `Le montant doit être compris entre ${provider.limits.minAmount} et ${provider.limits.maxAmount} ${provider.limits.currency}.`,
       });
     }
+    // Pour les devises entières (GNF/FG), rejeter les décimales
+    const isIntCurrency = provider.limits.currency === 'GNF' || provider.limits.currency === 'FG';
+    if (isIntCurrency && !Number.isInteger(parsedAmount)) {
+      return res.status(400).json({ success: false, message: 'Le montant doit être un entier en GNF.' });
+    }
 
-    const { fees, type, percentage, fixedAmount, totalAmount } = calculateFees(parsedAmount, settings.fees);
+    // Frais du provider en priorité, frais globaux en fallback
+    const activeFeesConfig = provider.fees?.enabled ? provider.fees : settings.fees;
+    const { fees, type, percentage, fixedAmount, totalAmount } = calculateFees(parsedAmount, activeFeesConfig);
     const internalRef = generateInternalRef();
-    const rate = provider.limits.exchangeRateToProviderCurrency || 1;
-    const amountInProviderCurrency = provider.limits.currency === 'GNF' ? null : Math.round((totalAmount / rate) * 100) / 100;
+    // Si le provider accepte une devise autre que GNF, le client saisit
+    // directement dans cette devise (USD pour GsmPayme, etc.) — pas de conversion.
+    const amountInProviderCurrency = provider.limits.currency === 'GNF' ? null : Math.round(totalAmount * 100) / 100;
 
     const transaction = await PaymentTransaction.create({
       userId: req.user._id,

@@ -5,6 +5,12 @@ import { ArrowLeft, Send } from 'lucide-react';
 import forumService from '../../services/forumService';
 import useAuth from '../../hooks/useAuth';
 
+const TYPE_OPTIONS = [
+  { value: 'question',   label: '❓ Question',    desc: 'Posez une question à la communauté' },
+  { value: 'discussion', label: '💬 Discussion',  desc: 'Lancez une discussion ouverte' },
+  { value: 'tutorial',   label: '📖 Tutoriel',    desc: 'Partagez un guide ou astuce' },
+];
+
 const ForumNewThreadPage = () => {
   const { slug }   = useParams();
   const navigate   = useNavigate();
@@ -13,15 +19,14 @@ const ForumNewThreadPage = () => {
   const [category, setCategory] = useState(null);
   const [title, setTitle]       = useState('');
   const [body, setBody]         = useState('');
+  const [type, setType]         = useState('question');
   const [error, setError]       = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  // Redirige si non connecté
   useEffect(() => {
     if (!user) navigate('/login');
   }, [user, navigate]);
 
-  // Charge la catégorie pour récupérer son _id
   useEffect(() => {
     forumService.getCategories()
       .then(res => {
@@ -45,6 +50,7 @@ const ForumNewThreadPage = () => {
       const res = await forumService.createThread({
         title:      title.trim(),
         body:       body.trim(),
+        type,
         categoryId: category._id,
       });
       navigate(`/forum/thread/${res.data.data._id}`);
@@ -57,61 +63,131 @@ const ForumNewThreadPage = () => {
   if (!category) return null;
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-10 space-y-6">
-      {/* Breadcrumb */}
-      <div className="flex items-center gap-2 text-sm text-gray-500 dark:text-gray-400">
-        <Link to="/forum" className="hover:text-blue-600 dark:hover:text-blue-400">Forum</Link>
-        <span>/</span>
-        <Link to={`/forum/${slug}`} className="hover:text-blue-600 dark:hover:text-blue-400">{category.name}</Link>
-        <span>/</span>
-        <span className="text-gray-700 dark:text-gray-200">Nouveau sujet</span>
+    <div style={{ background: '#070b1a', minHeight: '100vh' }}>
+
+      {/* breadcrumb bar */}
+      <div
+        className="border-b"
+        style={{
+          background: 'rgba(255,255,255,0.02)',
+          borderColor: 'rgba(255,255,255,0.08)',
+        }}
+      >
+        <div className="max-w-2xl mx-auto px-4 py-3 flex items-center gap-2 text-xs text-gray-500">
+          <Link to="/forum" className="hover:text-blue-400 transition-colors">Forum</Link>
+          <span>/</span>
+          <Link to={`/forum/${slug}`} className="hover:text-blue-400 transition-colors">{category.name}</Link>
+          <span>/</span>
+          <span className="text-gray-300">Nouveau sujet</span>
+        </div>
       </div>
 
-      <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Nouveau sujet</h1>
+      <div className="max-w-2xl mx-auto px-4 py-8 space-y-6">
+        <h1 className="text-2xl font-bold text-white">Nouveau sujet</h1>
 
-      <form onSubmit={handleSubmit} className="space-y-5 bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl p-6">
-        {/* Titre */}
-        <div className="space-y-1.5">
-          <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">Titre <span className="text-red-500">*</span></label>
-          <input
-            type="text"
-            value={title}
-            onChange={e => setTitle(e.target.value)}
-            maxLength={200}
-            placeholder="Titre de votre sujet..."
-            className="w-full px-3 py-2.5 rounded-lg border border-gray-300 dark:border-white/20 bg-white dark:bg-white/5 text-gray-800 dark:text-gray-200 placeholder-gray-400 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <p className="text-xs text-gray-400 text-right">{title.length}/200</p>
-        </div>
+        <form
+          onSubmit={handleSubmit}
+          className="rounded-xl border p-6 space-y-5"
+          style={{
+            background: 'rgba(255,255,255,0.03)',
+            borderColor: 'rgba(255,255,255,0.08)',
+          }}
+        >
+          {/* Type selector */}
+          <div className="space-y-2">
+            <label className="text-sm font-semibold text-gray-300">
+              Type de sujet
+            </label>
+            <div className="grid grid-cols-3 gap-2">
+              {TYPE_OPTIONS.map(opt => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setType(opt.value)}
+                  className="flex flex-col items-start gap-1 p-3 rounded-lg border text-left transition-all"
+                  style={{
+                    background: type === opt.value ? 'rgba(59,130,246,0.12)' : 'rgba(255,255,255,0.03)',
+                    borderColor: type === opt.value ? 'rgba(59,130,246,0.5)' : 'rgba(255,255,255,0.08)',
+                  }}
+                >
+                  <span className="text-sm font-semibold text-white">{opt.label}</span>
+                  <span className="text-xs text-gray-500 leading-tight hidden sm:block">{opt.desc}</span>
+                </button>
+              ))}
+            </div>
+          </div>
 
-        {/* Contenu */}
-        <div className="space-y-1.5">
-          <label className="text-sm font-semibold text-gray-700 dark:text-gray-300">Contenu <span className="text-red-500">*</span></label>
-          <textarea
-            value={body}
-            onChange={e => setBody(e.target.value)}
-            maxLength={10000}
-            rows={8}
-            placeholder="Décrivez votre question ou sujet en détail..."
-            className="w-full px-3 py-2.5 rounded-lg border border-gray-300 dark:border-white/20 bg-white dark:bg-white/5 text-gray-800 dark:text-gray-200 placeholder-gray-400 text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          <p className="text-xs text-gray-400 text-right">{body.length}/10 000</p>
-        </div>
+          {/* Titre */}
+          <div className="space-y-1.5">
+            <label className="text-sm font-semibold text-gray-300">
+              Titre <span style={{ color: '#f87171' }}>*</span>
+            </label>
+            <input
+              type="text"
+              value={title}
+              onChange={e => setTitle(e.target.value)}
+              maxLength={200}
+              placeholder="Titre de votre sujet..."
+              className="w-full px-3 py-2.5 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+              style={{
+                background: 'rgba(255,255,255,0.05)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                color: '#e5e7eb',
+              }}
+            />
+            <p className="text-xs text-gray-600 text-right">{title.length}/200</p>
+          </div>
 
-        {error && <p className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+          {/* Contenu */}
+          <div className="space-y-1.5">
+            <label className="text-sm font-semibold text-gray-300">
+              Contenu <span style={{ color: '#f87171' }}>*</span>
+            </label>
+            <textarea
+              value={body}
+              onChange={e => setBody(e.target.value)}
+              maxLength={10000}
+              rows={8}
+              placeholder="Décrivez votre question ou sujet en détail..."
+              className="w-full px-3 py-2.5 rounded-lg text-sm resize-none focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+              style={{
+                background: 'rgba(255,255,255,0.05)',
+                border: '1px solid rgba(255,255,255,0.1)',
+                color: '#e5e7eb',
+              }}
+            />
+            <p className="text-xs text-gray-600 text-right">{body.length}/10 000</p>
+          </div>
 
-        <div className="flex items-center justify-between pt-2">
-          <button type="button" onClick={() => navigate(`/forum/${slug}`)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm text-gray-600 dark:text-gray-300 border border-gray-300 dark:border-white/20 rounded-lg hover:bg-gray-50 dark:hover:bg-white/10 transition-colors">
-            <ArrowLeft className="w-4 h-4" /> Annuler
-          </button>
-          <button type="submit" disabled={submitting || !title.trim() || !body.trim()}
-            className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed transition-colors">
-            <Send className="w-4 h-4" />
-            {submitting ? 'Publication…' : 'Publier le sujet'}
-          </button>
-        </div>
-      </form>
+          {error && (
+            <p className="text-sm" style={{ color: '#f87171' }}>{error}</p>
+          )}
+
+          <div className="flex items-center justify-between pt-1">
+            <button
+              type="button"
+              onClick={() => navigate(`/forum/${slug}`)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm rounded-lg border transition-colors"
+              style={{
+                borderColor: 'rgba(255,255,255,0.15)',
+                color: '#d1d5db',
+                background: 'rgba(255,255,255,0.03)',
+              }}
+            >
+              <ArrowLeft className="w-4 h-4" /> Annuler
+            </button>
+            <button
+              type="submit"
+              disabled={submitting || !title.trim() || !body.trim()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold text-white transition-opacity disabled:opacity-50 disabled:cursor-not-allowed hover:opacity-90"
+              style={{ background: 'linear-gradient(135deg,#2563eb,#7c3aed)' }}
+            >
+              <Send className="w-4 h-4" />
+              {submitting ? 'Publication…' : 'Publier le sujet'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 };

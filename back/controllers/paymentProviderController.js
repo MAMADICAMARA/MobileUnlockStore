@@ -16,6 +16,7 @@ const KNOWN_PROVIDERS = [
   { name: 'CinetPay',   slug: 'cinetpay',   type: 'mobile_money', supportedMethods: ['Orange Money', 'MTN', 'Moov', 'Wave'] },
   { name: 'Binance Pay', slug: 'binancepay', type: 'crypto',      supportedMethods: ['USDT', 'BNB', 'BTC'] },
   { name: 'Stripe',     slug: 'stripe',     type: 'card',         supportedMethods: ['Visa', 'Mastercard'] },
+  { name: 'GsmPayme',   slug: 'gsmpayme',   type: 'crypto',       supportedMethods: ['USDT', 'Binance Pay', 'WaafiPay', 'eDahab', 'Telebirr'] },
 ];
 
 const seedPaymentProviders = async () => {
@@ -43,6 +44,7 @@ const sanitizeProvider = (provider) => {
       hasWebhookSecret: Boolean(obj.apiKeys.webhookSecret),
     };
   }
+  // fees est un objet de configuration sans secrets — on l'expose tel quel
   return obj;
 };
 
@@ -104,7 +106,7 @@ exports.testProviderConnection = async (req, res) => {
     if (!provider) return res.status(404).json({ success: false, message: 'Provider non trouvé.' });
 
     const apiKeys = decryptApiKeys(provider);
-    if (!apiKeys.key1 || !apiKeys.key2) {
+    if (!apiKeys.key1) {
       return res.json({ success: false, message: 'Clés API incomplètes.' });
     }
 

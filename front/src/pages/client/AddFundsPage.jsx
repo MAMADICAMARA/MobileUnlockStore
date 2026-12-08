@@ -1,8 +1,8 @@
 // src/pages/client/AddFundsPage.jsx
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useNavigate } from 'react-router-dom';
-import { CreditCard, Banknote, History, MessageCircle, Shield, CheckCircle, Loader2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import { CreditCard, Banknote, MessageCircle, Shield, CheckCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import paymentService from '../../services/paymentService';
 
@@ -13,8 +13,9 @@ const formatFG = (n) => new Intl.NumberFormat('fr-FR').format(n || 0);
 const AddFundsPage = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
-  const navigate = useNavigate();
-  const [amount, setAmount] = useState(MIN_AMOUNT);
+  const [searchParams] = useSearchParams();
+  const missingFromOrder = Number(searchParams.get('missing')) || 0;
+  const [amount, setAmount] = useState(missingFromOrder || MIN_AMOUNT);
   const [selectedMethod, setSelectedMethod] = useState('admin');
   const [submitted, setSubmitted] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -42,13 +43,51 @@ const AddFundsPage = () => {
 
   const selectedProvider = providers.find(p => p._id === selectedMethod);
 
-  const predefinedAmounts = selectedProvider?.quickAmounts?.length ? selectedProvider.quickAmounts : [100000, 200000, 500000, 1000000, 2000000];
   const minAmount = selectedProvider?.limits?.minAmount || MIN_AMOUNT;
+  const amountStep = selectedProvider?.limits?.currency && selectedProvider.limits.currency !== 'GNF' ? 1 : 1000;
+  const amountCurrency = selectedProvider?.limits?.currency || 'FG';
+
+  // Conversion automatique au changement de provider
+  // On stocke {currency, rate} du provider précédent pour toujours avoir le taux
+  const prevStateRef = useRef(undefined);
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    const prevCurrency = prev?.currency || 'FG';
+    const nextCurrency = selectedProvider?.limits?.currency || 'FG';
+    const isFG = c => c === 'FG' || c === 'GNF';
+
+    if (prev !== undefined && prevCurrency !== nextCurrency) {
+      // Le taux est toujours côté devise étrangère
+      const rate = isFG(prevCurrency)
+        ? (selectedProvider?.limits?.exchangeRateToProviderCurrency || 1)  // FG→USD : taux du nouveau
+        : (prev.rate || 1);                                                   // USD→FG : taux de l'ancien
+
+      setAmount(cur => {
+        if (isFG(prevCurrency)) {
+          // FG → devise étrangère : diviser  ex: 100000 / 10000 = 10
+          return Math.round((cur / rate) * 100) / 100;
+        } else {
+          // devise étrangère → FG : multiplier  ex: 10 * 10000 = 100000
+          return Math.round(cur * rate);
+        }
+      });
+    }
+
+    prevStateRef.current = {
+      currency: nextCurrency,
+      rate: selectedProvider?.limits?.exchangeRateToProviderCurrency || 1,
+    };
+  }, [selectedMethod]); // eslint-disable-line
+
+  // Frais spécifiques au provider sélectionné (remplacent les frais globaux si définis)
+  const providerFees = selectedProvider?.fees;
+  const effectiveFees = providerFees?.enabled ? providerFees : settings?.fees;
 
   const paymentMethods = [
-    { id: 'admin', name: 'Contact Admin', description: 'Contactez admin via WhatsApp pour recharger votre compte', icon: MessageCircle },
+    { id: 'admin', slug: 'admin', name: 'Contact Admin', description: 'Contactez admin via WhatsApp pour recharger votre compte', icon: MessageCircle },
     ...providers.map(p => ({
       id: p._id,
+      slug: p.slug,
       name: p.name,
       description: p.supportedMethods?.join(', ') || 'Paiement en ligne automatique',
       icon: p.type === 'card' ? Shield : p.type === 'crypto' ? Banknote : CreditCard,
@@ -56,28 +95,41 @@ const AddFundsPage = () => {
   ];
 
   const feePreview = useMemo(() => {
-    if (!selectedProvider || !settings?.fees?.enabled || !settings.fees.displayToClient) return null;
-    const fees = settings.fees;
+    if (!effectiveFees?.enabled || !effectiveFees.displayToClient) return null;
+    const fees = effectiveFees;
     let f = 0;
     if (fees.type === 'percentage' || fees.type === 'both') f += amount * (fees.percentage / 100);
     if (fees.type === 'fixed' || fees.type === 'both') f += fees.fixedAmount;
-    f = Math.round(f);
+    f = amountCurrency === 'FG' ? Math.round(f) : Math.round(f * 100) / 100;
     const total = fees.appliedTo === 'client' ? amount + f : amount;
     return { fees: f, total };
-  }, [selectedProvider, settings, amount]);
+  }, [effectiveFees, amount, amountCurrency]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setPayError('');
 
-    if (!amount || Number(amount) < minAmount) {
-      alert(`Le montant minimum autorisé est de ${formatFG(minAmount)} FG.`);
-      return;
+    const parsed = Number(amount);
+
+    // Validation stricte frontend
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setPayError('Montant invalide.'); return;
+    }
+    if (parsed < minAmount) {
+      setPayError(`Montant minimum : ${amountCurrency === 'FG' ? formatFG(minAmount) : minAmount} ${amountCurrency}.`); return;
+    }
+    const maxAmount = selectedProvider?.limits?.maxAmount;
+    if (maxAmount && parsed > maxAmount) {
+      setPayError(`Montant maximum : ${amountCurrency === 'FG' ? formatFG(maxAmount) : maxAmount} ${amountCurrency}.`); return;
+    }
+    // Pour les devises entières (FG/GNF), rejeter les décimales
+    if ((amountCurrency === 'FG' || amountCurrency === 'GNF') && !Number.isInteger(parsed)) {
+      setPayError('Le montant doit être un nombre entier en FG.'); return;
     }
 
     if (selectedMethod === 'admin') {
       const msg = encodeURIComponent(
-        `Bonjour Admin, je souhaite ajouter ${formatFG(amount)} FG à mon compte (ID: ${user?._id?.slice(-8)}). Solde actuel: ${formatFG(user?.balance)} FG.`
+        `Bonjour Admin, je souhaite ajouter ${formatFG(parsed)} FG à mon compte (ID: ${user?._id?.slice(-8)}). Solde actuel: ${formatFG(user?.balance)} FG.`
       );
       window.open(`https://wa.me/224612563702?text=${msg}`, '_blank');
       setSubmitted(true);
@@ -85,10 +137,15 @@ const AddFundsPage = () => {
       return;
     }
 
+    // Vérifier que le provider sélectionné est bien dans la liste active
+    if (!selectedProvider) {
+      setPayError('Méthode de paiement invalide.'); return;
+    }
+
     // Provider de paiement automatique sélectionné
     setPaying(true);
     try {
-      const res = await paymentService.initiate({ providerId: selectedMethod, amount: Number(amount) });
+      const res = await paymentService.initiate({ providerId: selectedMethod, amount: parsed });
       window.location.href = res.data.paymentUrl;
     } catch (err) {
       setPayError(err.message || 'Erreur lors de l\'initiation du paiement.');
@@ -177,28 +234,13 @@ const AddFundsPage = () => {
 
             <form onSubmit={handleSubmit} className="space-y-5">
 
-              {/* Montants rapides */}
-              <div>
-                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wide mb-2">
-                  Montants rapides
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {predefinedAmounts.map((value) => (
-                    <button
-                      key={value}
-                      type="button"
-                      onClick={() => setAmount(value)}
-                      className={`py-2.5 px-3 rounded-xl font-semibold text-sm transition-all ${
-                        amount === value
-                          ? 'bg-gradient-to-r from-blue-500 to-purple-600 text-white shadow'
-                          : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200'
-                      }`}
-                    >
-                      {formatFG(value)} FG
-                    </button>
-                  ))}
+              {/* Bandeau montant manquant */}
+              {missingFromOrder > 0 && (
+                <div className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 text-sm text-amber-800 dark:text-amber-300">
+                  <CreditCard className="w-4 h-4 shrink-0" />
+                  <span>Il vous manque <strong>{formatFG(missingFromOrder)} FG</strong> pour finaliser votre commande.</span>
                 </div>
-              </div>
+              )}
 
               {/* Montant personnalisé */}
               <div>
@@ -209,16 +251,22 @@ const AddFundsPage = () => {
                   <input
                     type="number"
                     min={minAmount}
-                    step="1000"
+                    step={amountStep}
                     value={amount}
                     onChange={(e) => setAmount(Number(e.target.value))}
                     className="flex-1 bg-transparent focus:outline-none dark:text-white text-sm"
                     placeholder="Montant"
                   />
-                  <span className="font-bold text-gray-700 dark:text-white text-sm">FG</span>
+                  <span className="font-bold text-gray-700 dark:text-white text-sm">{amountCurrency}</span>
                 </div>
                 <p className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
-                  Montant minimum : {formatFG(minAmount)} FG
+                  Montant minimum : {amountCurrency === 'FG' ? formatFG(minAmount) : minAmount} {amountCurrency}
+                  {selectedProvider?.limits?.currency && selectedProvider.limits.currency !== 'GNF' && selectedProvider.limits.currency !== 'FG' && (
+                    <span className="ml-2 text-blue-500">
+                      ≈ {formatFG(Math.round(amount * (selectedProvider.limits.exchangeRateToProviderCurrency || 1)))} FG
+                      &nbsp;(1 {selectedProvider.limits.currency} = {formatFG(selectedProvider.limits.exchangeRateToProviderCurrency || 1)} FG)
+                    </span>
+                  )}
                 </p>
               </div>
 
@@ -231,6 +279,7 @@ const AddFundsPage = () => {
                   {paymentMethods.map((method) => {
                     const Icon = method.icon;
                     const isSelected = selectedMethod === method.id;
+                    const isGsmPayme = method.slug === 'gsmpayme';
                     return (
                       <label
                         key={method.id}
@@ -240,17 +289,25 @@ const AddFundsPage = () => {
                             : 'border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-700/30'
                         }`}
                       >
-                        <input
-                          type="radio"
-                          name="method"
-                          value={method.id}
-                          checked={isSelected}
-                          onChange={(e) => setSelectedMethod(e.target.value)}
-                          className="w-4 h-4 flex-shrink-0"
-                        />
-                        <Icon className={`w-5 h-5 flex-shrink-0 ${isSelected ? 'text-blue-500' : 'text-gray-400'}`} />
+                        <input type="radio" name="method" value={method.id} checked={isSelected}
+                          onChange={(e) => setSelectedMethod(e.target.value)} className="w-4 h-4 flex-shrink-0" />
+                        {isGsmPayme ? (
+                          <div className="flex items-center gap-1 flex-shrink-0">
+                            <svg width="22" height="22" viewBox="0 0 32 32" xmlns="http://www.w3.org/2000/svg">
+                              <path d="M16 4l3.4 3.4-6.4 6.4-3.4-3.4L16 4zm5.7 5.7l3.4 3.4-12.8 12.8-3.4-3.4 12.8-12.8zm-14.3 4l3.4 3.4-3.4 3.4-3.4-3.4 3.4-3.4zm17.1 0l3.4 3.4-3.4 3.4-3.4-3.4 3.4-3.4zm-8.5 8.6l3.4 3.4-3.4 3.4-3.4-3.4 3.4-3.4z" fill="#F3BA2F"/>
+                            </svg>
+                            <svg width="22" height="22" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+                              <circle cx="12" cy="12" r="12" fill="#26A17B"/>
+                              <path d="M13.4 10.6V9H16.8V7H7.2V9H10.6V10.6C8 10.7 6 11.2 6 11.8s2 1.1 4.6 1.2V18h2.8v-5C16 12.9 18 12.4 18 11.8s-2-1.1-4.6-1.2zM12 12.4c-2.8 0-5-.5-5-1.1s2.2-1.1 5-1.1 5 .5 5 1.1-2.2 1.1-5 1.1z" fill="white"/>
+                            </svg>
+                          </div>
+                        ) : (
+                          <Icon className={`w-5 h-5 flex-shrink-0 ${isSelected ? 'text-blue-500' : 'text-gray-400'}`} />
+                        )}
                         <div className="min-w-0">
-                          <p className="font-medium text-gray-900 dark:text-white text-sm break-words">{method.name}</p>
+                          <p className="font-medium text-gray-900 dark:text-white text-sm break-words">
+                            {isGsmPayme ? 'Binance Pay / USDT' : method.name}
+                          </p>
                           <p className="text-xs text-gray-500 dark:text-gray-400 line-clamp-2 break-words">{method.description}</p>
                         </div>
                       </label>
@@ -263,21 +320,21 @@ const AddFundsPage = () => {
               {feePreview ? (
                 <div className="bg-blue-50 dark:bg-blue-900/20 rounded-xl p-3 space-y-1 shadow-sm text-sm">
                   <div className="flex justify-between text-gray-600 dark:text-gray-300">
-                    <span>Montant souhaité</span><span className="font-medium">{formatFG(amount)} FG</span>
+                    <span>Montant souhaité</span><span className="font-medium">{amountCurrency === 'FG' ? formatFG(amount) : amount} {amountCurrency}</span>
                   </div>
                   <div className="flex justify-between text-gray-600 dark:text-gray-300">
-                    <span>Frais applicatifs</span><span className="font-medium">{formatFG(feePreview.fees)} FG</span>
+                    <span>Frais applicatifs</span><span className="font-medium">{amountCurrency === 'FG' ? formatFG(feePreview.fees) : feePreview.fees} {amountCurrency}</span>
                   </div>
                   <div className="flex justify-between text-blue-700 dark:text-blue-300 font-bold pt-1 border-t border-blue-200 dark:border-blue-800">
-                    <span>Total à payer</span><span>{formatFG(feePreview.total)} FG</span>
+                    <span>Total à payer</span><span>{amountCurrency === 'FG' ? formatFG(feePreview.total) : feePreview.total} {amountCurrency}</span>
                   </div>
                 </div>
               ) : (
                 <div className="bg-blue-50 dark:bg-blue-900/20 rounded-xl p-3 flex items-baseline justify-between min-w-0 shadow-sm">
                   <span className="text-sm text-gray-600 dark:text-gray-300 font-medium">Montant à recharger</span>
                   <span className="flex items-baseline gap-1 text-lg font-black text-blue-600 dark:text-blue-400 min-w-0 break-words">
-                    {formatFG(amount)}
-                    <span className="text-sm font-semibold">FG</span>
+                    {amountCurrency === 'FG' ? formatFG(amount) : amount}
+                    <span className="text-sm font-semibold">{amountCurrency}</span>
                   </span>
                 </div>
               )}
@@ -304,7 +361,7 @@ const AddFundsPage = () => {
                 className="w-full py-3 px-6 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-xl hover:shadow-lg font-bold transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-60"
               >
                 {paying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Banknote className="w-5 h-5" />}
-                {paying ? 'Redirection...' : `Recharger ${formatFG(amount)} FG`}
+                {paying ? 'Redirection...' : `Recharger ${amountCurrency === 'FG' ? formatFG(amount) : amount} ${amountCurrency}`}
               </button>
             </form>
 
@@ -475,7 +532,7 @@ export default AddFundsPage;
 //                           : 'bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 hover:bg-gray-200'
 //                       }`}
 //                     >
-//                       {formatFG(value)} FG
+//                       {amountCurrency === 'FG' ? formatFG(value) : value} {amountCurrency}
 //                     </button>
 //                   ))}
 //                 </div>

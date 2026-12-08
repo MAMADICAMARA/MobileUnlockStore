@@ -42,6 +42,18 @@ const PaymentProviderSchema = new mongoose.Schema({
 
   quickAmounts: { type: [Number], default: [100000, 200000, 500000, 1000000, 2000000] },
 
+  // Frais spécifiques à ce provider — s'ils sont activés, ils remplacent les
+  // frais globaux (PaymentSettings.fees) pour les paiements via ce provider.
+  // Même structure que PaymentSettings.fees.
+  fees: {
+    enabled:         { type: Boolean, default: false },
+    type:            { type: String, enum: ['percentage', 'fixed', 'both'], default: 'percentage' },
+    percentage:      { type: Number, default: 0 },
+    fixedAmount:     { type: Number, default: 0 },
+    appliedTo:       { type: String, enum: ['client', 'admin'], default: 'client' },
+    displayToClient: { type: Boolean, default: true },
+  },
+
   stats: {
     totalTransactions: { type: Number, default: 0 },
     totalAmount:        { type: Number, default: 0 },

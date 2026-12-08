@@ -661,7 +661,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
                 {user?.role !== 'utilisateur-employer' && (
                   <button
                     type="button"
-                    onClick={() => { onClose(); navigate('/client/add-funds'); }}
+                    onClick={() => { onClose(); navigate(`/client/add-funds?missing=${Math.ceil(totalPrice - currentBalance)}`); }}
                     className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-violet-600 text-white text-xs font-bold shadow hover:opacity-90 transition-opacity"
                   >
                     <CreditCard className="w-3.5 h-3.5" />
@@ -765,7 +765,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
                   {error.includes('Solde insuffisant') && user?.role !== 'utilisateur-employer' && (
                     <button
                       type="button"
-                      onClick={() => { onClose(); navigate('/client/add-funds'); }}
+                      onClick={() => { onClose(); navigate(`/client/add-funds?missing=${Math.ceil(totalPrice - currentBalance)}`); }}
                       className="mt-3 w-full py-2 px-4 bg-gradient-to-r from-cyan-500 to-violet-600 hover:opacity-90 text-white rounded-lg text-xs font-semibold transition-opacity flex items-center justify-center gap-2"
                     >
                       <CreditCard className="w-3.5 h-3.5" /> Recharger le compte
