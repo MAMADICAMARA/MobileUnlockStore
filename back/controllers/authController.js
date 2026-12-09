@@ -42,7 +42,8 @@ const generateToken = (id, role) => {
 // ─── REGISTER ─────────────────────────────────────────────────────────────────
 const register = async (req, res) => {
   try {
-    const { name, email, password, country = 'GN', language = 'fr', phone = '' } = req.body;
+    const { name, password, country = 'GN', language = 'fr', phone = '' } = req.body;
+    const email = req.body.email?.toLowerCase().trim();
 
     if (!name || !email || !password) {
       return res.status(400).json({ message: 'Tous les champs sont requis.' });
@@ -161,7 +162,8 @@ const LOCK_DURATION_MS    = 15 * 60 * 1000; // 15 minutes
 // ─── LOGIN ────────────────────────────────────────────────────────────────────
 const login = async (req, res) => {
   try {
-    const { email, password, twoFactorCode, emailOtp } = req.body;
+    const { password, twoFactorCode, emailOtp } = req.body;
+    const email = req.body.email?.toLowerCase().trim();
 
     if (!email || !password) {
       return res.status(400).json({ message: 'Email et mot de passe requis.' });
