@@ -102,7 +102,6 @@ const Service = mongoose.model('Service', ServiceSchema);
 
 module.exports = Service;
 
-// // back/models/Service.js
 // const mongoose = require('mongoose');
 
 // const FieldSchema = new mongoose.Schema({

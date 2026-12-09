@@ -5,22 +5,39 @@
  * Nécessite MONGODB_URI et DEEPL_API_KEY dans .env (ou les variables d'environnement).
  */
 
-require('dotenv').config({ path: require('path').resolve(__dirname, '../../.env') });
+require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
 const ProviderCatalogItem = require('../models/ProviderCatalogItem');
 const { translateCatalogFields } = require('../utils/translateService');
 
-const BATCH_SIZE   = 20;  // items traités en parallèle
-const DELAY_MS     = 500; // pause entre chaque batch (rate-limit DeepL)
+const BATCH_SIZE   = 5;    // items en parallèle (réduit pour éviter rate-limit)
+const DELAY_MS     = 2000; // pause entre chaque batch
+const MAX_RETRIES  = 3;
+const RETRY_DELAY  = 5000; // délai avant retry
 
 async function sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
 }
 
+async function translateWithRetry(item) {
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    try {
+      const result = await translateCatalogFields(item.name, item.info);
+      return result;
+    } catch (err) {
+      if (attempt < MAX_RETRIES && err.message?.includes('Too many requests')) {
+        await sleep(RETRY_DELAY * attempt);
+      } else {
+        throw err;
+      }
+    }
+  }
+}
+
 async function run() {
-  if (!process.env.MONGODB_URI) {
-    console.error('❌  MONGODB_URI absent.');
+  if (!process.env.MONGO_URI) {
+    console.error('❌  MONGO_URI absent.');
     process.exit(1);
   }
   if (!process.env.DEEPL_API_KEY) {
@@ -28,7 +45,7 @@ async function run() {
     process.exit(1);
   }
 
-  await mongoose.connect(process.env.MONGODB_URI);
+  await mongoose.connect(process.env.MONGO_URI);
   console.log('✅  MongoDB connecté.');
 
   // Sélectionne les items sans traduction française (ou avec Map vide)
@@ -50,7 +67,7 @@ async function run() {
 
     await Promise.all(batch.map(async (item) => {
       try {
-        const result = await translateCatalogFields(item.name, item.info);
+        const result = await translateWithRetry(item);
         if (result.translations) {
           await ProviderCatalogItem.findByIdAndUpdate(item._id, {
             $set: { translations: result.translations },
@@ -63,7 +80,7 @@ async function run() {
       }
     }));
 
-    console.log(`  → ${Math.min(i + BATCH_SIZE, items.length)} / ${items.length}`);
+    console.log(`  → ${Math.min(i + BATCH_SIZE, items.length)} / ${items.length} (ok:${done} fail:${failed})`);
     if (i + BATCH_SIZE < items.length) await sleep(DELAY_MS);
   }
 

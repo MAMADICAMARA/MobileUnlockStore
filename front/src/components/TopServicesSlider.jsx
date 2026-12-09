@@ -18,7 +18,7 @@ const categoryConfig = {
 const TopServicesSlider = ({ onServiceClick }) => {
   const navigate = useNavigate();
   const { formatPrice } = useCurrency();
-  const { i18n } = useTranslation();
+  const { t, i18n } = useTranslation();
   const lang = i18n.language?.slice(0, 2) || 'fr';
   const [services, setServices] = useState([]);
   const [loading, setLoading]   = useState(true);
@@ -51,21 +51,21 @@ const TopServicesSlider = ({ onServiceClick }) => {
           <div className="w-8 h-8 bg-gradient-to-br from-cyan-500 to-violet-600 rounded-lg flex items-center justify-center">
             <TrendingUp className="w-4 h-4 text-white" />
           </div>
-          <h2 className="text-base font-bold text-white">Services populaires</h2>
+          <h2 className="text-base font-bold text-white">{t('home.popularTitle')}</h2>
         </div>
 
         <div className="flex items-center gap-2">
           <button
             onClick={() => scroll(-1)}
             className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-all"
-            aria-label="Précédent"
+            aria-label={t('common.previous')}
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
           <button
             onClick={() => scroll(1)}
             className="w-8 h-8 rounded-lg bg-white/5 border border-white/10 flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 transition-all"
-            aria-label="Suivant"
+            aria-label={t('common.next')}
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -73,7 +73,7 @@ const TopServicesSlider = ({ onServiceClick }) => {
             onClick={handleClick}
             className="ml-1 text-sm text-cyan-400 hover:text-cyan-300 font-medium transition-colors whitespace-nowrap"
           >
-            Voir tout →
+            {t('home.seeAll')} →
           </button>
         </div>
       </div>
