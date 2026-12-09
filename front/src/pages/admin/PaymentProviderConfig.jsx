@@ -1,4 +1,4 @@
-// src/pages/admin/PaymentProviderConfig.jsx
+﻿// src/pages/admin/PaymentProviderConfig.jsx
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Eye, EyeOff, Zap, Plus, Trash2, Loader2, CheckCircle2, XCircle, Copy } from 'lucide-react';
@@ -13,6 +13,7 @@ const KEY_FIELDS = {
   cinetpay:   [{ field: 'key1', label: 'API Key' }, { field: 'key2', label: 'Site ID', plain: true }],
   binancepay: [{ field: 'key1', label: 'API Key (Certificate SN)' }, { field: 'key2', label: 'Secret Key' }, { field: 'key3', label: 'Merchant ID', plain: true }],
   stripe:     [{ field: 'key1', label: 'Publishable Key', plain: true }, { field: 'key2', label: 'Secret Key' }],
+  gsmpayme:   [{ field: 'key1', label: 'API Key' }],
 };
 
 const emptyKeys = { key1: '', key2: '', key3: '', key4: '', webhookSecret: '' };
