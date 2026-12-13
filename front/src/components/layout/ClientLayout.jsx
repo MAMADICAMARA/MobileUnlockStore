@@ -4,7 +4,7 @@ import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   Cpu, Smartphone, CreditCard, Layers, ChevronDown,
   ShoppingBag, Key, Ticket, User, LayoutDashboard,
-  Wallet, LogOut, Menu, X, Home, Moon, Sun, Check,
+  Wallet, LogOut, Menu, X, Home, Moon, Sun, Check, Receipt,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import useAuth from '../../hooks/useAuth';
@@ -102,6 +102,7 @@ const ClientLayout = () => {
   const COMPTE_LINKS = [
     { to: '/client/dashboard', icon: LayoutDashboard, label: t('nav.dashboard') },
     { to: '/client/orders',    icon: ShoppingBag,     label: t('nav.myOrders')  },
+    { to: '/client/payments-history', icon: Receipt,  label: t('nav.paymentsHistory') },
     { to: '/client/licenses',  icon: Key,             label: t('nav.licenses')  },
     { to: '/client/tickets',   icon: Ticket,          label: t('nav.myTickets') },
     { to: '/client/profile',   icon: User,            label: t('nav.myProfile') },

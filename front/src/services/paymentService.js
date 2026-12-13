@@ -10,13 +10,6 @@ const paymentService = {
     return api.post('api/payments', data);
   },
 
-  /**
-   * Récupère l'historique des paiements de l'utilisateur
-   */
-  getPayments: () => {
-    return api.get('api/payments/my-payments');
-  },
-
   // ─── Paiement automatique (nouveau système) ────────────────────────────────
   getSettings:  ()               => api.get('/api/payments/settings'),
   getProviders: ()               => api.get('/api/payments/providers'),

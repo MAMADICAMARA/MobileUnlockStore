@@ -35,6 +35,7 @@ import ProfilePage from './pages/client/ProfilePage';
 import TicketsPage from './pages/client/TicketsPage';
 import OrderHistoryPage from './pages/client/OrderHistoryPage'; // Nouvelle page d'historique
 import OrderDetailPage from './pages/client/OrderDetailPage'; // Page de détail de commande
+import PaymentsHistoryPage from './pages/client/PaymentsHistoryPage'; // Historique des paiements
 // Importation des pages de l'espace admin
 import AdminServicesPage from './pages/admin/AdminServicesPage';
 import AdminOrdersPage from './pages/admin/AdminOrdersPage';
@@ -184,6 +185,7 @@ function App() {
           <Route path="orders" element={<OrderHistoryPage />} /> {/* Historique des commandes (nouveau) */}
           <Route path="orders/:orderId" element={<OrderDetailPage />} /> {/* Détail d'une commande */}
           <Route path="orders-history" element={<OrderHistoryPage />} /> {/* Alias pour compatibilité */}
+          <Route path="payments-history" element={<PaymentsHistoryPage />} /> {/* Historique des paiements */}
           <Route path="services/:category" element={<ServiceCategoryPage />} />
           <Route path="licenses" element={<LicensesPage />} />
           <Route path="support" element={<SupportPage />} />
