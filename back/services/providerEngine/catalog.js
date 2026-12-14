@@ -36,16 +36,32 @@ async function syncCatalog(providerId) {
   const seenExternalIds = new Set();
   let skippedCount = 0;
 
+  // Perf fix (timeout) : au lieu d'un findOne + create/update PAR article (motif N+1 →
+  // ~2×N allers-retours séquentiels vers MongoDB → timeout sur les gros catalogues), on lit tous
+  // les articles existants en UNE requête, on calcule les changements en mémoire, puis on écrit en
+  // lot (insertMany + bulkWrite). Le comportement observable (stats, traductions, retrait/réactivation)
+  // reste identique.
+  const existingDocs = await ProviderCatalogItem.find({ providerId }).lean();
+  const existingByExternalId = new Map(existingDocs.map((d) => [d.externalId, d]));
+
+  // Dédoublonnage des insertions par externalId (last-wins) : si le flux fournisseur contient deux
+  // fois le même externalId, l'index unique { providerId, externalId } ferait échouer insertMany.
+  // L'ancien code (create puis findOne) conservait la dernière occurrence : on reproduit ce comportement.
+  const toInsertByExternalId = new Map();
+  const bulkOps = [];                    // mises à jour → bulkWrite (updateOne)
+  const translateUpdates = [];           // { id, externalId, name, info } : articles modifiés dont name/info ont changé
+
   for (const item of items) {
     if (!item.externalId) { skippedCount++; continue; }
     seenExternalIds.add(item.externalId);
     if (item.available) stats.available++; else stats.unavailable++;
 
     const hash = schemaHash(item.raw || item);
-    const existing = await ProviderCatalogItem.findOne({ providerId, externalId: item.externalId }).lean();
+    const existing = existingByExternalId.get(item.externalId);
 
     if (!existing) {
-      const created = await ProviderCatalogItem.create({
+      const queued = toInsertByExternalId.get(item.externalId);
+      const insertDoc = {
         providerId,
         externalId: item.externalId,
         externalUuid: item.externalUuid,
@@ -61,41 +77,77 @@ async function syncCatalog(providerId) {
         deliveryTime: item.deliveryTime,
         info: item.info,
         rawHash: hash,
-        schemaHash: hash,
+        // Parité avec l'ancien code : sur un doublon dans le flux, create(occ1) pose schemaHash,
+        // puis update(occ2) ne touche PAS schemaHash → il reste figé sur la 1re occurrence.
+        schemaHash: queued ? queued.schemaHash : hash,
         removedAt: null,
-      });
-      // T-1 fix : traduire en arrière-plan (ne bloque pas la sync, silencieux en cas d'échec)
-      translateAndSave(created._id, item.name, item.info).catch(err =>
-        console.warn(`[CATALOG] Traduction ignorée (${item.externalId}): ${err.message}`)
-      );
-      stats.added++;
+      };
+      toInsertByExternalId.set(item.externalId, insertDoc);
+      if (!queued) {
+        stats.added++;                   // première occurrence : nouvel article
+      } else if (queued.rawHash !== hash) {
+        stats.updated++;                 // doublon dans le flux : last-wins (comme l'ancien code)
+      } else {
+        stats.unchanged++;
+      }
     } else if (existing.rawHash !== hash) {
-      await ProviderCatalogItem.findByIdAndUpdate(existing._id, {
-        $set: {
-          name: item.name, category: item.category, groupName: item.groupName, serviceType: item.serviceType,
-          price: item.price, currency: item.currency, available: item.available, quantity: item.quantity,
-          fields: item.fields, deliveryTime: item.deliveryTime, info: item.info, rawHash: hash,
-          externalUuid: item.externalUuid || existing.externalUuid,
-          previous: { rawHash: existing.rawHash, updatedAt: existing.updatedAt },
-          removedAt: null,
+      bulkOps.push({
+        updateOne: {
+          filter: { _id: existing._id },
+          update: {
+            $set: {
+              name: item.name, category: item.category, groupName: item.groupName, serviceType: item.serviceType,
+              price: item.price, currency: item.currency, available: item.available, quantity: item.quantity,
+              fields: item.fields, deliveryTime: item.deliveryTime, info: item.info, rawHash: hash,
+              externalUuid: item.externalUuid || existing.externalUuid,
+              previous: { rawHash: existing.rawHash, updatedAt: existing.updatedAt },
+              removedAt: null,
+            },
+          },
         },
       });
       // T-1 fix : re-traduire si name ou info ont changé
       if (item.name !== existing.name || item.info !== existing.info) {
-        translateAndSave(existing._id, item.name, item.info).catch(err =>
-          console.warn(`[CATALOG] Traduction ignorée (${item.externalId}): ${err.message}`)
-        );
+        translateUpdates.push({ id: existing._id, externalId: item.externalId, name: item.name, info: item.info });
       }
       stats.updated++;
+      // reflète l'état mis à jour pour une éventuelle occurrence suivante du même externalId
+      existing.rawHash = hash; existing.name = item.name; existing.info = item.info;
+      existing.available = item.available; existing.removedAt = null;
     } else {
       // Hash identique : resynchroniser removedAt et available depuis l'API même si les données n'ont pas changé
       if (existing.removedAt || existing.available !== item.available) {
-        await ProviderCatalogItem.findByIdAndUpdate(existing._id, {
-          $set: { removedAt: null, available: item.available },
+        bulkOps.push({
+          updateOne: {
+            filter: { _id: existing._id },
+            update: { $set: { removedAt: null, available: item.available } },
+          },
         });
+        existing.removedAt = null; existing.available = item.available;
       }
       stats.unchanged++;
     }
+  }
+
+  // Écritures groupées : une insertion en lot + un bulkWrite, au lieu de 2×N allers-retours séquentiels.
+  if (toInsertByExternalId.size > 0) {
+    const inserted = await ProviderCatalogItem.insertMany([...toInsertByExternalId.values()], { ordered: false });
+    // T-1 fix : traduire en arrière-plan (ne bloque pas la sync, silencieux en cas d'échec)
+    for (const doc of inserted) {
+      translateAndSave(doc._id, doc.name, doc.info).catch(err =>
+        console.warn(`[CATALOG] Traduction ignorée (${doc.externalId}): ${err.message}`)
+      );
+    }
+  }
+  if (bulkOps.length > 0) {
+    // ordered:true → les opérations s'appliquent dans l'ordre du flux (last-wins), comme les
+    // await séquentiels de l'ancien code, si jamais un même externalId existant apparaît deux fois.
+    await ProviderCatalogItem.bulkWrite(bulkOps, { ordered: true });
+  }
+  for (const u of translateUpdates) {
+    translateAndSave(u.id, u.name, u.info).catch(err =>
+      console.warn(`[CATALOG] Traduction ignorée (${u.externalId}): ${err.message}`)
+    );
   }
 
   // Réactiver explicitement tous les produits encore présents dans le catalogue
