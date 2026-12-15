@@ -172,10 +172,15 @@ return res.status(400).json({ error: 'Email et montant sont requis' });
     if (typeof email !== 'string' || !email.includes('@')) {
 return res.status(400).json({ error: 'Email invalide.' });
 }
-const parsedAmount = Number(amount);
-if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+const rawAmount = Number(amount);
+if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
 return res.status(400).json({ error: 'Le montant doit être un nombre positif fini' });
 }
+// Montant monétaire : décimales autorisées, au plus 2 chiffres après la virgule (tolérance 1e-3 : au-dessus du bruit flottant, sous le signal d'une 3e décimale).
+if (Math.abs(Math.round(rawAmount * 100) - rawAmount * 100) > 1e-3) {
+return res.status(400).json({ error: 'Le montant ne peut pas avoir plus de 2 décimales.' });
+}
+const parsedAmount = Math.round(rawAmount * 100) / 100;
 if (parsedAmount > RECHARGE_MAX) {
 return res.status(400).json({ error: `Le montant dépasse le plafond autorisé (${new Intl.NumberFormat('fr-FR').format(RECHARGE_MAX)} FG)` });
 }

@@ -254,7 +254,7 @@
     "errorInvalidAmount": "Invalid amount.",
     "errorMinAmount": "Minimum amount: {{min}} {{currency}}.",
     "errorMaxAmount": "Maximum amount: {{max}} {{currency}}.",
-    "errorIntegerOnly": "Amount must be a whole number in FG.",
+    "errorMaxDecimals": "Amount cannot have more than 2 decimal places.",
     "errorInvalidMethod": "Invalid payment method.",
     "errorInitPayment": "Error initiating payment."
   },

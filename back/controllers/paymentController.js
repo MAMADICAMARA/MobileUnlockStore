@@ -81,11 +81,19 @@ exports.initiatePayment = async (req, res) => {
     if (!providerId || !/^[a-f\d]{24}$/i.test(String(providerId))) {
       return res.status(400).json({ success: false, message: 'Provider invalide.' });
     }
-    const parsedAmount = Number(amount);
+    const rawAmount = Number(amount);
     // amount : nombre fini, positif, pas NaN/Infinity, pas de trick JS
-    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) {
+    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
       return res.status(400).json({ success: false, message: 'Montant invalide.' });
     }
+    // Montant monétaire : les décimales sont autorisées, mais au plus 2 chiffres après la virgule
+    // (précision monétaire standard ; évite d'accumuler des erreurs de virgule flottante sur le solde).
+    // Tolérance 1e-3 : au-dessus du bruit flottant de x*100 sur de grands montants, bien sous 0.1
+    // (le plus petit « signal » d'une 3e décimale), donc aucun faux rejet ni faux accept.
+    if (Math.abs(Math.round(rawAmount * 100) - rawAmount * 100) > 1e-3) {
+      return res.status(400).json({ success: false, message: 'Le montant ne peut pas avoir plus de 2 décimales.' });
+    }
+    const parsedAmount = Math.round(rawAmount * 100) / 100;
     // Pas de valeur absurde (> 1 milliard dans n'importe quelle devise)
     if (parsedAmount > 1_000_000_000) {
       return res.status(400).json({ success: false, message: 'Montant trop élevé.' });
@@ -103,12 +111,6 @@ exports.initiatePayment = async (req, res) => {
         message: `Le montant doit être compris entre ${provider.limits.minAmount} et ${provider.limits.maxAmount} ${provider.limits.currency}.`,
       });
     }
-    // Pour les devises entières (GNF/FG), rejeter les décimales
-    const isIntCurrency = provider.limits.currency === 'GNF' || provider.limits.currency === 'FG';
-    if (isIntCurrency && !Number.isInteger(parsedAmount)) {
-      return res.status(400).json({ success: false, message: 'Le montant doit être un entier en GNF.' });
-    }
-
     // Frais du provider en priorité, frais globaux en fallback
     const activeFeesConfig = provider.fees?.enabled ? provider.fees : settings.fees;
     const { fees, type, percentage, fixedAmount, totalAmount } = calculateFees(parsedAmount, activeFeesConfig);

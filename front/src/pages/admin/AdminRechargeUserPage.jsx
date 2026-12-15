@@ -217,11 +217,17 @@ const AdminRechargeUserPage = () => {
                   type="number"
                   // ✅ inputMode decimal pour le pavé numérique sur mobile
                   inputMode="decimal"
+                  step="any"
                   autoComplete="off"
                   {...register('amount', {
                     required: 'Le montant est requis',
                     min: { value: 1, message: 'Le montant doit être supérieur à 0' },
-                    validate: v => !isNaN(Number(v)) || 'Montant invalide'
+                    validate: v => {
+                      const n = Number(v);
+                      if (isNaN(n)) return 'Montant invalide';
+                      if (Math.abs(Math.round(n * 100) - n * 100) > 1e-3) return 'Le montant ne peut pas avoir plus de 2 décimales.';
+                      return true;
+                    }
                   })}
                   placeholder="Ex: 50000"
                   className={`w-full pl-10 pr-4 py-3 bg-slate-50 dark:bg-slate-700 border rounded-xl text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition-colors ${

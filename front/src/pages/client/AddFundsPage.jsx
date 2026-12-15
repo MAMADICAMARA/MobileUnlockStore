@@ -44,7 +44,8 @@ const AddFundsPage = () => {
   const selectedProvider = providers.find(p => p._id === selectedMethod);
 
   const minAmount = selectedProvider?.limits?.minAmount || MIN_AMOUNT;
-  const amountStep = selectedProvider?.limits?.currency && selectedProvider.limits.currency !== 'GNF' ? 1 : 1000;
+  // Décimales autorisées, aucun pas imposé (plus de restriction aux multiples arrondis).
+  const amountStep = 'any';
   const amountCurrency = selectedProvider?.limits?.currency || 'FG';
 
   // Conversion automatique au changement de provider
@@ -122,8 +123,9 @@ const AddFundsPage = () => {
     if (maxAmount && parsed > maxAmount) {
       setPayError(t('addFunds.errorMaxAmount', { max: amountCurrency === 'FG' ? formatFG(maxAmount) : maxAmount, currency: amountCurrency })); return;
     }
-    if ((amountCurrency === 'FG' || amountCurrency === 'GNF') && !Number.isInteger(parsed)) {
-      setPayError(t('addFunds.errorIntegerOnly')); return;
+    // Décimales autorisées, mais au plus 2 chiffres après la virgule (précision monétaire ; tolérance 1e-3 pour le bruit flottant).
+    if (Math.abs(Math.round(parsed * 100) - parsed * 100) > 1e-3) {
+      setPayError(t('addFunds.errorMaxDecimals')); return;
     }
 
     if (selectedMethod === 'admin') {
