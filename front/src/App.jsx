@@ -62,6 +62,8 @@ import ForumCategoryPage from './pages/forum/ForumCategoryPage';
 import ForumThreadPage from './pages/forum/ForumThreadPage';
 import ForumNewThreadPage from './pages/forum/ForumNewThreadPage';
 import AdminForumPage from './pages/admin/AdminForumPage';
+import TutorialsPage from './pages/TutorialsPage';
+import AdminTutorialsPage from './pages/admin/AdminTutorialsPage';
 import AdminActivityPage from './pages/admin/AdminActivityPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
 import AdminProfilePage from './pages/admin/AdminProfilePage';
@@ -136,6 +138,7 @@ function App() {
           <Route path="/services" element={<ServicesPage />} />
           <Route path="/services/:category" element={<ServiceCategoryPage />} /> {/* Page de catégorie */}
           <Route path="/faq" element={<FAQPage />} />
+          <Route path="/tutorials" element={<TutorialsPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
@@ -209,6 +212,7 @@ function App() {
           <Route path="remote" element={<AdminRemotePage />} />
           <Route path="payments" element={<AdminPaymentsPage />} />
           <Route path="content" element={<AdminContentPage />} />
+          <Route path="tutorials" element={<AdminTutorialsPage />} />
           <Route path="support" element={<AdminSupportPage />} />
           <Route path="admins" element={<AdminAdminsPage />} />
           <Route path="recharge" element={<AdminRechargeUserPage />} />

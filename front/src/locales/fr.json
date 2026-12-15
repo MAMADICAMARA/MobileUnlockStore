@@ -17,6 +17,7 @@
     "serviceServer": "Services Serveur",
     "serviceRental": "Location & Remote",
     "serviceCredit": "Crédits",
+    "tutorials": "Tutoriels",
     "allOrders": "Toutes les commandes",
     "ordersImei": "Commandes IMEI",
     "ordersServer": "Commandes Serveur",
@@ -376,5 +377,13 @@
     "slide2_subtitle": "Déblocage entreprise et institutionnel",
     "slide3_title": "Support 24/7",
     "slide3_subtitle": "Assistance en direct toute l'année"
+  },
+  "tutorials": {
+    "title": "Tutoriels",
+    "subtitle": "Des vidéos pas à pas pour commander, payer et utiliser nos services.",
+    "watch": "Voir le tutoriel",
+    "watchOnYoutube": "Regarder sur YouTube",
+    "empty": "Aucun tutoriel pour le moment. Revenez bientôt !",
+    "error": "Impossible de charger les tutoriels."
   }
 }

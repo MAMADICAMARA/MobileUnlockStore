@@ -34,6 +34,7 @@ import {
   History,
   Terminal,
   MessageSquare,
+  CirclePlay,
 } from 'lucide-react';
 
 // ─── Hook thème (dark/light) ──────────────────────────────────────────────────
@@ -111,6 +112,7 @@ const AdminLayout = () => {
     { to: "/admin/remote", icon: Globe, label: "Remote", color: "from-teal-400 to-cyan-400" },
 
     { to: "/admin/content", icon: FileText, label: "Contenu du site", color: "from-violet-400 to-purple-400" },
+    { to: "/admin/tutorials", icon: CirclePlay, label: "Tutoriels", color: "from-red-400 to-orange-400" },
     { to: "/admin/support", icon: Headphones, label: "Support", color: "from-red-400 to-pink-400" },
     
     { to: "/admin/change-role", icon: UserCog, label: "Gestion des rôles", color: "from-fuchsia-400 to-pink-400" },

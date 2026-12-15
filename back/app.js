@@ -173,6 +173,11 @@ const forumAdminRoutes = require('./routes/forumAdminRoutes');
 app.use('/api/forum',             forumRoutes);
 app.use('/api/admin/forum',       forumAdminRoutes);
 
+const tutorialRoutes      = require('./routes/tutorialRoutes');
+const tutorialAdminRoutes = require('./routes/tutorialAdminRoutes');
+app.use('/api/tutorials',         tutorialRoutes);
+app.use('/api/admin/tutorials',   tutorialAdminRoutes);
+
 // ─── Fichiers statiques (uploads) — protégés par JWT ─────────────────────────
 // Les fichiers uploadés (reçus, documents) ne doivent pas être accessibles
 // publiquement — on exige un token valide avant de servir le fichier.

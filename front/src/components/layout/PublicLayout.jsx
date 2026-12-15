@@ -1,8 +1,11 @@
 import { Outlet, useLocation } from 'react-router-dom';
 
+// Pages avec leur propre Header : il lui faut toute la largeur, sinon le menu passe sous les boutons de droite.
+const FULL_WIDTH_PAGES = ['/', '/services', '/faq', '/tutorials', '/contact'];
+
 const PublicLayout = () => {
   const { pathname } = useLocation();
-  const isFullWidth = pathname === '/' || pathname === '/services' || pathname.startsWith('/services/');
+  const isFullWidth = FULL_WIDTH_PAGES.includes(pathname) || pathname.startsWith('/services/');
 
   return (
     <div className="min-h-screen bg-gray-50 text-slate-900 dark:bg-slate-900 dark:text-white">

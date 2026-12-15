@@ -17,6 +17,7 @@
     "serviceServer": "Server Services",
     "serviceRental": "Rental & Remote",
     "serviceCredit": "Credits",
+    "tutorials": "Tutorials",
     "allOrders": "All orders",
     "ordersImei": "IMEI Orders",
     "ordersServer": "Server Orders",
@@ -376,5 +377,13 @@
     "slide2_subtitle": "Enterprise and institutional unlock",
     "slide3_title": "24/7 Support",
     "slide3_subtitle": "Live assistance all year round"
+  },
+  "tutorials": {
+    "title": "Tutorials",
+    "subtitle": "Step-by-step videos to order, pay and use our services.",
+    "watch": "Watch tutorial",
+    "watchOnYoutube": "Watch on YouTube",
+    "empty": "No tutorials yet. Check back soon!",
+    "error": "Unable to load the tutorials."
   }
 }

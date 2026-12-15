@@ -20,6 +20,7 @@ import {
   ShoppingBag,
   Ticket,
   Home,
+  CirclePlay,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import useAuth from '../hooks/useAuth';
@@ -249,8 +250,10 @@ const Header = () => {
           </span>
         </Link>
 
-        {/* ---------- Navigation desktop : catégories ---------- */}
-        <nav className="hidden min-w-0 items-center gap-1 lg:flex" aria-label="Catégories de services">
+        {/* ---------- Navigation desktop : catégories ----------
+            À partir de 1280 px (en dessous : hamburger), et sans icônes jusqu'à 1399 px :
+            sinon les derniers onglets passent sous les boutons de droite. */}
+        <nav className="hidden min-w-0 items-center gap-1 max-[1399px]:[&_svg]:hidden xl:flex" aria-label="Catégories de services">
           {/* Accueil */}
           <Link
             to="/"
@@ -274,10 +277,19 @@ const Header = () => {
               </Link>
             ))}
 
+          {/* Tutoriels */}
+          <Link
+            to="/tutorials"
+            className={`${pillBase} ${location.pathname === '/tutorials' ? pillActive : pillIdle}`}
+          >
+            <CirclePlay className="h-4 w-4 flex-shrink-0 text-cyan-500 dark:text-cyan-400" />
+            <span className="hidden lg:inline">{t('nav.tutorials')}</span>
+          </Link>
+
         </nav>
 
         {/* ---------- Actions desktop (droite) ---------- */}
-        <div className="hidden items-center gap-2 lg:flex">
+        <div className="hidden items-center gap-2 xl:flex">
           {/* Langue */}
           <div className="relative">
             <button
@@ -399,7 +411,7 @@ const Header = () => {
         </div>
 
         {/* ---------- Hamburger mobile / tablette ---------- */}
-        <div className="flex items-center gap-2 lg:hidden">
+        <div className="flex items-center gap-2 xl:hidden">
           {isAuthenticated && <NotificationBell />}
           <button
             type="button"
@@ -424,7 +436,7 @@ const Header = () => {
 
       {/* ---------- Menu mobile en overlay ---------- */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-[60] flex justify-end bg-black/50 backdrop-blur-sm lg:hidden">
+        <div className="fixed inset-0 z-[60] flex justify-end bg-black/50 backdrop-blur-sm xl:hidden">
           <div className="flex-1" onClick={() => setMobileOpen(false)} />
           <nav
             className="relative flex h-full w-72 max-w-[85vw] flex-col overflow-y-auto border-l border-white/10 bg-slate-950 shadow-2xl shadow-black/60"
@@ -505,6 +517,18 @@ const Header = () => {
                     ))}
                   </div>
                 )}
+
+                {/* Tutoriels */}
+                <div className="px-4 pb-1">
+                  <Link
+                    to="/tutorials"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    <CirclePlay className="h-4 w-4 text-cyan-500" />
+                    {t('nav.tutorials')}
+                  </Link>
+                </div>
 
                 <div className="mx-4 my-2 h-px bg-white/10" />
 
@@ -648,6 +672,18 @@ const Header = () => {
                     ))}
                   </div>
                 )}
+
+                {/* Tutoriels */}
+                <div className="px-4 pb-1">
+                  <Link
+                    to="/tutorials"
+                    onClick={() => setMobileOpen(false)}
+                    className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                  >
+                    <CirclePlay className="h-4 w-4 text-cyan-500" />
+                    {t('nav.tutorials')}
+                  </Link>
+                </div>
 
                 <div className="mx-4 my-2 h-px bg-white/10" />
 
