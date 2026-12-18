@@ -13,6 +13,24 @@ front/.env.production
 # Rapports de failles — décrivent des failles exploitables, ne jamais publier (dépôt public)
 FAILLES_A_TRAITER.txt
 
+# Documents internes (rapports, cahiers des charges, captures) — gardés hors du dépôt public
+/AUDIT_RAPPORT.txt
+/RAPPORT_AUDIT_PROJET.txt
+/SOLUTIONS_TECHNIQUES.txt
+/SOLUTIONS_ADAPTATION_DEUX_APIS.txt
+/CAHIER_DES_CHARGES_MIGRATION_POSTGRESQL.*
+/RAPPORT_COMPATIBILITE_DHRU_FUSION_PRO.*
+/RAPPORT_INTEGRATION_UNLOCKRAPIDE.*
+/CONCEPTION_UI_UX_CONFIG_APIS.txt
+/GUIDE_TEST_INTEGRATION.txt
+/PLAN_DEVELOPEMENT_PRIORISE.txt
+/scenario-test-fournisseur.text
+/stack.pdf
+/documentations/unlockrapid/unlockrapid.txt
+/images design/commande bien reçu.png
+/images design/commande terminé avec succes.png
+/images design/solde credité.png
+
 # Logs
 logs
 *.log
