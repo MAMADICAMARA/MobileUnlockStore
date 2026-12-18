@@ -5,6 +5,7 @@ import {
   CreditCard, Shield, Settings,
 } from 'lucide-react';
 import { getSystemLogs, getProviderLogs, getAllActivity } from '../../services/activityService';
+import DeviceIp from '../../components/admin/DeviceIp';
 
 // ─── Constantes ──────────────────────────────────────────────────────────────
 
@@ -50,6 +51,8 @@ const STATUS_STYLES = {
   failure: { cls: 'bg-red-500/10 text-red-400 border-red-500/20',       label: 'Erreur', Icon: XCircle },
   info:    { cls: 'bg-blue-500/10 text-blue-400 border-blue-500/20',    label: 'Info',   Icon: Info },
 };
+
+const IP_COLUMN = "IP de l'appareil"; // sur téléphone, affichée sous la première colonne : visible sans défiler
 
 const httpColor = (s) => {
   if (!s) return 'text-slate-500';
@@ -172,12 +175,12 @@ const SystemEventsTab = () => {
       )}
 
       {/* Table */}
-      <div className="bg-white/5 border border-white/10 rounded-xl overflow-hidden">
+      <div className="bg-white/5 border border-white/10 rounded-xl overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-white/10">
-              {['Action', 'Statut', 'IP / Détails', 'Date'].map(h => (
-                <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">{h}</th>
+              {['Action', IP_COLUMN, 'Statut', 'Date'].map(h => (
+                <th key={h} className={`${h === IP_COLUMN ? 'hidden sm:table-cell ' : ''}px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider`}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -203,13 +206,14 @@ const SystemEventsTab = () => {
                       <span className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-xs font-medium ${meta.bg} ${meta.color}`}>
                         <Icon className="h-3 w-3" />{meta.label}
                       </span>
+                      <DeviceIp log={log} className="mt-2 sm:hidden" />
                     </td>
+                    <td className="hidden px-4 py-3 sm:table-cell"><DeviceIp log={log} /></td>
                     <td className="px-4 py-3">
                       <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-medium border ${st.cls}`}>
                         <StIcon className="h-3 w-3" />{st.label}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-500 font-mono">{log.ip || log.details?.url || '—'}</td>
                     <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">{fmt(log.createdAt)}</td>
                   </tr>
                   {isExp && log.details && Object.keys(log.details).length > 0 && (
@@ -468,8 +472,8 @@ const AllActivitiesTab = () => {
         <table className="w-full text-sm min-w-[700px]">
           <thead>
             <tr className="border-b border-white/10">
-              {['Utilisateur', 'Action', 'Catégorie', 'Statut', 'IP', 'Date'].map(h => (
-                <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">{h}</th>
+              {['Utilisateur', IP_COLUMN, 'Action', 'Catégorie', 'Statut', 'Date'].map(h => (
+                <th key={h} className={`${h === IP_COLUMN ? 'hidden sm:table-cell ' : ''}px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider`}>{h}</th>
               ))}
             </tr>
           </thead>
@@ -495,7 +499,9 @@ const AllActivitiesTab = () => {
                     <td className="px-4 py-3">
                       <p className="text-white text-sm font-medium truncate max-w-[140px]">{log.userName || '—'}</p>
                       <p className="text-xs text-slate-500 truncate max-w-[140px]">{log.userEmail || ''}</p>
+                      <DeviceIp log={log} className="mt-2 sm:hidden" />
                     </td>
+                    <td className="hidden px-4 py-3 sm:table-cell"><DeviceIp log={log} /></td>
                     <td className="px-4 py-3">
                       <span className={`text-xs font-medium font-mono ${actionMeta ? actionMeta.color : 'text-slate-300'}`}>
                         {actionMeta ? actionMeta.label : log.action}
@@ -511,7 +517,6 @@ const AllActivitiesTab = () => {
                         <StIcon className="h-3 w-3" />{st.label}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-500 font-mono">{log.ip || '—'}</td>
                     <td className="px-4 py-3 text-xs text-slate-400 whitespace-nowrap">{fmt(log.createdAt)}</td>
                   </tr>
                   {isExp && log.details && Object.keys(log.details).length > 0 && (

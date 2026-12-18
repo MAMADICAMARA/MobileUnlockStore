@@ -1,13 +1,14 @@
 'use strict';
 /**
  * One-shot migration : normalise tous les emails utilisateurs en minuscules.
- * Lance avec : node back/scripts/normalizeEmailsToLowercase.js
+ * Lance avec : node back/scripts/normalizeEmailsToLowercase.js --confirmer
  * Necessite MONGO_URI dans back/.env
  */
 
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 
 async function run() {
   if (!process.env.MONGO_URI) {
@@ -15,7 +16,7 @@ async function run() {
     process.exit(1);
   }
 
-  await mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅  MongoDB connecté.');
 
   const db = mongoose.connection.db;

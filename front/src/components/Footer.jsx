@@ -2,6 +2,7 @@
 import { Link } from 'react-router-dom';
 import { Cpu, Mail, MessageCircle, Shield, Zap, Globe } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+import { SUPPORT_EMAIL, SUPPORT_MESSAGE, whatsappUrl } from '../config/contact';
 
 const Footer = () => {
   const { t } = useTranslation();
@@ -79,13 +80,13 @@ const Footer = () => {
             <h4 className="mb-4 text-sm font-semibold text-white uppercase tracking-wider">{t('footer.contact')}</h4>
             <ul className="space-y-3">
               <li>
-                <a href="mailto:support@mobileunlockstore.com" className="flex items-center gap-2 text-sm text-slate-400 hover:text-cyan-400 transition-colors">
+                <a href={`mailto:${SUPPORT_EMAIL}`} className="flex items-center gap-2 text-sm text-slate-400 hover:text-cyan-400 transition-colors">
                   <Mail className="h-4 w-4 text-cyan-500 shrink-0" />
-                  gsmfacileinfo@gmail.com
+                  <span>gsmfacileinfo@<wbr />gmail.com</span>
                 </a>
               </li>
               <li>
-                <a href="#" className="flex items-center gap-2 text-sm text-slate-400 hover:text-cyan-400 transition-colors">
+                <a href={whatsappUrl(SUPPORT_MESSAGE)} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 text-sm text-slate-400 hover:text-cyan-400 transition-colors">
                   <MessageCircle className="h-4 w-4 text-cyan-500 shrink-0" />
                   {t('footer.whatsappSupport')}
                 </a>
@@ -112,17 +113,7 @@ const Footer = () => {
           <p className="text-xs text-slate-500">
             &copy; {year} GSMFacile. {t('footer.allRights')}
           </p>
-          <div className="flex items-center gap-6">
-            <a href="/mentions-legales" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">
-              {t('footer.legal')}
-            </a>
-            <a href="/cgu" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">
-              {t('footer.terms')}
-            </a>
-            <a href="/confidentialite" className="text-xs text-slate-500 hover:text-slate-300 transition-colors">
-              {t('footer.privacy')}
-            </a>
-          </div>
+          {/* Mentions légales, CGU et confidentialité : à remettre ici quand les textes existeront. */}
         </div>
       </div>
     </footer>

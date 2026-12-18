@@ -17,7 +17,7 @@ const AdminEmployeesPage = () => {
                 setEmployees(Array.isArray(payload?.employees) ? payload.employees : Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : []);
                 setLoading(false);
             } catch (err) {
-                const errorMessage = err.response?.data?.error || "Erreur lors du chargement des employés";
+                const errorMessage = err.message;
                 setError(errorMessage);
                 toast.error(errorMessage);
                 setLoading(false);

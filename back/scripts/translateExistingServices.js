@@ -3,17 +3,17 @@
  * qui n'ont pas encore de translations.en.name.
  *
  * Usage :
- *   node back/scripts/translateExistingServices.js
+ *   node back/scripts/translateExistingServices.js --confirmer
  *
  * Prérequis : DEEPL_API_KEY renseigné dans back/.env
  */
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const Service  = require('../models/Service');
 const { translateServiceFields } = require('../utils/translateService');
 // Note: utilise DeepLClient (deepl-node v2)
 
-const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI;
 
 (async () => {
   if (!process.env.DEEPL_API_KEY) {
@@ -21,7 +21,7 @@ const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI;
     process.exit(1);
   }
 
-  await mongoose.connect(MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅  MongoDB connecté');
 
   const services = await Service.find({

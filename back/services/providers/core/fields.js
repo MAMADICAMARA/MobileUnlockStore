@@ -57,17 +57,20 @@ const TYPE_ALIASES = Object.freeze({
   imei: 'imei',
 });
 
-const QUANTITY_KEYS = new Set(['quantity', 'qty', 'qnt']);
+const QUANTITY_KEYS = new Set(['quantity', 'qty', 'qnt', 'quantite', 'credit', 'credits']);
 const MAX_VALUE_LENGTH = 2000;
 const MAX_REGEX_LENGTH = 300;
+const MAX_REGEX_INPUT = 500; // au-delà, une règle mal écrite pourrait bloquer le serveur (ReDoS)
 
 /** Normalise un nom de champ : casse, accents, espaces et ponctuation ignorés. */
 function normalizeKey(value) {
-  return String(value ?? '')
+  const text = String(value ?? '');
+  const key = text
     .normalize('NFD')
     .replace(/[̀-ͯ]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
+  return key || text.trim().toLowerCase(); // nom sans aucune lettre latine (ex. « 序列号 ») : comparé tel quel
 }
 
 function toBool(value) {
@@ -127,6 +130,7 @@ function isQuantityField(def) {
 
 function safeRegexTest(source, value) {
   if (!source) return true;
+  if (value.length > MAX_REGEX_INPUT) return false;
   let pattern = source;
   let flags = '';
   const literal = /^\/(.+)\/([gimsuy]*)$/.exec(source);
@@ -141,12 +145,12 @@ function safeRegexTest(source, value) {
   }
 }
 
-/** Valeurs saisies par le client, sous forme d'objet simple, sans clé dangereuse ni quantité. */
+/** Valeurs saisies par le client, sous forme d'objet simple, sans quantité. */
 function sanitizeUserData(userData) {
   const source = userData instanceof Map ? Object.fromEntries(userData) : (userData || {});
-  const clean = {};
+  const clean = Object.create(null); // sans prototype : une clé « __proto__ » reste une donnée comme une autre
   for (const [key, value] of Object.entries(source)) {
-    if (typeof key !== 'string' || !key || key.startsWith('$') || key.includes('.')) continue;
+    if (!normalizeKey(key)) continue;
     if (QUANTITY_KEYS.has(normalizeKey(key))) continue; // la quantité est imposée par le serveur
     if (value === null || value === undefined) continue;
     if (typeof value === 'object') continue; // les champs fournisseur sont des valeurs simples
@@ -167,12 +171,14 @@ function sanitizeUserData(userData) {
  *
  * @param {Object} params
  * @param {FieldDef[]} [params.schema] champs déclarés par le fournisseur pour ce produit (catalogue)
+ * @param {boolean} [params.schemaKnown] true : le produit est au catalogue, même s'il ne demande aucun champ
  * @param {{siteField:string, providerField:string, required?:boolean, defaultValue?:string}[]} [params.fieldMapping]
  * @param {Object|Map} [params.userData] champs saisis par le client (Order.userSubmittedData)
  * @param {number} [params.quantity=1] quantité calculée par le serveur (Order.quantity)
- * @returns {{fields:Object, missing:string[], invalid:{name:string, reason:string}[], quantityField:(string|null)}}
+ * @returns {{fields:Object, missing:string[], invalid:{name:string, reason:string}[], quantityField:(string|null), unmapped:string[]}}
+ *   unmapped : champs du client qu'aucune correspondance ne couvre (catalogue inconnu seulement)
  */
-function buildProviderFields({ schema = [], fieldMapping = [], userData = {}, quantity = 1 } = {}) {
+function buildProviderFields({ schema = [], schemaKnown = false, fieldMapping = [], userData = {}, quantity = 1 } = {}) {
   const values = sanitizeUserData(userData);
   const valuesByKey = new Map(Object.entries(values).map(([k, v]) => [normalizeKey(k), v]));
   const mappingByProviderKey = new Map();
@@ -194,7 +200,9 @@ function buildProviderFields({ schema = [], fieldMapping = [], userData = {}, qu
   const defs = (schema || []).map((d) => (d && d.name !== undefined && d.type !== undefined ? d : normalizeFieldDef(d)));
 
   // Sans schéma connu (catalogue non synchronisé) : seul le mapping explicite de l'admin est utilisé.
-  if (defs.length === 0) {
+  if (defs.length === 0 && !schemaKnown) {
+    const covered = new Set((fieldMapping || []).map((m) => normalizeKey(m && m.siteField)));
+    const unmapped = Object.keys(values).filter((key) => !covered.has(normalizeKey(key)));
     for (const m of fieldMapping || []) {
       if (!m || !m.providerField || !m.siteField) continue;
       if (QUANTITY_KEYS.has(normalizeKey(m.siteField))) {
@@ -207,7 +215,7 @@ function buildProviderFields({ schema = [], fieldMapping = [], userData = {}, qu
       else if (m.defaultValue) fields[m.providerField] = String(m.defaultValue);
       else if (m.required) missing.push(m.providerField);
     }
-    return { fields, missing, invalid, quantityField };
+    return { fields, missing, invalid, quantityField, unmapped };
   }
 
   for (const def of defs) {
@@ -257,17 +265,18 @@ function buildProviderFields({ schema = [], fieldMapping = [], userData = {}, qu
       continue;
     }
     if (!safeRegexTest(def.regex, text)) {
-      invalid.push({ name: def.name, reason: 'format refusé par la règle du fournisseur' });
+      invalid.push({ name: def.name, reason: 'format invalide' });
       continue;
     }
     fields[def.name] = text;
   }
 
-  return { fields, missing, invalid, quantityField };
+  return { fields, missing, invalid, quantityField, unmapped: [] };
 }
 
 module.exports = {
   FIELD_TYPES,
+  QUANTITY_KEYS,
   normalizeKey,
   normalizeFieldDef,
   isQuantityField,

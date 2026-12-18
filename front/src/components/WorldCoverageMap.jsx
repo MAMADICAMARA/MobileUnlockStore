@@ -48,11 +48,11 @@ const WorldCoverageMap = () => {
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1">
             <span style={{ fontSize: 15, fontWeight: 700, color: '#fff' }}>50+</span>
-            <span style={{ fontSize: 11, color: '#64748b' }}>pays</span>
+            <span style={{ fontSize: 11, color: '#cbd5e1' }}>pays</span>
           </span>
           <span className="flex items-center gap-1">
             <span style={{ fontSize: 15, fontWeight: 700, color: '#fff' }}>12k+</span>
-            <span style={{ fontSize: 11, color: '#64748b' }}>clients</span>
+            <span style={{ fontSize: 11, color: '#cbd5e1' }}>clients</span>
           </span>
         </div>
       </div>

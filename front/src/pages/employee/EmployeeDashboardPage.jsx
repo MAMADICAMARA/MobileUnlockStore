@@ -1,87 +1,42 @@
 // src/pages/employee/EmployeeDashboardPage.jsx
-import { useState, useEffect } from 'react';
-import useAuth from '../../hooks/useAuth';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { useAuth } from '../../context/AuthContext';
 import orderService from '../../services/orderService';
 
-/**
- * Page du tableau de bord de l'espace employé.
- * Affiche un résumé des activités de l'employé.
- */
 const EmployeeDashboardPage = () => {
   const { user } = useAuth();
-  const [assignedOrders, setAssignedOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [orders, setOrders] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const fetchData = async () => {
-      setLoading(true);
-      setError('');
-      try {
-        const ordersRes = await orderService.getOrders();
-        setAssignedOrders(ordersRes.data.slice(0, 5));
-      } catch (err) {
-        setError('Impossible de charger le résumé du tableau de bord.');
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchData();
+    orderService.getMyOrders()
+      .then(({ data }) => setOrders(data.data.slice(0, 5)))
+      .catch((err) => setError(err.message));
   }, []);
 
-  if (loading) return <div className="p-8 text-center">Chargement...</div>;
-  if (error) return <div className="p-8 text-center text-red-600">{error}</div>;
-
   return (
-    <div className="container mx-auto px-4 py-8">
-      <h1 className="text-2xl font-bold mb-6">Tableau de bord employé</h1>
-      
-      {/* Informations de l'employé */}
-      <div className="bg-white rounded-lg shadow p-6 mb-6">
-        <h2 className="text-xl font-semibold mb-4">Bienvenue, {user?.name}</h2>
-        <p className="text-gray-600">Statut : Employé</p>
-      </div>
-
-      {/* Commandes assignées récentes */}
-      <div className="bg-white rounded-lg shadow p-6">
-        <h2 className="text-xl font-semibold mb-4">Commandes assignées récentes</h2>
-        {assignedOrders.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="min-w-full bg-white">
-              <thead>
-                <tr className="bg-gray-100">
-                  <th className="py-2 px-4 text-left">ID</th>
-                  <th className="py-2 px-4 text-left">Service</th>
-                  <th className="py-2 px-4 text-left">Statut</th>
-                  <th className="py-2 px-4 text-left">Date</th>
-                </tr>
-              </thead>
-              <tbody>
-                {assignedOrders.map((order) => (
-                  <tr key={order._id} className="border-t">
-                    <td className="py-2 px-4">{order._id}</td>
-                    <td className="py-2 px-4">{order.service?.name}</td>
-                    <td className="py-2 px-4">
-                      <span className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                        order.status === 'En cours' ? 'bg-yellow-100 text-yellow-800' :
-                        order.status === 'Terminé' ? 'bg-green-100 text-green-800' :
-                        'bg-gray-100 text-gray-800'
-                      }`}>
-                        {order.status}
-                      </span>
-                    </td>
-                    <td className="py-2 px-4">
-                      {new Date(order.createdAt).toLocaleDateString('fr-FR')}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ) : (
-          <p className="text-gray-600">Aucune commande assignée récente</p>
-        )}
-      </div>
+    <div className="mx-auto w-full max-w-4xl space-y-6 p-4 sm:p-6">
+      <h1 className="text-2xl font-bold text-white sm:text-3xl">Bienvenue, {user?.name}</h1>
+      <section className="overflow-hidden rounded-2xl border border-white/10 bg-white/5">
+        <div className="flex items-center justify-between gap-3 border-b border-white/10 p-4">
+          <h2 className="font-semibold text-white">Mes dernières commandes</h2>
+          <Link to="/employee/orders" className="text-sm text-cyan-400 hover:text-cyan-300">Tout voir</Link>
+        </div>
+        {error && <p role="alert" className="p-4 text-sm text-red-300">{error}</p>}
+        {!orders && !error && <p className="p-4 text-slate-400">Chargement…</p>}
+        {orders?.length === 0 && <p className="p-8 text-center text-slate-400">Aucune commande pour le moment.</p>}
+        <ul className="divide-y divide-white/10">
+          {orders?.map((order) => (
+            <li key={order._id}>
+              <Link to={`/employee/orders/${order._id}`} className="flex items-center justify-between gap-3 p-4 hover:bg-white/5">
+                <span className="min-w-0 truncate text-sm text-white">{order.serviceDetails?.name}</span>
+                <span className="shrink-0 text-sm text-slate-400">{order.status} · {new Date(order.createdAt).toLocaleDateString('fr-FR')}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
     </div>
   );
 };

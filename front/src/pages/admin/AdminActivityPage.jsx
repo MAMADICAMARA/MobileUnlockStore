@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Activity, Shield, ShoppingCart, CreditCard, User, Settings, ChevronLeft, ChevronRight, RefreshCw, Filter } from 'lucide-react';
 import { getAllActivity } from '../../services/activityService';
+import DeviceIp from '../../components/admin/DeviceIp';
 
 const CATEGORY_CONFIG = {
   auth:    { icon: Shield,       color: 'text-cyan-400',   bg: 'bg-cyan-500/10',   label: 'Auth' },
@@ -37,6 +39,8 @@ const formatDate = (d) =>
 const EMPTY_FILTERS = { category: '', status: '', startDate: '', endDate: '' };
 
 const AdminActivityPage = () => {
+  const [searchParams] = useSearchParams();
+  const userId = searchParams.get('userId'); // bouton « Activité » d'un client
   const [logs, setLogs]               = useState([]);
   const [total, setTotal]             = useState(0);
   const [page, setPage]               = useState(1);
@@ -53,6 +57,7 @@ const AdminActivityPage = () => {
       const params = {
         page: p,
         limit: 30,
+        ...(userId ? { userId } : {}),
         ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)),
       };
       const { data } = await getAllActivity(params);
@@ -67,9 +72,9 @@ const AdminActivityPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [filters]);
+  }, [filters, userId]);
 
-  useEffect(() => { fetchLogs(1, EMPTY_FILTERS); }, []); // eslint-disable-line
+  useEffect(() => { fetchLogs(1, EMPTY_FILTERS); }, [userId]); // eslint-disable-line
 
   const applyFilters = () => fetchLogs(1, filters);
   const resetFilters = () => {
@@ -91,7 +96,10 @@ const AdminActivityPage = () => {
             </div>
             <div>
               <h1 className="text-xl font-bold text-white">Journal d'activité</h1>
-              <p className="text-sm text-slate-400">{total} événement{total !== 1 ? 's' : ''}</p>
+              <p className="text-sm text-slate-400">
+                {total} événement{total !== 1 ? 's' : ''}
+                {userId && <> de ce client · <Link to="/admin/activity" className="text-cyan-400 hover:underline">voir tous les comptes</Link></>}
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -186,7 +194,7 @@ const AdminActivityPage = () => {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-white/10">
-                {['Utilisateur', 'Action', 'Catégorie', 'Statut', 'IP', 'Date'].map((h) => (
+                {['Utilisateur', "IP de l'appareil", 'Action', 'Catégorie', 'Statut', 'Date'].map((h) => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-slate-400 uppercase tracking-wider">
                     {h}
                   </th>
@@ -220,6 +228,7 @@ const AdminActivityPage = () => {
                         <p className="text-white font-medium">{log.userName || '—'}</p>
                         <p className="text-xs text-slate-500">{log.userEmail}</p>
                       </td>
+                      <td className="px-4 py-3"><DeviceIp log={log} /></td>
                       <td className="px-4 py-3 text-slate-300">
                         {ACTION_LABELS[log.action] || log.action}
                       </td>
@@ -234,7 +243,6 @@ const AdminActivityPage = () => {
                           {log.status === 'success' ? 'Succès' : log.status === 'failure' ? 'Échec' : 'Info'}
                         </span>
                       </td>
-                      <td className="px-4 py-3 text-xs text-slate-500 font-mono">{log.ip || '—'}</td>
                       <td className="px-4 py-3 text-xs text-slate-400">{formatDate(log.createdAt)}</td>
                     </tr>
                   );
@@ -273,6 +281,7 @@ const AdminActivityPage = () => {
                       </div>
                       <p className="text-xs text-slate-400 mt-0.5">{log.userEmail}</p>
                       <p className="text-xs text-slate-500 mt-0.5">{formatDate(log.createdAt)}</p>
+                      <DeviceIp log={log} className="mt-2" />
                     </div>
                   </div>
                 </div>

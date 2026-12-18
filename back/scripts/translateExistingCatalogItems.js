@@ -1,13 +1,14 @@
 'use strict';
 /**
  * One-shot migration : traduit les ProviderCatalogItem qui n'ont pas encore de traductions.
- * Lance avec : node back/scripts/translateExistingCatalogItems.js
+ * Lance avec : node back/scripts/translateExistingCatalogItems.js --confirmer
  * Nécessite MONGODB_URI et DEEPL_API_KEY dans .env (ou les variables d'environnement).
  */
 
 require('dotenv').config({ path: require('path').resolve(__dirname, '../.env') });
 
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const ProviderCatalogItem = require('../models/ProviderCatalogItem');
 const { translateCatalogFields } = require('../utils/translateService');
 
@@ -45,7 +46,7 @@ async function run() {
     process.exit(1);
   }
 
-  await mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅  MongoDB connecté.');
 
   // Sélectionne les items sans traduction française (ou avec Map vide)

@@ -99,44 +99,42 @@ const checkStatus = async ({ transaction, apiKeys }) => {
 // La signature HMAC-SHA256 est dans data.sig — calculée sur le JSON sans sig,
 // avec les clés dans l'ordre reçu (ne pas trier).
 const verifyWebhook = async ({ body, apiKeys }) => {
-  const rawDataStr = body.data;
-  if (!rawDataStr || body.action !== 'mark_paid') {
-    return { valid: false };
-  }
+  const text = body?.data;
+  if (typeof text !== 'string' || body.action !== 'mark_paid') return { valid: false };
+  if (!apiKeys.webhookSecret) return { valid: false }; // sans secret, n'importe qui pourrait signer
 
   let payload;
-  try {
-    payload = JSON.parse(rawDataStr);
-  } catch {
-    return { valid: false };
-  }
+  try { payload = JSON.parse(text); } catch { return { valid: false }; }
+  const received = payload && payload.sig;
+  if (typeof received !== 'string' || !/^[0-9a-f]{64}$/i.test(received)) return { valid: false };
 
-  const receivedSig = payload.sig;
-  if (!receivedSig) return { valid: false };
-
-  // Recalcul HMAC : payload sans sig, dans l'ordre reçu, JSON_UNESCAPED_SLASHES
-  const payloadWithoutSig = { ...payload };
-  delete payloadWithoutSig.sig;
-
-  const expected = crypto
-    .createHmac('sha256', apiKeys.webhookSecret)
-    .update(JSON.stringify(payloadWithoutSig)) // JSON.stringify préserve l'ordre des clés JS
-    .digest('hex');
-
-  if (!crypto.timingSafeEqual(Buffer.from(expected, 'hex'), Buffer.from(receivedSig, 'hex'))) {
-    return { valid: false };
-  }
-
-  const internalRef      = payload.invoice_id  || null;
-  const confirmedAmount  = payload.amount != null ? Number(payload.amount) : null;
+  // La signature porte sur le texte envoyé, sans « sig ». Le réécrire changerait 10.00 en 10 ou « \/ » en « / »,
+  // et un vrai paiement serait refusé : le texte d'origine est donc essayé d'abord.
+  const { sig, ...rest } = payload;
+  const original = text.replace(/,\s*"sig"\s*:\s*"[^"]*"|"sig"\s*:\s*"[^"]*"\s*,?/, '');
+  const matches = (content) => crypto.timingSafeEqual(
+    crypto.createHmac('sha256', apiKeys.webhookSecret).update(content).digest(),
+    Buffer.from(received, 'hex'),
+  );
+  if (!matches(original) && !matches(JSON.stringify(rest))) return { valid: false };
 
   return {
-    valid:           true,
-    internalRef,
-    status:          'completed', // GsmPayme n'envoie le webhook qu'à confirmation
-    confirmedAmount,
-    raw:             payload,
+    valid: true,
+    internalRef: payload.invoice_id || null,
+    status: 'completed', // GsmPayme n'envoie cette confirmation qu'une fois payé
+    confirmedAmount: payload.amount != null ? Number(payload.amount) : null,
+    raw: rest,
   };
 };
 
-module.exports = { initiate, checkStatus, verifyWebhook };
+/** Lecture seule : cherche une facture inexistante ; aucune facture n'est créée. */
+const testConnection = async ({ apiKeys }) => {
+  const params = new URLSearchParams({ action: 'payment_status', api_key: apiKeys.key1, invoice_id: `TEST-${Date.now()}` });
+  const { data } = await axios.post(`${BASE_URL}${STATUS_PATH}`, params.toString(), {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 15000, validateStatus: (s) => s < 500,
+  });
+  const message = String(data?.message || data?.error || '');
+  return { ok: data?.status === 'ok' || /not.?found|introuvable/i.test(`${message} ${data?.state || ''}`), message };
+};
+
+module.exports = { initiate, checkStatus, verifyWebhook, testConnection };

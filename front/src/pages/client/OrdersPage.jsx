@@ -4,6 +4,7 @@ import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import orderService from '../../services/orderService';
 import { useCurrency } from '../../hooks/useCurrency';
+import { ORDER_STATUSES, orderStatus, statusOf } from '../../utils/orderStatus';
 import {
   ShoppingBagIcon,
   CalendarIcon,
@@ -17,8 +18,6 @@ import {
   XCircleIcon,
   EyeIcon,
   DocumentTextIcon,
-  TruckIcon,
-  BellAlertIcon,
   XMarkIcon,
 } from '@heroicons/react/24/outline';
 
@@ -44,21 +43,24 @@ const getAmount = (order) =>
 // ─── Badge statut ─────────────────────────────────────────────────────────────
 
 const STATUS_CONFIG = {
-  'En cours': { bg: 'bg-amber-100',   text: 'text-amber-700',   icon: ArrowPathIcon   },
-  'Terminé':  { bg: 'bg-emerald-100', text: 'text-emerald-700', icon: CheckCircleIcon },
-  'Annulé':   { bg: 'bg-red-100',     text: 'text-red-700',     icon: XCircleIcon     },
+  'En cours':  { bg: 'bg-amber-100',   text: 'text-amber-700'   },
+  'Terminé':   { bg: 'bg-emerald-100', text: 'text-emerald-700' },
+  'Échoué':    { bg: 'bg-orange-100',  text: 'text-orange-700'  },
+  'Rejeté':    { bg: 'bg-red-100',     text: 'text-red-700'     },
+  'Annulé':    { bg: 'bg-gray-200',    text: 'text-gray-700'    },
+  'Remboursé': { bg: 'bg-purple-100',  text: 'text-purple-700'  },
 };
 
 const STATUS_DOT = {
   'En cours': 'bg-amber-500',
   'Terminé':  'bg-emerald-500',
-  'Annulé':   'bg-red-500',
+  'Échoué':   'bg-orange-500',
+  'Rejeté':   'bg-red-500',
 };
 
-const StatusBadge = ({ status }) => {
-  const config = STATUS_CONFIG[status] || { bg: 'bg-gray-100', text: 'text-gray-700', icon: BellAlertIcon };
-  const Icon = config.icon;
-  const label = status || '—';
+const StatusBadge = ({ order }) => {
+  const { label, icon: Icon } = orderStatus(order);
+  const config = STATUS_CONFIG[label] || { bg: 'bg-gray-100', text: 'text-gray-700' };
 
   return (
     <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ${config.bg} ${config.text} text-xs font-semibold whitespace-nowrap`}>
@@ -90,7 +92,7 @@ const OrderDetailModal = ({ order, onClose }) => {
               <p className="font-semibold text-gray-900 text-lg">{getServiceName(order)}</p>
               <p className="text-xs text-gray-500 font-mono">#{order._id?.slice(-8)}</p>
             </div>
-            <StatusBadge status={order.status} />
+            <StatusBadge order={order} />
           </div>
           <div className="grid grid-cols-2 gap-4 bg-gray-50 rounded-xl p-4">
             <div>
@@ -177,8 +179,7 @@ const OrdersPage = () => {
       }
       setOrders(data);
     } catch (err) {
-      console.error('❌ Erreur commandes:', err);
-      if (!silent) setError("Impossible de charger l'historique des commandes.");
+      if (!silent) setError(err.message);
     } finally {
       if (!silent) setLoading(false);
     }
@@ -199,7 +200,7 @@ const OrdersPage = () => {
     let list = [...orders];
 
     if (filterStatus !== 'all') {
-      list = list.filter(o => o.status === filterStatus);
+      list = list.filter(o => statusOf(o) === filterStatus);
     }
 
     if (searchTerm) {
@@ -225,7 +226,7 @@ const OrdersPage = () => {
     return {
       total:      arr.length,
       completed:  arr.filter(o => o.status === 'Terminé').length,
-      pending:    arr.filter(o => o.status === 'En cours').length,
+      pending:    arr.filter(o => statusOf(o) === 'En cours').length,
       totalSpent: arr.filter(o => o.status === 'Terminé').reduce((s, o) => s + getAmount(o), 0),
     };
   }, [orders]);
@@ -269,7 +270,7 @@ const OrdersPage = () => {
         {/* ── En-tête ── */}
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
           <div>
-            <h1 className="text-2xl sm:text-4xl font-black text-gray-800 flex items-center gap-2">
+            <h1 className="text-2xl sm:text-4xl font-black text-white flex items-center gap-2">
               <ShoppingBagIcon className="h-7 w-7 sm:h-10 sm:w-10 text-blue-600 flex-shrink-0" />
               {t('orders.title')}
             </h1>
@@ -313,7 +314,7 @@ const OrdersPage = () => {
             { label: t('common.all'),          value: stats.total,                           icon: ShoppingBagIcon,  color: 'bg-blue-100 text-blue-600' },
             { label: t('orders.filters.completed'), value: stats.completed,                   icon: CheckCircleIcon,  color: 'bg-emerald-100 text-emerald-600' },
             { label: t('orders.filters.inProgress'), value: stats.pending,                   icon: ClockIcon,        color: 'bg-amber-100 text-amber-600' },
-            { label: t('dashboard.balance'),  value: formatPrice(stats.totalSpent),          icon: DocumentTextIcon, color: 'bg-purple-100 text-purple-600' },
+            { label: t('orders.totalSpent'),  value: formatPrice(stats.totalSpent),          icon: DocumentTextIcon, color: 'bg-purple-100 text-purple-600' },
           ].map(({ label, value, icon: Icon, color }) => (
             <div key={label} className="bg-white rounded-2xl shadow p-4 sm:p-6">
               <div className="flex items-center justify-between mb-3">
@@ -338,7 +339,7 @@ const OrdersPage = () => {
                 placeholder={t('orders.searchPlaceholder')}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 bg-gray-50 border-0 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm"
+                className="w-full pl-10 pr-4 py-3 bg-gray-50 text-gray-900 border-0 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none text-sm"
               />
             </div>
             {/* Filtre statut */}
@@ -347,12 +348,10 @@ const OrdersPage = () => {
               <select
                 value={filterStatus}
                 onChange={(e) => setFilterStatus(e.target.value)}
-                className="w-full pl-10 pr-8 py-3 bg-gray-50 border-0 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none appearance-none text-sm"
+                className="w-full pl-10 pr-8 py-3 bg-gray-50 text-gray-900 border-0 rounded-xl focus:ring-2 focus:ring-blue-500 outline-none appearance-none text-sm"
               >
                 <option value="all">{t('orders.filters.all')}</option>
-                <option value="En cours">{t('orders.filters.inProgress')}</option>
-                <option value="Terminé">{t('orders.filters.completed')}</option>
-                <option value="Annulé">{t('orders.filters.cancelled')}</option>
+                {ORDER_STATUSES.map((status) => <option key={status} value={status}>{status}</option>)}
               </select>
             </div>
             {/* Tri */}
@@ -407,7 +406,7 @@ const OrdersPage = () => {
                       onClick={() => setSelectedOrder(order)}>
                       <td className="px-4 sm:px-6 py-4">
                         <div className="flex items-center gap-3">
-                          <div className={`h-9 w-9 rounded-xl flex items-center justify-center text-white flex-shrink-0 ${STATUS_DOT[order.status] || 'bg-gray-400'}`}>
+                          <div className={`h-9 w-9 rounded-xl flex items-center justify-center text-white flex-shrink-0 ${STATUS_DOT[statusOf(order)] || 'bg-gray-400'}`}>
                             <DocumentTextIcon className="h-5 w-5" />
                           </div>
                           <div className="min-w-0">
@@ -425,7 +424,7 @@ const OrdersPage = () => {
                         </div>
                       </td>
                       <td className="px-4 sm:px-6 py-4">
-                        <StatusBadge status={order.status} />
+                        <StatusBadge order={order} />
                       </td>
                       <td className="px-4 sm:px-6 py-4 text-right">
                         <span className="font-bold text-gray-900 text-sm whitespace-nowrap">
@@ -454,14 +453,14 @@ const OrdersPage = () => {
                 className="bg-white rounded-2xl shadow hover:shadow-lg transition-all duration-300 overflow-hidden cursor-pointer"
                 onClick={() => setSelectedOrder(order)}>
                 {/* Barre statut */}
-                <div className={`h-1.5 w-full ${STATUS_DOT[order.status] || 'bg-gray-300'}`} />
+                <div className={`h-1.5 w-full ${STATUS_DOT[statusOf(order)] || 'bg-gray-300'}`} />
                 <div className="p-4 sm:p-5">
                   <div className="flex justify-between items-start mb-3 gap-2">
                     <div className="min-w-0">
                       <p className="font-semibold text-gray-900 truncate">{getServiceName(order)}</p>
                       <p className="text-xs text-gray-400 font-mono">#{order._id?.slice(-8)}</p>
                     </div>
-                    <StatusBadge status={order.status} />
+                    <StatusBadge order={order} />
                   </div>
                   <div className="flex items-center justify-between text-sm text-gray-500 mb-4">
                     <div className="flex items-center gap-1.5">

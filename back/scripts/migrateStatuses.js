@@ -1,10 +1,11 @@
 // back/scripts/migrateStatuses.js
-// À exécuter UNE SEULE FOIS : node back/scripts/migrateStatuses.js
+// À exécuter UNE SEULE FOIS : node back/scripts/migrateStatuses.js --confirmer
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 
 async function migrate() {
-  await mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅ Connecté à MongoDB');
 
   const Order = require('../models/Order');

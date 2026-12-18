@@ -1,13 +1,14 @@
 // back/scripts/reencrypt_keys.js
 // F06 fix : re-chiffre toutes les clés API stockées en DB avec la nouvelle ENCRYPTION_KEY.
 // Usage :
-//   OLD_KEY=<ancienne_cle_32_chars> NEW_KEY=<nouvelle_cle_32_chars> node back/scripts/reencrypt_keys.js
+//   OLD_KEY=<ancienne_cle_32_chars> NEW_KEY=<nouvelle_cle_32_chars> node back/scripts/reencrypt_keys.js --confirmer
 //
 // Prérequis : MONGODB_URI dans .env (ou passé en env var).
 // La nouvelle clé DOIT être mise à jour dans .env AVANT de redémarrer le serveur.
 'use strict';
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const crypto   = require('crypto');
 
 const OLD_KEY = process.env.OLD_KEY;
@@ -48,7 +49,7 @@ const reencrypt = (value) => {
 };
 
 async function main() {
-  await mongoose.connect(process.env.MONGODB_URI || process.env.MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅  Connecté à MongoDB');
 
   // ── PaymentProvider.apiKeys ─────────────────────────────────────────────────

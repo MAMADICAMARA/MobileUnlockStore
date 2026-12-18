@@ -28,7 +28,7 @@ const KPITile = ({ icon: Icon, label, value, sub, color }) => (
 
 const BarChart = ({ data }) => {
   if (!data || data.length === 0) return (
-    <div className="h-40 flex items-center justify-center text-slate-600 text-sm">Pas de données</div>
+    <div className="h-40 flex items-center justify-center text-slate-400 text-sm">Pas de données</div>
   );
   const max = Math.max(...data.map(d => d.count), 1);
   return (
@@ -50,7 +50,7 @@ const BarChart = ({ data }) => {
       </svg>
       <div className="flex justify-between mt-1 px-1">
         {data.filter((_, i) => i % 5 === 0 || i === data.length - 1).map(d => (
-          <span key={d._id} className="text-xs text-slate-600">{d._id?.slice(5)}</span>
+          <span key={d._id} className="text-xs text-slate-400">{d._id?.slice(5)}</span>
         ))}
       </div>
     </div>
@@ -67,7 +67,7 @@ const AdminAnalyticsPage = () => {
     setLoading(true);
     setError('');
     try {
-      const { data } = await api.get('/admin/analytics');
+      const { data } = await api.get('/api/admin/analytics');
       if (data.success) setStats(data.stats);
     } catch {
       setError('Impossible de charger les statistiques.');

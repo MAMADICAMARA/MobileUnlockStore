@@ -131,7 +131,10 @@ function classifyHttpStatus(status, data, headers, now) {
   const providerMessage = extractProviderMessage(data);
   const retryAfterMs = parseRetryAfter(headers?.['retry-after'], now);
   const info = { httpStatus: status, providerMessage, retryAfterMs };
-  if (status === 401 || status === 402 || status === 403) {
+  if (status === 402) {
+    return new ProviderError(ERROR_KIND.INSUFFICIENT_FUNDS, 'Solde insuffisant chez le fournisseur (HTTP 402).', info);
+  }
+  if (status === 401 || status === 403) {
     return new ProviderError(ERROR_KIND.AUTH, `Authentification refusée par le fournisseur (HTTP ${status}).`, info);
   }
   if (status === 429) {

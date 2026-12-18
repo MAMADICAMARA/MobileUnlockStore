@@ -1,28 +1,28 @@
 // src/pages/client/OrderDetailPage.jsx
 // Page de détail d'une commande avec affichage des informations et données de livraison
 
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useState, useEffect } from 'react';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   Package,
   Calendar,
   Banknote,
   CheckCircle,
-  Clock,
   AlertCircle,
-  Upload,
   FileText,
   Loader,
   Copy,
   Key,
-  RefreshCw,
+  
   User,
   Lock,
-  Server,
+  
   Hash,
 } from 'lucide-react';
-import orderService, { formatOrderStatus } from '../../services/orderService';
+import orderService from '../../services/orderService';
+import { useAccountPath } from '../../hooks/useAccountPath';
+import { isRefunded, orderStatus } from '../../utils/orderStatus';
 import { useAuth } from '../../hooks/useAuth';
 import { useCurrency } from '../../hooks/useCurrency';
 
@@ -170,6 +170,7 @@ const CopyableField = ({ label, value, icon, secret }) => {
 const OrderDetailPage = () => {
   const { orderId } = useParams();
   const navigate = useNavigate();
+  const base = useAccountPath();
   const { user } = useAuth();
   const { formatPrice } = useCurrency();
 
@@ -178,11 +179,6 @@ const OrderDetailPage = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
-  // État pour l'upload et les actions
-  const [uploadFile, setUploadFile] = useState(null);
-  const [uploadError, setUploadError] = useState('');
-  const [uploadProgress, setUploadProgress] = useState(0);
-  const [uploading, setUploading] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Récupère les détails de la commande au chargement
@@ -198,8 +194,7 @@ const OrderDetailPage = () => {
         if (o?._id) setOrder(o);
         else setError('Commande non trouvée.');
       } catch (err) {
-        console.error('❌ Erreur lors du chargement de la commande:', err);
-        setError('Impossible de charger les détails de la commande. Vérifiez votre connexion.');
+        setError(err.message);
       } finally {
         setLoading(false);
       }
@@ -211,7 +206,9 @@ const OrderDetailPage = () => {
   // Polling auto (toutes les 8s) tant que la commande n'est pas terminale
   useEffect(() => {
     if (!order?._id || !orderId) return;
-    if (TERMINAL_STATUSES.has(order.status) || TERMINAL_PROVIDER.has(order.providerState)) return;
+    if (TERMINAL_STATUSES.has(order.status)) return;
+    // Traitée à la main : elle changera plus tard, inutile de demander toutes les 8 secondes.
+    const every = !order.providerState || TERMINAL_PROVIDER.has(order.providerState) ? 30000 : 8000;
 
     const poll = async () => {
       try {
@@ -223,9 +220,9 @@ const OrderDetailPage = () => {
       } catch { /* silent */ }
     };
 
-    const id = setInterval(poll, 8000);
+    const id = setInterval(poll, every);
     return () => clearInterval(id);
-  }, [order?.status, order?.providerState, orderId, user?.role]);
+  }, [order?._id, order?.status, order?.providerState, orderId, user?.role]);
 
   /**
    * Formate une date pour l'affichage (format français)
@@ -242,66 +239,6 @@ const OrderDetailPage = () => {
     }).format(date);
   };
 
-  /**
-   * Formate un montant en euros
-   */
-
-  /**
-   * Gère la sélection d'un fichier pour l'upload
-   */
-  const handleFileChange = (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    // Validation de la taille (max 5MB)
-    if (file.size > 5 * 1024 * 1024) {
-      setUploadError('Le fichier ne doit pas dépasser 5MB');
-      return;
-    }
-
-    // Validation du type
-    const allowedTypes = ['image/jpeg', 'image/png', 'image/gif', 'application/pdf'];
-    if (!allowedTypes.includes(file.type)) {
-      setUploadError('Format accepté : JPEG, PNG, GIF, PDF');
-      return;
-    }
-
-    setUploadFile(file);
-    setUploadError('');
-  };
-
-  /**
-   * Gère l'upload du document
-   */
-  const handleUploadDocument = async () => {
-    if (!uploadFile) {
-      setUploadError('Veuillez sélectionner un fichier');
-      return;
-    }
-
-    setUploading(true);
-    setUploadError('');
-
-    try {
-      // Uploader le document via orderService
-      await orderService.uploadDocument(orderId, uploadFile);
-      setUploadFile(null);
-      setUploadProgress(0);
-      alert('Document uploadé avec succès !');
-      const response = await orderService.getOrderById(orderId);
-      const o = response.data?.data || response.data;
-      if (o?._id) setOrder(o);
-    } catch (err) {
-      console.error('❌ Erreur lors de l\'upload:', err);
-      setUploadError('Erreur lors de l\'upload du document. Réessayez.');
-    } finally {
-      setUploading(false);
-    }
-  };
-
-  /**
-   * Copie le texte dans le presse-papiers
-   */
   const copyToClipboard = (text) => {
     navigator.clipboard.writeText(text);
     setCopied(true);
@@ -326,7 +263,7 @@ const OrderDetailPage = () => {
     return (
       <div className="max-w-4xl mx-auto p-6">
         <button
-          onClick={() => navigate('/client/orders')}
+          onClick={() => navigate(`${base}/orders`)}
           className="flex items-center gap-2 text-blue-500 hover:text-blue-600 mb-6"
         >
           <ArrowLeft className="w-5 h-5" />
@@ -350,15 +287,15 @@ const OrderDetailPage = () => {
   // Récupérer les informations de la commande avec fallbacks
   const serviceName = order?.serviceDetails?.name || 'Service inconnu';
   const serviceCategory = order?.serviceDetails?.category || 'Inconnu';
-  const status = order?.status || 'pending';
-  const statusConfig = formatOrderStatus(status);
+  const status = orderStatus(order);
+  const StatusIcon = status.icon;
   const userSubmittedData = order?.userSubmittedData || {};
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 space-y-5">
       {/* Bouton Retour */}
       <button
-        onClick={() => navigate('/client/orders')}
+        onClick={() => navigate(`${base}/orders`)}
         className="flex items-center gap-2 text-blue-500 hover:text-blue-600"
       >
         <ArrowLeft className="w-5 h-5" />
@@ -386,12 +323,10 @@ const OrderDetailPage = () => {
           </div>
 
           {/* Badge de statut */}
-          <div className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold border ${statusConfig.color} ${statusConfig.bgColor} ${statusConfig.borderColor}`}>
+          <div className={`inline-flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-semibold border ${status.badge}`}>
             {/* Afficher un icône basé sur le statut */}
-            {status === 'completed' && <CheckCircle className="w-5 h-5" />}
-            {status === 'processing' && <Clock className="w-5 h-5" />}
-            {status === 'pending' && <AlertCircle className="w-5 h-5" />}
-            <span>{statusConfig.label}</span>
+            <StatusIcon className="w-5 h-5" />
+            <span>{status.label}</span>
           </div>
         </div>
       </div>
@@ -428,7 +363,7 @@ const OrderDetailPage = () => {
 
         {/* Montant */}
         <div className="bg-white dark:bg-slate-800 rounded-xl shadow-lg p-6 border border-gray-100 dark:border-gray-700">
-          <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">Montant</p>
+          <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">{isRefunded(order) ? 'Montant rendu sur votre solde' : 'Montant'}</p>
           <div className="flex items-center gap-2">
             <Banknote className="w-5 h-5 text-green-500" />
             <span className="text-lg font-bold text-green-600 dark:text-green-400">
@@ -517,85 +452,13 @@ const OrderDetailPage = () => {
         </div>
       )}
 
-      {/* Section d'upload de documents */}
-      {!order?.deliveryData || Object.keys(order.deliveryData).length === 0 && (
-        <div className="bg-white dark:bg-slate-800 rounded-xl shadow-lg p-6 border border-gray-100 dark:border-gray-700">
-          <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-            <Upload className="w-5 h-5 text-blue-500" />
-            Uploader un document supplémentaire
-          </h2>
-
-          <div className="space-y-4">
-            {/* Zone de drop / sélection de fichier */}
-            <div className="relative">
-              <input
-                type="file"
-                id="document-upload"
-                onChange={handleFileChange}
-                accept=".pdf,image/*"
-                className="hidden"
-              />
-              <label
-                htmlFor="document-upload"
-                className="flex flex-col items-center justify-center w-full px-6 py-8 border-2 border-dashed border-gray-300 dark:border-gray-600 rounded-xl cursor-pointer hover:border-blue-500 dark:hover:border-blue-400 transition-colors"
-              >
-                <Upload className="w-12 h-12 text-gray-400 mb-2" />
-                <span className="text-sm text-gray-500 dark:text-gray-400 text-center">
-                  {uploadFile 
-                    ? uploadFile.name 
-                    : 'Cliquez pour téléverser un fichier (PDF, JPEG, PNG, GIF)'}
-                </span>
-              </label>
-            </div>
-
-            {/* Message d'erreur d'upload */}
-            {uploadError && (
-              <div className="p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg">
-                <p className="text-sm text-red-600 dark:text-red-400 flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4" />
-                  {uploadError}
-                </p>
-              </div>
-            )}
-
-            {/* Barre de progression (optionnel) */}
-            {uploadProgress > 0 && uploadProgress < 100 && (
-              <div className="space-y-2">
-                <div className="w-full bg-gray-200 dark:bg-gray-700 rounded-full h-2">
-                  <div 
-                    className="bg-blue-500 h-2 rounded-full transition-all duration-300"
-                    style={{ width: `${uploadProgress}%` }}
-                  />
-                </div>
-                <p className="text-sm text-gray-500 dark:text-gray-400">
-                  Téléversement: {uploadProgress}%
-                </p>
-              </div>
-            )}
-
-            {/* Bouton d'upload */}
-            <button
-              onClick={handleUploadDocument}
-              disabled={!uploadFile || uploading}
-              className="w-full px-6 py-3 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-xl hover:shadow-lg disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2"
-            >
-              {uploading ? (
-                <>
-                  <Loader className="w-5 h-5 animate-spin" />
-                  Chargement...
-                </>
-              ) : (
-                <>
-                  <Upload className="w-5 h-5" />
-                  Uploader le document
-                </>
-              )}
-            </button>
-          </div>
+      {order.adminNotes && (
+        <div className="bg-amber-50 dark:bg-amber-900/20 rounded-xl p-6 border border-amber-200 dark:border-amber-800">
+          <h2 className="font-bold text-amber-900 dark:text-amber-100 mb-2">Message de l'équipe</h2>
+          <p className="text-sm text-amber-900 dark:text-amber-100 whitespace-pre-wrap break-words">{order.adminNotes}</p>
         </div>
       )}
 
-      {/* Informations utiles */}
       <div className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-xl p-6">
         <h3 className="text-lg font-bold text-blue-900 dark:text-blue-100 mb-3 flex items-center gap-2">
           <AlertCircle className="w-5 h-5 text-blue-600" />
@@ -604,8 +467,7 @@ const OrderDetailPage = () => {
         <ul className="space-y-2 text-sm text-blue-800 dark:text-blue-200">
           <li>• Si votre commande est en cours, l'admin travaille à son traitement.</li>
           <li>• Les données de livraison s'afficheront ici une fois votre commande terminée.</li>
-          <li>• Vous pouvez téléverser des documents supplémentaires si nécessaire.</li>
-          <li>• <a href="/support" className="underline hover:no-underline">Contactez le support</a> pour toute question.</li>
+          <li>• <Link to={`${base}/support`} className="underline hover:no-underline">Contactez le support</Link> pour toute question.</li>
         </ul>
       </div>
     </div>

@@ -8,7 +8,8 @@ import api from '../../services/api';
 const TABS = ['Général', 'Configuration API', 'Mode de suivi', 'Mapping des champs', 'Mapping des statuts'];
 
 const SITE_FIELDS = ['imei', 'network', 'model', 'service_code', 'email', 'username', 'quantity', 'notes', 'remoteId'];
-const SITE_STATUSES = ['En attente', 'En cours', 'Terminé', 'Échoué', 'Rejeté', 'Remboursé'];
+// « Rejeté » rembourse le client par le moteur : aucun statut fournisseur n'annule ou ne rembourse directement.
+const SITE_STATUSES = ['En attente', 'En cours', 'Terminé', 'Échoué', 'Rejeté'];
 
 const INTEGRATION_TYPES = [
   { value: 'generic_rest',    label: 'REST générique' },
@@ -95,7 +96,7 @@ const ProviderForm = () => {
     if (!slugTouched) update('slug', slugify(name));
   };
 
-  const webhookUrl = `${api.defaults.baseURL}/api/webhook/${provider.slug || '{slug}'}`;
+  const webhookUrl = `${api.defaults.baseURL}/api/provider-feedback/${provider.slug || '{slug}'}`;
 
   const addFieldMapping = () => update('fieldMapping', [...provider.fieldMapping, { siteField: SITE_FIELDS[0], providerField: '', required: false, defaultValue: '' }]);
   const removeFieldMapping = (i) => update('fieldMapping', provider.fieldMapping.filter((_, idx) => idx !== i));
@@ -155,16 +156,17 @@ const ProviderForm = () => {
     }
   };
 
-  if (loading) return <div className="p-12 text-center text-gray-500">Chargement...</div>;
+  if (loading) return <div className="p-12 text-center text-gray-400">Chargement...</div>;
 
   const trackingMode = provider.trackingConfig.mode;
+  const isGeneric = (provider.integrationType || 'generic_rest') === 'generic_rest'; // seul type qui se règle à la main
   const showWebhookFields = trackingMode === 'webhook' || trackingMode === 'both';
   const showPollingFields = trackingMode === 'polling' || trackingMode === 'both';
 
   return (
     <div className="space-y-6 max-w-4xl">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-white">
+        <h1 className="text-2xl sm:text-3xl font-bold text-white">
           {isEdit ? 'Modifier le fournisseur' : 'Ajouter un fournisseur'}
         </h1>
       </div>
@@ -212,7 +214,7 @@ const ProviderForm = () => {
                 <p className="text-xs text-gray-400 mt-1">
                   {provider.integrationType === 'dhru_fusion_pro' && 'Protocole natif Dhru Fusion Pro — endpoints gérés automatiquement.'}
                   {provider.integrationType === 'unlockrapide_pro' && 'Workspace UnlockRapide (Dhru) — base URL pré-remplie.'}
-                  {(!provider.integrationType || provider.integrationType === 'generic_rest') && 'Configurez manuellement les endpoints ci-dessous.'}
+                  {isGeneric && 'Configurez manuellement les endpoints ci-dessous.'}
                 </p>
               </Field>
               <Field label="Description">
@@ -275,11 +277,11 @@ const ProviderForm = () => {
                     className="input" placeholder="Authorization ou X-API-Key" />
                 </Field>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {isGeneric && <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <Field label="Format des requêtes">
                   <select value={provider.apiConfig.requestFormat} onChange={e => update('apiConfig.requestFormat', e.target.value)} className="input">
                     <option value="json">JSON</option>
-                    <option value="xml">XML</option>
+                    {provider.apiConfig.requestFormat === 'xml' && <option value="xml" disabled>XML (non pris en charge)</option>}
                     <option value="form-data">Form-data</option>
                   </select>
                 </Field>
@@ -289,8 +291,8 @@ const ProviderForm = () => {
                     <option value="GET">GET</option>
                   </select>
                 </Field>
-              </div>
-              {(!provider.integrationType || provider.integrationType === 'generic_rest') ? (
+              </div>}
+              {isGeneric ? (
                 <Field label="Endpoint création de commande *">
                   <input required value={provider.apiConfig.orderEndpoint} onChange={e => update('apiConfig.orderEndpoint', e.target.value)}
                     className="input" placeholder="/order/create" />
@@ -303,11 +305,11 @@ const ProviderForm = () => {
                   Les endpoints sont gérés automatiquement par l'adaptateur {provider.integrationType === 'unlockrapide_pro' ? 'UnlockRapide Pro' : 'Dhru Fusion Pro'}.
                 </div>
               )}
-              <Field label="Endpoint vérification de statut">
+              {isGeneric && <Field label="Endpoint vérification de statut">
                 <input value={provider.apiConfig.statusEndpoint} onChange={e => update('apiConfig.statusEndpoint', e.target.value)}
                   className="input" placeholder="/order/status/{order_id}" />
                 <p className="text-xs text-gray-400 mt-1">{'{order_id}'} sera remplacé automatiquement par l'ID de la commande.</p>
-              </Field>
+              </Field>}
 
               <button type="button" onClick={handleTest} disabled={testing}
                 className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-50 text-indigo-700 rounded-lg hover:bg-indigo-100 transition text-sm font-medium disabled:opacity-50">
@@ -418,7 +420,7 @@ const ProviderForm = () => {
                         placeholder="completed" className="input w-full sm:w-40" />
                       <span className="hidden sm:inline text-gray-400">→</span>
                       <select value={s.siteStatus} onChange={e => setStatusMapping(i, 'siteStatus', e.target.value)} className="input flex-1 min-w-[140px]">
-                        {SITE_STATUSES.map(st => <option key={st} value={st}>{st}</option>)}
+                        {[...new Set([...SITE_STATUSES, s.siteStatus])].map(st => <option key={st} value={st}>{st}</option>)}
                       </select>
                       <button type="button" onClick={() => removeStatusMapping(i)} className="p-2 text-red-500 hover:bg-red-50 rounded-lg">
                         <Trash2 className="w-4 h-4" />

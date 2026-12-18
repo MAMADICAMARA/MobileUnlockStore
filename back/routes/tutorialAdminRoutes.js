@@ -7,7 +7,7 @@ const Tutorial    = require('../models/Tutorial');
 const ActivityLog = require('../models/ActivityLog');
 const { protect, admin } = require('../middleware/authMiddleware');
 const { extractYoutubeId } = require('../utils/youtube');
-const { receiveThumbnail, storeThumbnail } = require('../utils/tutorialThumbnail');
+const { receiveImage, storeImage } = require('../utils/imageUpload');
 
 // Appliqué au routeur entier : aucune route ci-dessous ne peut être ajoutée sans protection.
 router.use(protect, admin);
@@ -64,13 +64,13 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/admin/tutorials/thumbnail — envoie l'image sur Cloudinary et renvoie son adresse
-router.post('/thumbnail', receiveThumbnail, async (req, res) => {
+router.post('/thumbnail', receiveImage, async (req, res) => {
   if (!req.file) return res.status(400).json({ success: false, message: 'Choisissez une image JPG, PNG ou WebP.' });
   if (!process.env.CLOUDINARY_CLOUD_NAME) {
     return res.status(503).json({ success: false, message: 'Cloudinary n\'est pas configuré sur le serveur.' });
   }
   try {
-    res.json({ success: true, url: await storeThumbnail(req.file.buffer) });
+    res.json({ success: true, url: await storeImage(req.file.buffer, { folder: 'tutorials', maxSide: 1200 }) });
   } catch (err) {
     console.error('❌ Miniature tutoriel, Cloudinary:', err.message, err.http_code || '');
     // 400 : Cloudinary a refusé le fichier lui-même. Tout le reste (clé, réseau, quota) ne regarde pas le navigateur.

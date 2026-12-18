@@ -4,15 +4,16 @@
  * vers 'En cours' (casse canonique du modèle Order).
  *
  * Exécution :
- *   cd back && node scripts/migrate_order_status_case.js
+ *   cd back && node scripts/migrate_order_status_case.js --confirmer
  *
  * Idempotent — peut être relancé sans risque.
  */
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 
 async function main() {
-  await mongoose.connect(process.env.MONGO_URI || process.env.DATABASE_URL);
+  await mongoose.connect(confirmedUri());
   console.log('✅ Connecté à MongoDB');
 
   const result = await mongoose.connection.db

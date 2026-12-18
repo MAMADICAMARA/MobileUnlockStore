@@ -1,7 +1,7 @@
 // src/pages/auth/LoginPage.jsx
 import { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
-import { Eye, EyeOff, LogIn, Shield, KeyRound, Smartphone, ArrowLeft, Mail } from 'lucide-react';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import { Eye, EyeOff, LogIn, Shield, KeyRound, Smartphone, ArrowLeft, Mail, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../hooks/useAuth';
 import api from '../../services/api';
@@ -9,6 +9,10 @@ import systemService from '../../services/systemService';
 
 const LoginPage = () => {
   const navigate = useNavigate();
+  const location = useLocation();
+  // Service que le visiteur voulait commander avant de se connecter.
+  const from = location.state?.from;
+  const clientDest = typeof from === 'string' && from.startsWith('/services?') ? from : '/services';
   const { login, isAuthenticated, user } = useAuth();
   const { t } = useTranslation();
 
@@ -18,27 +22,38 @@ const LoginPage = () => {
   const [showPassword, setShowPassword]             = useState(false);
   const [loading, setLoading]                       = useState(false);
   const [error, setError]                           = useState('');
-  const [twoFactorRequired, setTwoFactorRequired]   = useState(false);
-  const [emailOtpRequired, setEmailOtpRequired]     = useState(false);
+  const [twoFactorRequired, setTwoFactorRequired]   = useState(false); // compte avec 2FA
+  const [emailOtpRequired, setEmailOtpRequired]     = useState(false); // étape « code reçu par email »
+  const [resendIn, setResendIn]                     = useState(0);     // secondes avant « Renvoyer un code »
+  const [info, setInfo]                             = useState('');    // ex. « Nouveau code envoyé »
+  const [locked, setLocked]                         = useState(false); // 5 codes faux → bloqué 15 min
+
+  // Compte à rebours du bouton « Renvoyer un code »
+  useEffect(() => {
+    if (resendIn <= 0) return undefined;
+    const id = setTimeout(() => setResendIn(s => s - 1), 1000);
+    return () => clearTimeout(id);
+  }, [resendIn]);
 
   useEffect(() => {
     if (isAuthenticated && user) {
       const dest = user.role === 'admin' || user.role === 'utilisateur-employer'
         ? '/admin/dashboard'
-        : '/services';
+        : clientDest;
       navigate(dest, { replace: true });
     }
-  }, [isAuthenticated, user, navigate]);
+  }, [isAuthenticated, user, navigate, clientDest]);
 
   const handleChange = (e) => {
     setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
     setError('');
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  // resend = true : « Renvoyer un code » ou « Confirmer par email » (même appel, sans le code saisi).
+  const runLogin = async ({ resend = false } = {}) => {
     setLoading(true);
     setError('');
+    setInfo('');
 
     try {
       const payload = {
@@ -46,11 +61,11 @@ const LoginPage = () => {
         password: formData.password,
       };
 
-      if (emailOtpRequired && emailOtp) {
+      if (resend) {
+        if (twoFactorRequired) payload.sendEmailCode = true; // avec 2FA, l'email n'est envoyé que sur demande
+      } else if (emailOtpRequired) {
         payload.emailOtp = emailOtp.trim();
-      }
-
-      if (twoFactorRequired && twoFactorCode) {
+      } else if (twoFactorRequired) {
         payload.twoFactorCode = twoFactorCode.trim();
       }
 
@@ -59,6 +74,14 @@ const LoginPage = () => {
 
       if (data.emailOtpRequired) {
         setEmailOtpRequired(true);
+        setEmailOtp('');
+        setLocked(false);
+        setResendIn(Number(data.resendIn) || 60);
+        if (resend && !data.codeSent) {
+          setInfo(t('auth.codeStillValid', 'Le dernier code envoyé est encore valable.'));
+        } else if (resend && emailOtpRequired) {
+          setInfo(t('auth.codeResent', 'Nouveau code envoyé. Vérifiez votre boîte mail.'));
+        }
         setLoading(false);
         return;
       }
@@ -90,16 +113,34 @@ const LoginPage = () => {
 
       const dest = isAdmin || role === 'utilisateur-employer'
         ? '/admin/dashboard'
-        : '/services';
+        : clientDest;
       navigate(dest, { replace: true });
 
     } catch (err) {
       const msg = err?.response?.data?.message || err?.message || 'Erreur lors de la connexion.';
       setError(msg);
+      if (err?.code === 'ACCOUNT_LOCKED') setLocked(true);
+      // Code faux : le modal reste ouvert, champ vidé pour la tentative suivante.
+      if (emailOtpRequired) setEmailOtp('');
       if (!twoFactorRequired) setTwoFactorRequired(false);
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    runLogin();
+  };
+
+  const backToLogin = () => {
+    setTwoFactorRequired(false);
+    setEmailOtpRequired(false);
+    setTwoFactorCode('');
+    setEmailOtp('');
+    setError('');
+    setInfo('');
+    setLocked(false);
   };
 
   return (
@@ -135,10 +176,10 @@ const LoginPage = () => {
             GSM<span className="bg-gradient-to-r from-cyan-400 to-violet-500 bg-clip-text text-transparent">FACILE</span>
           </h1>
           <p className="text-slate-400 text-sm mt-2">
-            {twoFactorRequired
-              ? t('auth.twoFactorSubtitle')
-              : emailOtpRequired
-                ? t('auth.emailOtpSubtitle', 'Vérification par email')
+            {emailOtpRequired
+              ? t('auth.emailOtpSubtitle', 'Vérification par email')
+              : twoFactorRequired
+                ? t('auth.twoFactorSubtitle')
                 : t('auth.subtitle')}
           </p>
         </div>
@@ -147,7 +188,7 @@ const LoginPage = () => {
         <div className="bg-white/5 backdrop-blur-xl border border-white/10 rounded-3xl p-8 shadow-2xl">
 
           {/* Étape Email OTP */}
-          {emailOtpRequired && !twoFactorRequired && (
+          {emailOtpRequired && (
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="flex flex-col items-center gap-3 p-5 bg-cyan-500/10 rounded-2xl border border-cyan-500/20 text-center">
                 <div className="w-12 h-12 rounded-xl bg-cyan-500/20 flex items-center justify-center">
@@ -166,21 +207,28 @@ const LoginPage = () => {
                   <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
                   <input
                     type="text" value={emailOtp}
-                    onChange={e => { setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); }}
+                    onChange={e => { setEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setError(''); setInfo(''); }}
                     placeholder="000000" maxLength={6} autoFocus inputMode="numeric"
-                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 text-2xl tracking-[0.5em] font-mono text-center transition-all"
+                    disabled={locked}
+                    className="w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border border-white/10 text-white placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50 focus:ring-1 focus:ring-cyan-500/20 text-2xl tracking-[0.5em] font-mono text-center transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
 
               {error && (
-                <div className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl px-4 py-3 text-sm">
+                <div role="alert" className="bg-red-500/10 border border-red-500/20 text-red-400 rounded-xl px-4 py-3 text-sm">
                   {error}
                 </div>
               )}
 
+              {info && !error && (
+                <div role="status" className="bg-emerald-500/10 border border-emerald-500/20 text-emerald-300 rounded-xl px-4 py-3 text-sm">
+                  {info}
+                </div>
+              )}
+
               <button
-                type="submit" disabled={loading || emailOtp.length !== 6}
+                type="submit" disabled={loading || locked || emailOtp.length !== 6}
                 className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-bold text-base hover:from-cyan-400 hover:to-violet-500 transition-all duration-300 shadow-[0_0_25px_-5px_rgba(34,211,238,0.4)] hover:shadow-[0_0_35px_-5px_rgba(34,211,238,0.6)] disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {loading
@@ -190,7 +238,19 @@ const LoginPage = () => {
 
               <button
                 type="button"
-                onClick={() => { setEmailOtpRequired(false); setEmailOtp(''); setError(''); }}
+                onClick={() => runLogin({ resend: true })}
+                disabled={loading || locked || resendIn > 0}
+                className="w-full py-2.5 rounded-xl border border-cyan-500/30 text-cyan-300 hover:text-white hover:border-cyan-400/60 text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                <RefreshCw className="w-4 h-4" />
+                {resendIn > 0
+                  ? t('auth.resendCodeIn', { s: resendIn, defaultValue: 'Renvoyer un code ({{s}} s)' })
+                  : t('auth.resendCode', 'Renvoyer un code')}
+              </button>
+
+              <button
+                type="button"
+                onClick={backToLogin}
                 className="w-full py-2.5 rounded-xl border border-white/10 text-slate-400 hover:text-white hover:border-white/20 text-sm transition-all"
               >
                 {t('auth.backToLogin')}
@@ -231,6 +291,9 @@ const LoginPage = () => {
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
                 </div>
+                <p className="mt-2 text-right text-sm">
+                  <Link to="/forgot-password" className="text-cyan-400 hover:text-cyan-300 transition-colors">{t('auth.forgotPassword')}</Link>
+                </p>
               </div>
 
               {error && (
@@ -250,7 +313,7 @@ const LoginPage = () => {
 
               <p className="text-center text-sm text-slate-400">
                 {t('auth.noAccount')}{' '}
-                <Link to="/register" className="text-cyan-400 hover:text-cyan-300 transition-colors font-medium">
+                <Link to="/register" state={location.state} className="text-cyan-400 hover:text-cyan-300 transition-colors font-medium">
                   {t('auth.register')}
                 </Link>
               </p>
@@ -258,7 +321,7 @@ const LoginPage = () => {
           )}
 
           {/* Étape 2 — Code 2FA */}
-          {twoFactorRequired && (
+          {twoFactorRequired && !emailOtpRequired && (
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="flex flex-col items-center gap-3 p-5 bg-cyan-500/10 rounded-2xl border border-cyan-500/20 text-center">
                 <div className="w-12 h-12 rounded-xl bg-cyan-500/20 flex items-center justify-center">
@@ -301,7 +364,17 @@ const LoginPage = () => {
 
               <button
                 type="button"
-                onClick={() => { setTwoFactorRequired(false); setEmailOtpRequired(false); setTwoFactorCode(''); setEmailOtp(''); setError(''); }}
+                onClick={() => runLogin({ resend: true })}
+                disabled={loading || locked}
+                className="w-full py-2.5 rounded-xl border border-cyan-500/30 text-cyan-300 hover:text-white hover:border-cyan-400/60 text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              >
+                <Mail className="w-4 h-4" />
+                {t('auth.confirmByEmail', 'Confirmer par email')}
+              </button>
+
+              <button
+                type="button"
+                onClick={backToLogin}
                 className="w-full py-2.5 rounded-xl border border-white/10 text-slate-400 hover:text-white hover:border-white/20 text-sm transition-all"
               >
                 {t('auth.backToLogin')}

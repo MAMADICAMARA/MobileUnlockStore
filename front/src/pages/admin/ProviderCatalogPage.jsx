@@ -8,9 +8,34 @@ import {
   BookOpen, Plus, Trash2, Layers, Key, Upload,
 } from 'lucide-react';
 import adminService from '../../services/adminService';
+import { GN_RATE } from '../../hooks/useCurrency';
+import { formatMoney } from '../../utils/money';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const PUBLISHED_CATEGORIES = ['IMEI', 'Server', 'Rental', 'Credit'];
+
+// Coût du fournisseur ramené en FG, la monnaie des prix de vente ; null si on ne sait pas le convertir.
+function costInFG(price, currency) {
+  if (price == null || !Number.isFinite(Number(price))) return null;
+  const code = String(currency || 'GNF').toUpperCase();
+  if (code === 'GNF' || code === 'FG') return Number(price);
+  return code === 'USD' || code === 'USDT' ? Number(price) * GN_RATE : null;
+}
+
+const Margin = ({ cost, currency, sellingPrice }) => {
+  if (cost == null || !(sellingPrice > 0)) return null;
+  const inFG = costInFG(cost, currency);
+  const shown = `Coût : ${formatMoney(cost, currency)}`;
+  if (inFG === null) return <p className="text-xs text-gray-400 mt-1">{shown} · marge non calculée (devise sans taux)</p>;
+  const loss = sellingPrice < inFG;
+  return (
+    <p className={`text-xs mt-1 ${loss ? 'font-semibold text-red-500' : 'text-gray-400'}`}>
+      {loss ? 'Vente à perte : ' : 'Marge : '}
+      {formatMoney(sellingPrice - inFG)}{inFG > 0 && ` (${(((sellingPrice / inFG) - 1) * 100).toFixed(0)} %)`} · {shown}
+      {inFG !== Number(cost) && ` ≈ ${formatMoney(inFG)}`}
+    </p>
+  );
+};
 
 function deriveCategory(serviceType) {
   const t = String(serviceType || '').toLowerCase();
@@ -44,6 +69,7 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
   const [imageUploading, setImageUploading]       = useState(false);
   const [imageUploadError, setImageUploadError]   = useState('');
   const overlayRef = useRef(null);
+  const cur = providerCurrency || item.currency || '';
 
   const addGuide    = () => setGuides(g => [...g, { title: '', content: '' }]);
   const removeGuide = (i) => setGuides(g => g.filter((_, idx) => idx !== i));
@@ -69,6 +95,9 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
 
   const handleSave = async () => {
     setError('');
+    const cost = costInFG(item.price, cur);
+    if (isPublished && cost !== null && Number(sellingPrice) > 0 && Number(sellingPrice) < cost
+      && !window.confirm(`Le prix de vente est inférieur au coût (${formatMoney(cost)}) : chaque commande sera vendue à perte.\n\nEnregistrer quand même ?`)) return;
     const sp = sellingPrice === '' ? null : Number(sellingPrice);
     if (sp !== null && (isNaN(sp) || sp < 0)) { setError('Prix invalide'); return; }
     if (isPublished && (sp === null || sp === 0)) { setError('Définissez un prix de vente avant de publier'); return; }
@@ -133,7 +162,6 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const cur = providerCurrency || item.currency || '';
 
   return createPortal(
     <div
@@ -339,12 +367,7 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
               placeholder="Ex: 15000"
               className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             />
-            {item.price != null && sellingPrice !== '' && !isNaN(Number(sellingPrice)) && Number(sellingPrice) > 0 && (
-              <p className="text-xs text-gray-400 mt-1">
-                Marge : {(((Number(sellingPrice) / (item.price || 1)) - 1) * 100).toFixed(0)}%
-                <span className="ml-2 text-gray-300">· Coût : {item.price} {cur}</span>
-              </p>
-            )}
+            <Margin cost={item.price} currency={cur} sellingPrice={Number(sellingPrice)} />
           </div>
 
           {/* ── Quantité min/max ── */}
@@ -963,11 +986,11 @@ const ProviderCatalogPage = () => {
       {/* En-tête */}
       <div className="flex flex-wrap items-center gap-3">
         <button onClick={() => navigate('/admin/providers')}
-          className="p-2 rounded-lg border border-gray-200 dark:border-white/10 hover:bg-gray-100 dark:hover:bg-white/10 transition">
-          <ArrowLeft className="w-5 h-5 text-gray-600 dark:text-gray-300" />
+          className="p-2 rounded-lg border border-white/10 hover:bg-white/10 transition">
+          <ArrowLeft className="w-5 h-5 text-gray-300" />
         </button>
         <div className="flex-1 min-w-0">
-          <h1 className="text-xl font-bold text-gray-800 dark:text-white truncate">
+          <h1 className="text-xl font-bold text-white truncate">
             Catalogue — {provider?.name || '…'}
           </h1>
           {sync?.lastSyncAt && (
@@ -1078,18 +1101,18 @@ const ProviderCatalogPage = () => {
           <input
             value={search} onChange={e => setSearch(e.target.value)}
             placeholder="Rechercher par nom, catégorie ou ID…"
-            className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 dark:border-white/15 dark:bg-slate-800 dark:text-white rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
+            className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 bg-white text-gray-900 dark:border-white/15 dark:bg-slate-800 dark:text-white rounded-lg focus:ring-2 focus:ring-indigo-500 outline-none"
           />
         </div>
         {categories.length > 0 && (
           <select value={categoryFilter} onChange={e => setCategoryFilter(e.target.value)}
-            className="px-3 py-2 text-sm border border-gray-200 dark:border-white/15 dark:bg-slate-800 dark:text-white rounded-lg">
+            className="px-3 py-2 text-sm border border-gray-200 bg-white text-gray-900 dark:border-white/15 dark:bg-slate-800 dark:text-white rounded-lg">
             <option value="">Toutes catégories</option>
             {categories.map(c => <option key={c} value={c}>{c}</option>)}
           </select>
         )}
         <select value={showFilter} onChange={e => setShowFilter(e.target.value)}
-          className="px-3 py-2 text-sm border border-gray-200 dark:border-white/15 dark:bg-slate-800 dark:text-white rounded-lg">
+          className="px-3 py-2 text-sm border border-gray-200 bg-white text-gray-900 dark:border-white/15 dark:bg-slate-800 dark:text-white rounded-lg">
           <option value="all">Tous</option>
           <option value="published">Publiés</option>
           <option value="draft">Non publiés</option>

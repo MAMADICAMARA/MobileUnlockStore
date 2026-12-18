@@ -109,14 +109,14 @@ const PaymentProviderConfig = () => {
     }
   };
 
-  if (loading) return <div className="p-12 text-center text-gray-500">Chargement...</div>;
+  if (loading) return <div className="p-12 text-center text-gray-400">Chargement...</div>;
   if (!provider) return <div className="p-12 text-center text-red-500">{error || 'Provider introuvable.'}</div>;
 
   const keyFields = KEY_FIELDS[provider.slug] || [];
 
   return (
     <div className="space-y-6 max-w-3xl">
-      <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-white">Configuration — {provider.name}</h1>
+      <h1 className="text-2xl sm:text-3xl font-bold text-white">Configuration — {provider.name}</h1>
 
       {error && <div className="p-3 rounded-lg bg-red-50 text-red-700 text-sm border border-red-200">{error}</div>}
 

@@ -1,68 +1,49 @@
+'use strict';
 const express = require('express');
-const router  = express.Router();
-const Faq     = require('../models/Faq');
+const Faq = require('../models/Faq');
 const { protect, admin } = require('../middleware/authMiddleware');
+const { BadRequest, text, requireIds } = require('../utils/input');
 
-// GET /api/faq — public
+const router = express.Router();
+requireIds(router, 'id');
+
+const notFound = () => new BadRequest('FAQ introuvable.', { status: 404 });
+
+/** Champs présents dans la demande, vérifiés un par un. */
+function readFaq(body) {
+  const fields = {};
+  if (body.question !== undefined) fields.question = text(body.question, 'La question', { min: 5, max: 500 });
+  if (body.answer !== undefined) fields.answer = text(body.answer, 'La réponse', { min: 5, max: 5000 });
+  if (body.category !== undefined) fields.category = text(body.category, 'La catégorie', { max: 100 }) || 'général';
+  if (body.order !== undefined) {
+    if (body.order === null || typeof body.order === 'object' || !Number.isFinite(Number(body.order))) throw new BadRequest('Ordre : nombre attendu.');
+    fields.order = Number(body.order);
+  }
+  if (body.isActive !== undefined) {
+    if (typeof body.isActive !== 'boolean') throw new BadRequest('État : vrai ou faux attendu.');
+    fields.isActive = body.isActive;
+  }
+  return fields;
+}
+
 router.get('/', async (req, res) => {
-  try {
-    const faqs = await Faq.find({ isActive: true }).sort({ order: 1, createdAt: 1 });
-    res.json({ success: true, data: faqs });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  res.json({ success: true, data: await Faq.find({ isActive: true }).sort({ order: 1, createdAt: 1 }) });
 });
 
-const validateFaq = (question, answer) => {
-  if (!question || typeof question !== 'string' || question.trim().length < 5 || question.length > 500)
-    return 'La question doit contenir entre 5 et 500 caractères.';
-  if (!answer || typeof answer !== 'string' || answer.trim().length < 5 || answer.length > 5000)
-    return 'La réponse doit contenir entre 5 et 5000 caractères.';
-  return null;
-};
-
-// POST /api/faq — admin
 router.post('/', protect, admin, async (req, res) => {
-  try {
-    const { question, answer, category, order } = req.body;
-    const err = validateFaq(question, answer);
-    if (err) return res.status(400).json({ success: false, message: err });
-    const faq = await Faq.create({ question, answer, category, order });
-    res.status(201).json({ success: true, data: faq });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  const fields = readFaq({ ...req.body, question: req.body.question ?? '', answer: req.body.answer ?? '' });
+  res.status(201).json({ success: true, data: await Faq.create(fields) });
 });
 
-// PUT /api/faq/:id — admin
 router.put('/:id', protect, admin, async (req, res) => {
-  try {
-    const { question, answer, category, order, isActive } = req.body;
-    if (question !== undefined || answer !== undefined) {
-      const e = validateFaq(question ?? '', answer ?? '');
-      if (e) return res.status(400).json({ success: false, message: e });
-    }
-    const faq = await Faq.findByIdAndUpdate(
-      req.params.id,
-      { question, answer, category, order, isActive },
-      { new: true, runValidators: true }
-    );
-    if (!faq) return res.status(404).json({ success: false, message: 'FAQ introuvable.' });
-    res.json({ success: true, data: faq });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  const faq = await Faq.findByIdAndUpdate(req.params.id, { $set: readFaq(req.body) }, { returnDocument: 'after', runValidators: true });
+  if (!faq) throw notFound();
+  res.json({ success: true, data: faq });
 });
 
-// DELETE /api/faq/:id — admin
 router.delete('/:id', protect, admin, async (req, res) => {
-  try {
-    const faq = await Faq.findByIdAndDelete(req.params.id);
-    if (!faq) return res.status(404).json({ success: false, message: 'FAQ introuvable.' });
-    res.json({ success: true });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  if (!await Faq.findByIdAndDelete(req.params.id)) throw notFound();
+  res.json({ success: true });
 });
 
 module.exports = router;

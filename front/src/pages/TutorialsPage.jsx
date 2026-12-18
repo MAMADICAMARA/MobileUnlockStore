@@ -10,7 +10,13 @@ import Dialog from '../components/ui/Dialog';
 import tutorialService from '../services/tutorialService';
 import { youtubeEmbedUrl } from '../utils/youtube';
 
-const GRID = 'grid gap-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
+const GRID = 'grid gap-6 min-[560px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4';
+
+// La vidéo (16/9) et son titre tiennent toujours en entier dans l'écran : la largeur dépend aussi de la hauteur.
+// Téléphone debout : toute la largeur. Téléphone couché (moins de 500 px de haut) : marges minimales.
+const PLAYER_SIZE =
+  'w-[min(1280px,94vw,calc((100dvh-7.5rem)*16/9))] max-sm:w-screen max-sm:rounded-none max-sm:border-x-0 ' +
+  '[@media(max-height:500px)]:max-h-none [@media(max-height:500px)]:w-[min(94vw,calc((100dvh-4rem)*16/9))]';
 
 const Skeleton = () => (
   <div className={GRID} aria-hidden="true">
@@ -101,7 +107,7 @@ const TutorialsPage = () => {
               <button
                 type="button"
                 onClick={load}
-                className="mt-4 rounded-xl border border-slate-300 px-5 py-2 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/20 dark:text-white dark:hover:bg-white/10"
+                className="mt-4 rounded-xl border border-slate-300 px-5 py-3 text-sm font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-white/20 dark:text-white dark:hover:bg-white/10"
               >
                 {t('common.retry')}
               </button>
@@ -113,8 +119,7 @@ const TutorialsPage = () => {
       <Footer />
 
       {playing && (
-        // La largeur tient compte de la hauteur d'écran pour que la vidéo reste entière en mode paysage
-        <Dialog title={playing.title} onClose={() => setPlaying(null)} className="w-[min(960px,94vw,calc((100dvh-7rem)*16/9))]">
+        <Dialog title={playing.title} onClose={() => setPlaying(null)} className={PLAYER_SIZE}>
           <Player tutorial={playing} />
         </Dialog>
       )}

@@ -235,7 +235,7 @@ const AdminContentPage = () => {
                 placeholder="Rechercher dans la FAQ..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-4 pr-4 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none transition-all duration-300"
+                className="w-full pl-4 pr-4 py-3 bg-gray-50 text-gray-900 border border-gray-200 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none transition-all duration-300"
               />
             </div>
             
@@ -243,7 +243,7 @@ const AdminContentPage = () => {
               <select
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-full pl-4 pr-10 py-3 bg-gray-50 border border-gray-200 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none appearance-none transition-all duration-300"
+                className="w-full pl-4 pr-10 py-3 bg-gray-50 text-gray-900 border border-gray-200 rounded-xl focus:ring-2 focus:ring-purple-500 focus:border-transparent outline-none appearance-none transition-all duration-300"
               >
                 {categories.map(cat => (
                   <option key={cat} value={cat}>
@@ -385,7 +385,7 @@ const AdminContentPage = () => {
                   <QuestionMarkCircleIcon className="h-8 w-8 text-gray-400" />
                 </div>
                 <p className="text-gray-500 text-lg font-medium">Aucune question trouvée</p>
-                <p className="text-gray-400 text-sm mt-1">
+                <p className="text-gray-600 text-sm mt-1">
                   {searchTerm || categoryFilter !== 'all' ? 'Essayez de modifier vos filtres' : 'Commencez par ajouter une question'}
                 </p>
               </div>

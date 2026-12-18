@@ -1,19 +1,20 @@
 // src/pages/forum/ForumHomePage.jsx
-import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
-import { MessageSquare, Users, Hash, TrendingUp, PenSquare } from 'lucide-react';
+// Onglets de catégories (« Tout » par défaut) et fil de publications à défilement infini.
+import { useState, useEffect, useRef } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { MessageSquare, PenSquare } from 'lucide-react';
 import forumService from '../../services/forumService';
 import useAuth from '../../hooks/useAuth';
-
-const ICON_MAP = { MessageSquare, Hash, Users };
+import ForumFeed from '../../components/forum/ForumFeed';
 
 // ── Sidebar ──────────────────────────────────────────────────────────────────
 
-const Sidebar = ({ categories }) => {
+const Sidebar = ({ categories, newPostUrl }) => {
   const totalThreads = categories.reduce((s, c) => s + (c.threadCount || 0), 0);
 
   return (
-    <aside className="space-y-4">
+    // Masquée sous 1024 px : sous un fil sans fin, elle serait inaccessible.
+    <aside className="hidden lg:block space-y-4">
       {/* CTA */}
       <div
         className="rounded-xl p-5 text-white"
@@ -24,7 +25,7 @@ const Sidebar = ({ categories }) => {
           Partagez votre expertise avec la communauté GSM.
         </p>
         <Link
-          to="/forum"
+          to={newPostUrl}
           className="inline-flex items-center gap-2 px-4 py-2 bg-white/20 hover:bg-white/30 rounded-lg text-sm font-semibold transition-colors"
         >
           <PenSquare className="w-4 h-4" /> Poster un sujet
@@ -63,42 +64,53 @@ const Sidebar = ({ categories }) => {
         </div>
       </div>
 
-      {/* Catégories rapides */}
-      {categories.length > 0 && (
-        <div
-          className="rounded-xl p-5 border"
-          style={{
-            background: 'rgba(255,255,255,0.03)',
-            borderColor: 'rgba(255,255,255,0.08)',
-          }}
-        >
-          <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider mb-3">
-            Catégories
-          </h3>
-          <ul className="space-y-1.5">
-            {categories.map(cat => (
-              <li key={cat._id}>
-                <Link
-                  to={`/forum/${cat.slug}`}
-                  className="flex items-center justify-between text-sm text-gray-300 hover:text-white transition-colors py-1"
-                >
-                  <span className="truncate">{cat.name}</span>
-                  <span className="text-xs text-gray-500 flex-shrink-0 ml-2">
-                    {cat.threadCount ?? 0}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
     </aside>
+  );
+};
+
+// ── Onglets ──────────────────────────────────────────────────────────────────
+
+const Tabs = ({ categories, slug }) => {
+  const barRef = useRef(null);
+
+  // Sur téléphone, amène l'onglet actif dans la partie visible de la barre.
+  useEffect(() => {
+    const bar = barRef.current;
+    const tab = bar?.querySelector('[aria-current]');
+    if (tab) bar.scrollTo({ left: tab.offsetLeft - (bar.clientWidth - tab.offsetWidth) / 2, behavior: 'smooth' });
+  }, [slug, categories]);
+
+  const tabs = [
+    { key: 'all', name: 'Tout', to: '/forum', active: !slug, count: categories.reduce((s, c) => s + (c.threadCount || 0), 0) },
+    ...categories.map(c => ({ key: c._id, name: c.name, to: `/forum/${c.slug}`, active: c.slug === slug, count: c.threadCount || 0 })),
+  ];
+
+  return (
+    <nav aria-label="Catégories du forum" className="sticky top-[var(--header-h,0px)] z-20 bg-[#070b1a]/95 backdrop-blur border-b border-white/10">
+      <div ref={barRef} className="relative max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        {tabs.map(tab => (
+          <Link
+            key={tab.key}
+            to={tab.to}
+            preventScrollReset
+            aria-current={tab.active ? 'page' : undefined}
+            className={`flex-shrink-0 min-h-[48px] px-4 inline-flex items-center gap-2 border-b-2 text-sm font-semibold whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:bg-white/10 ${
+              tab.active ? 'border-blue-500 text-white' : 'border-transparent text-gray-400 hover:text-white'
+            }`}
+          >
+            {tab.name}
+            <span className={`px-1.5 rounded-full text-xs ${tab.active ? 'bg-blue-500/20 text-blue-300' : 'bg-white/[0.06] text-gray-400'}`}>{tab.count}</span>
+          </Link>
+        ))}
+      </div>
+    </nav>
   );
 };
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 const ForumHomePage = () => {
+  const { slug }                        = useParams();
   const { user }                        = useAuth();
   const [categories, setCategories]     = useState([]);
   const [loading, setLoading]           = useState(true);
@@ -110,6 +122,18 @@ const ForumHomePage = () => {
       .catch(() => setError('Impossible de charger les catégories.'))
       .finally(() => setLoading(false));
   }, []);
+
+  // Changement d'onglet en bas du fil : on remonte juste au début du contenu.
+  const contentRef = useRef(null);
+  useEffect(() => {
+    const content = contentRef.current;
+    const stickyHeight = parseFloat(getComputedStyle(content).scrollMarginTop) || 0; // header + onglets
+    if (content.getBoundingClientRect().top < stickyHeight) content.scrollIntoView({ behavior: 'instant' });
+  }, [slug]);
+
+  const current    = categories.find(c => c.slug === slug);
+  const target     = current || categories[0];
+  const newPostUrl = target ? `/forum/${target.slug}/new` : '/forum';
 
   return (
     <div style={{ background: '#070b1a', minHeight: '100vh' }}>
@@ -155,7 +179,7 @@ const ForumHomePage = () => {
 
           <p className="text-gray-400 text-sm mb-6 max-w-2xl">
             La communauté de référence pour techniciens et revendeurs GSM francophones.
-            Tutoriels, questions, astuces et bien plus.
+            tutoriels, questions, astuces et bien plus.
           </p>
 
           {/* stats bar */}
@@ -176,9 +200,9 @@ const ForumHomePage = () => {
                 <span className="text-xs text-gray-500">{lbl}</span>
               </div>
             ))}
-            {user && (
+            {user && target && (
               <Link
-                to={categories[0] ? `/forum/${categories[0].slug}/new` : '/forum'}
+                to={newPostUrl}
                 className="ml-auto inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold text-white transition-colors"
                 style={{ background: 'linear-gradient(135deg,#2563eb,#7c3aed)' }}
               >
@@ -189,8 +213,10 @@ const ForumHomePage = () => {
         </div>
       </div>
 
+      <Tabs categories={categories} slug={slug} />
+
       {/* ── Content ── */}
-      <div className="max-w-6xl mx-auto px-4 py-8">
+      <div ref={contentRef} className="scroll-mt-[calc(var(--header-h,0px)+48px)] min-h-screen max-w-6xl mx-auto px-4 py-8">
 
         {error && (
           <div
@@ -206,100 +232,23 @@ const ForumHomePage = () => {
         )}
 
         {/* P2 : two-col layout */}
-        <div className="flex flex-col lg:grid lg:gap-6" style={{ gridTemplateColumns: '1fr 320px' }}>
+        <div className="flex flex-col lg:grid lg:gap-6" style={{ gridTemplateColumns: 'minmax(0,1fr) 320px' }}>
 
           {/* ── Main column ── */}
-          <main>
-            {/* Section title */}
-            <div className="flex items-center gap-2 mb-4">
-              <TrendingUp className="w-4 h-4 text-blue-400" />
-              <span className="text-sm font-semibold text-gray-300 uppercase tracking-wider">
-                Catégories
-              </span>
-              <span className="text-xs text-gray-600 font-normal">— Choisissez un sujet</span>
-            </div>
-
-            {/* P1 : cat-grid */}
-            {loading ? (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                {[1,2,3,4,5,6].map(i => (
-                  <div
-                    key={i}
-                    className="h-32 rounded-xl animate-pulse"
-                    style={{ background: 'rgba(255,255,255,0.04)' }}
-                  />
-                ))}
-              </div>
-            ) : categories.length === 0 ? (
+          <main className="w-full max-w-2xl mx-auto min-w-0">
+            {current?.description && <p className="mb-4 text-sm text-gray-400 break-words">{current.description}</p>}
+            {!loading && !error && categories.length === 0 ? (
               <div className="text-center py-16 text-gray-500">
                 <MessageSquare className="w-10 h-10 mx-auto mb-3 opacity-30" />
                 <p>Aucune catégorie pour l'instant.</p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
-                {categories.map(cat => {
-                  const Icon = ICON_MAP[cat.icon] || MessageSquare;
-                  return (
-                    <Link
-                      key={cat._id}
-                      to={`/forum/${cat.slug}`}
-                      className="group relative rounded-xl p-5 border transition-all duration-200 hover:-translate-y-0.5"
-                      style={{
-                        background: 'rgba(255,255,255,0.03)',
-                        borderColor: 'rgba(255,255,255,0.08)',
-                      }}
-                      onMouseEnter={e => {
-                        e.currentTarget.style.borderColor = 'rgba(59,130,246,0.4)';
-                        e.currentTarget.style.background  = 'rgba(255,255,255,0.06)';
-                      }}
-                      onMouseLeave={e => {
-                        e.currentTarget.style.borderColor = 'rgba(255,255,255,0.08)';
-                        e.currentTarget.style.background  = 'rgba(255,255,255,0.03)';
-                      }}
-                    >
-                      {/* top accent line on hover */}
-                      <div
-                        className="absolute top-0 left-0 right-0 h-0.5 rounded-t-xl opacity-0 group-hover:opacity-100 transition-opacity"
-                        style={{ background: 'linear-gradient(90deg,#3b82f6,#8b5cf6)' }}
-                      />
-
-                      <div
-                        className="w-10 h-10 rounded-lg flex items-center justify-center mb-3"
-                        style={{ background: 'rgba(59,130,246,0.15)' }}
-                      >
-                        <Icon className="w-5 h-5 text-blue-400" />
-                      </div>
-
-                      <p className="font-semibold text-white mb-1">{cat.name}</p>
-                      {cat.description && (
-                        <p className="text-xs text-gray-400 leading-relaxed mb-3 line-clamp-2">
-                          {cat.description}
-                        </p>
-                      )}
-
-                      <div className="flex items-center justify-between mt-auto">
-                        <span className="text-xs text-gray-500">
-                          {cat.threadCount ?? 0} sujet{cat.threadCount !== 1 ? 's' : ''}
-                        </span>
-                        <span
-                          className="text-xs px-2 py-0.5 rounded-full"
-                          style={{
-                            background: 'rgba(59,130,246,0.1)',
-                            color: '#60a5fa',
-                          }}
-                        >
-                          Voir →
-                        </span>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
+              <ForumFeed key={slug || 'all'} slug={slug} />
             )}
           </main>
 
           {/* ── Sidebar ── */}
-          <Sidebar categories={categories} />
+          <Sidebar categories={categories} newPostUrl={newPostUrl} />
         </div>
       </div>
     </div>

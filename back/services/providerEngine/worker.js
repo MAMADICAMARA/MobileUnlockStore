@@ -1,35 +1,46 @@
 'use strict';
 // Boucle de travail séquentielle : un cycle complet avant le prochain setTimeout.
-// Chaque tick : (1) récupère les verrous expirés, (2) place les commandes dues,
-// (3) sonde les commandes suivies, (4) réconcilie les commandes inconnues.
+// Chaque cycle : verrous expirés → commandes à placer → commandes à suivre → issues inconnues.
+//
+// Règles tenues ici :
+//  - seules les commandes encore « En cours » sont touchées : annulée ou finie à la main, elle ne part plus ;
+//  - la plus anciennement due passe d'abord, et un fournisseur muet ne bloque pas les autres ;
+//  - la référence est écrite dans la même opération que le verrou, AVANT l'envoi ;
+//  - toute écriture vérifie que la commande n'a pas bougé entre-temps ; un incident = une alerte.
 
 const Order = require('../../models/Order');
 const Provider = require('../../models/Provider');
-const ProviderEvent = require('../../models/ProviderEvent');
-const { adapterFor } = require('../providers');
+const ProviderCatalogItem = require('../../models/ProviderCatalogItem');
 const { buildReference } = require('../providers/core/reference');
 const { buildProviderFields, normalizeFieldDef } = require('../providers/core/fields');
-const { placementDecision, readDecision, ProviderError, ERROR_KIND } = require('../providers/core/errors');
-const { ENGINE_STATE, PROVIDER_STATUS, PLACEABLE_STATES, POLLABLE_STATES, RECONCILABLE_STATES, engineStateForProviderStatus, localStatusForEngineState, LOCAL_STATUS } = require('../providers/core/states');
-const { redact } = require('../providers/core/redact');
-const { notifyAllAdmins } = require('../notify');
-const { deliverOrder, markNotPlaced, transitionEngineState } = require('./settlement');
+const { placementDecision, PLACEMENT_DECISION, ERROR_KIND } = require('../providers/core/errors');
+const { ENGINE_STATE, PLACEABLE_STATES, POLLABLE_STATES, RECONCILABLE_STATES, LOCAL_ACTIVE_STATUSES } = require('../providers/core/states');
+const { openSecrets } = require('../../utils/orderSecrets');
+const { notifyAllAdmins } = require('../../utils/notifications');
+const { serviceNameOf } = require('../orderNotices');
+const { markNotPlaced, transitionEngineState, recordEvent } = require('./settlement');
+const { HOLD, holdFor, pauseProvider, remindWaiting, coolDown } = require('./health');
+const { TRACKED_FIELDS, short, contextOf, openAdapter, findAtProvider, applyStatus, markUnavailable, readFailed } = require('./tracking');
+const { alertOnce, day } = require('./alerts');
 
-const LOCK_DURATION_MS = 90_000;
+const MINUTE = 60_000;
 const DEFAULT_INTERVAL_MS = 10_000;
-const RETRY_DELAY_MS = 15 * 60 * 1000;
-const POLL_INITIAL_MS = 60_000;
-const POLL_STEP_MS = 120_000;
-const POLL_MAX_MS = 30 * 60 * 1000;
-const UNAVAILABLE_BACKOFF_MS = 10 * 60 * 1000;
-const MAX_PLACEMENT_ERRORS = 3;
-const RECONCILE_DELAY_MS = 30 * 60 * 1000;
+const LOCK_MARGIN_MS = MINUTE;
+const FIRST_READ_MS = MINUTE;
+const UNEXPECTED_DELAY_MS = 5 * MINUTE;
+const RETRY_DELAYS_S = [60, 300, 900];
+const RECONCILE_DELAYS_MS = [2 * MINUTE, 10 * MINUTE, 30 * MINUTE, 60 * MINUTE, 360 * MINUTE];
+
+const PLACED_FIELDS = `${TRACKED_FIELDS} userId serviceId catalogItemId userSubmittedData quantity providerProductId providerAttempt providerPlacementErrors`;
+
+/** Renvoyé par une étape quand le fournisseur ne répond pas : ses autres commandes attendent le cycle suivant. */
+const SILENT = Symbol('silent');
 
 let workerTimer = null;
 let workerRunning = false;
 
 function startProviderWorker({ intervalMs = DEFAULT_INTERVAL_MS } = {}) {
-  if (workerTimer) return;
+  if (workerRunning) return;
   console.log(`✅ Moteur fournisseur démarré (tick: ${intervalMs}ms)`);
   const tick = async () => {
     try { await runWorkerTick(); } catch (e) { console.error('[worker] erreur cycle:', e.message); }
@@ -44,327 +55,359 @@ async function stopProviderWorker() {
   if (workerTimer) { clearTimeout(workerTimer); workerTimer = null; }
 }
 
-async function runWorkerTick({ now = new Date() } = {}) {
-  const recovered = await recoverExpiredLocks(now);
-  const placed = await processPlaceable(now);
-  const polled = await processPollable(now);
-  const reconciled = await processReconcilable(now);
+/** @param {{now?:Date}} [options] heure imposée par les tests */
+async function runWorkerTick({ now } = {}) {
+  const clock = () => now || new Date();
+  const recovered = await recoverExpiredLocks(clock());
+  const placed = await eachDue({ states: PLACEABLE_STATES, limit: 20, fields: PLACED_FIELDS }, clock, placeOne);
+  const polled = await eachDue({ states: POLLABLE_STATES, limit: 30, fields: TRACKED_FIELDS }, clock, pollOne);
+  const reconciled = await eachDue({ states: RECONCILABLE_STATES, limit: 10, fields: TRACKED_FIELDS }, clock, reconcileOne);
   return { recovered, placed, polled, reconciled };
 }
 
-async function recoverExpiredLocks(now) {
-  const result = await Order.updateMany(
-    { providerState: ENGINE_STATE.PLACING, providerLockedUntil: { $lt: now } },
-    { $set: { providerState: ENGINE_STATE.UNKNOWN, providerLockedUntil: null, providerLastError: 'Verrou de placement expiré (crash probable)' } },
-  );
-  const count = result.modifiedCount || 0;
-  if (count > 0) {
-    notifyAllAdmins({ title: 'Verrous expirés', message: `${count} commande(s) passée(s) à l'état inconnu après expiration du verrou de placement.`, type: 'warning' }).catch(() => {});
-  }
-  return count;
-}
+const dueNow = (states, now) => ({
+  providerState: { $in: states },
+  status: { $in: LOCAL_ACTIVE_STATUSES },
+  $or: [{ providerNextActionAt: null }, { providerNextActionAt: { $lte: now } }],
+});
 
-async function processPlaceable(now) {
-  const orders = await Order.find({
-    providerState: { $in: PLACEABLE_STATES },
-    $or: [{ providerNextActionAt: null }, { providerNextActionAt: { $lte: now } }],
-  }).select('_id providerId providerProductId providerAttempt providerWorkflow userId serviceDetails').limit(20).lean();
-
-  let placed = 0;
+async function eachDue({ states, limit, fields }, clock, work) {
+  const orders = await Order.find(dueNow(states, clock())).sort({ providerNextActionAt: 1, createdAt: 1 }).limit(limit).select(fields).lean();
+  const silent = new Set();
+  let done = 0;
   for (const order of orders) {
-    try { await placeOne(order, now); placed++; } catch (e) { console.error(`[worker] placeOne ${order._id}:`, e.message); }
-  }
-  return placed;
-}
-
-async function placeOne(order, now) {
-  const orderId = String(order._id);
-  const lockUntil = new Date(now.getTime() + LOCK_DURATION_MS);
-
-  // Verrou atomique
-  const locked = await Order.findOneAndUpdate(
-    { _id: order._id, providerState: { $in: PLACEABLE_STATES }, $or: [{ providerNextActionAt: null }, { providerNextActionAt: { $lte: now } }] },
-    { $set: { providerState: ENGINE_STATE.PLACING, providerLockedUntil: lockUntil } },
-    { new: true },
-  );
-  if (!locked) return; // pris par un autre worker
-
-  const provider = await Provider.findById(locked.providerId).lean();
-  // Vérification sur champs directs (lean = pas de méthodes Mongoose)
-  if (!provider || !provider.isActive || !provider.automationEnabled) {
-    await Order.findByIdAndUpdate(order._id, { $set: { providerState: ENGINE_STATE.RETRY_WAIT, providerLockedUntil: null, providerNextActionAt: new Date(now.getTime() + RETRY_DELAY_MS), providerLastError: 'Fournisseur non automatisable (isActive ou automationEnabled manquant)' } });
-    return;
-  }
-
-  const adapter = adapterFor(provider);
-  const ctx = adapter.createContext(provider);
-
-  // Construire la référence et les champs
-  const attempt = locked.providerAttempt || 1;
-  const referenceId = buildReference(orderId, attempt);
-
-  // Persister la référence avant tout envoi
-  const claimed = await Order.findOneAndUpdate(
-    { _id: order._id, providerState: ENGINE_STATE.PLACING, providerReferenceId: { $in: [null, referenceId] } },
-    { $set: { providerReferenceId: referenceId, providerSentAt: new Date() } },
-    { new: true },
-  );
-  if (!claimed) {
-    await Order.findByIdAndUpdate(order._id, { $set: { providerState: ENGINE_STATE.UNKNOWN, providerLockedUntil: null } });
-    return;
-  }
-
-  // Champs utilisateur
-  // Pour les commandes catalogue (catalogItemId), les données sont dans userSubmittedData
-  // et ont déjà été validées contre item.fields à la création — on les passe directement.
-  // Pour les services manuels, on utilise provider.fieldMapping (legacy).
-  let fields, missing = [], invalid = [], quantityField = null;
-  if (locked.catalogItemId) {
-    const rawData = locked.userSubmittedData;
-    fields = rawData instanceof Map ? Object.fromEntries(rawData) : (rawData || {});
-  } else {
-    const userData = (locked.serviceDetails && locked.serviceDetails.inputData) || {};
-    const catalogFields = (provider.fieldMapping || []).map(normalizeFieldDef);
-    ({ fields, missing, invalid, quantityField } = buildProviderFields({ schema: catalogFields, userData, quantity: (locked.serviceDetails && locked.serviceDetails.quantity) || 1 }));
-    if (missing.length > 0 || invalid.length > 0) {
-      await markNotPlaced(orderId, { reason: `Champs manquants: ${missing.join(', ')} | invalides: ${invalid.map(i => i.name).join(', ')}` });
-      return;
+    const supplier = String(order.providerId);
+    if (silent.has(supplier)) continue;
+    try {
+      if (await work(order, clock()) === SILENT) silent.add(supplier);
+      done++;
+    } catch (err) {
+      console.error(`[worker] ${work.name} ${order._id}:`, err.message);
+      await postpone(order, clock(), UNEXPECTED_DELAY_MS, err.message).catch(() => {});
     }
   }
+  return done;
+}
 
-  const caps = adapter.capabilitiesOf(ctx);
-  const callbackBaseUrl = process.env.PROVIDER_CALLBACK_BASE_URL || '';
-  const feedbackUrl = (caps.feedback && caps.feedback.callback && callbackBaseUrl)
-    ? `${callbackBaseUrl}/api/provider-feedback/${provider.slug}`
-    : null;
-  // N'utiliser callback que si une URL est configurée, sinon polling
-  const workflow = feedbackUrl ? 'callback' : 'polling';
+const postpone = (order, now, delayMs, reason) => Order.updateOne(
+  { _id: order._id, providerState: order.providerState },
+  { $set: { providerNextActionAt: new Date(now.getTime() + delayMs), providerLastError: reason } },
+);
 
-  // Les adaptateurs natifs (dhru_fusion_pro, unlockrapide_pro) implémentent toujours getOrderStatus
-  const NATIVE_POLLING_TYPES = new Set(['dhru_fusion_pro', 'unlockrapide_pro']);
-  if (!caps.orderStatus.available && workflow !== 'callback' && !NATIVE_POLLING_TYPES.has(provider.integrationType)) {
-    await markNotPlaced(orderId, { reason: 'order_status non disponible et callback URL non configurée' });
-    return;
+/** Serveur arrêté pendant un envoi : la commande a pu être reçue. Elle n'est jamais renvoyée, on la recherche. */
+async function recoverExpiredLocks(now) {
+  const { modifiedCount } = await Order.updateMany(
+    { providerState: ENGINE_STATE.PLACING, providerLockedUntil: { $lt: now } },
+    { $set: { providerState: ENGINE_STATE.UNKNOWN, providerLockedUntil: null, providerNextActionAt: null, providerPollCount: 0, providerLastError: 'Envoi interrompu avant la réponse du fournisseur' } },
+  );
+  return modifiedCount || 0;
+}
+
+// ─── Placement ───────────────────────────────────────────────────────────────
+
+async function placeOne(order, now) {
+  const provider = await Provider.findById(order.providerId).lean();
+  const hold = holdFor(provider, now);
+  if (hold) return holdOrder(order, hold, now);
+
+  let supplier;
+  try {
+    supplier = contextOf(provider);
+  } catch (err) {
+    await pauseProvider(provider._id, 'auth_failed', err.message);
+    return postpone(order, now, 5 * MINUTE, err.message);
   }
+
+  const request = await prepare(order, supplier);
+  if (request.problem) return cannotSend(order, request);
+
+  const orderId = String(order._id);
+  const referenceId = buildReference(orderId, order.providerAttempt || 1);
+  const timeoutMs = (provider.apiConfig && provider.apiConfig.placementTimeoutMs) || MINUTE;
+  const sending = await Order.findOneAndUpdate(
+    { _id: order._id, ...dueNow(PLACEABLE_STATES, now) },
+    {
+      $set: {
+        providerState: ENGINE_STATE.PLACING,
+        providerReferenceId: referenceId,
+        providerSentAt: new Date(),
+        providerLockedUntil: new Date(Date.now() + timeoutMs + LOCK_MARGIN_MS),
+      },
+    },
+    { returnDocument: 'after' },
+  ).select(PLACED_FIELDS).lean();
+  if (!sending) return undefined; // annulée, ou prise par un autre serveur
 
   let result;
   try {
-    result = await adapter.placeOrder(ctx, {
-      orderId,
-      referenceId,
-      productCode: locked.providerProductId,
-      fields,
-      quantityField,
-      quantity: (locked.serviceDetails && locked.serviceDetails.quantity) || 1,
-      workflow,
-      feedbackUrl,
-    });
+    const { cost, ...sent } = request;
+    result = await supplier.adapter.placeOrder(supplier.ctx, { orderId, referenceId, ...sent });
   } catch (err) {
-    const decision = placementDecision(err);
-    const errorMsg = err.message || String(err);
+    return placementFailed(sending, supplier, request, err, now);
+  }
+  return placementAccepted(sending, request.workflow, result, now);
+}
 
-    if (decision.decision === 'retry') {
-      const errors = (locked.providerPlacementErrors || 0) + 1;
-      if (errors >= MAX_PLACEMENT_ERRORS) {
-        await markNotPlaced(orderId, { reason: `Trop d'erreurs de placement (${errors}): ${errorMsg}` });
-      } else {
-        await Order.findByIdAndUpdate(order._id, { $set: { providerState: ENGINE_STATE.RETRY_WAIT, providerLockedUntil: null, providerNextActionAt: new Date(now.getTime() + (decision.retryAfterMs || RETRY_DELAY_MS)), providerPlacementErrors: errors, providerLastError: errorMsg } });
+/**
+ * Rien ne peut partir vers ce fournisseur. Sans envoi automatique, une commande nouvelle revient à l'admin
+ * (l'activer ensuite ne la fera pas partir : elle a pu être achetée à la main entre-temps). Une commande
+ * déjà prise en charge attend, et l'admin est prévenu une fois par jour, pas à chaque cycle.
+ */
+async function holdOrder(order, hold, now) {
+  if (hold.kind === HOLD.OFF && order.providerState === ENGINE_STATE.QUEUED) {
+    return handOver(order, { from: ENGINE_STATE.QUEUED, reason: hold.reason, sent: false });
+  }
+  await Order.updateOne(
+    { _id: order._id, providerState: order.providerState },
+    { $set: { providerState: ENGINE_STATE.RETRY_WAIT, providerNextActionAt: new Date(now.getTime() + hold.delayMs), providerLastError: hold.reason } },
+  );
+  if (hold.kind !== HOLD.COOL_DOWN) await remindWaiting(order.providerId, hold, now);
+  return undefined;
+}
+
+/**
+ * Ce qui sera envoyé, décidé avant tout envoi : champs du produit, quantité payée, mode de suivi.
+ * @returns {Promise<Object>} requête de l'adaptateur + cost, ou { problem, refund } si l'envoi est impossible
+ */
+async function prepare(order, { provider, adapter, ctx }) {
+  const item = order.catalogItemId
+    ? await ProviderCatalogItem.findById(order.catalogItemId).lean()
+    : await ProviderCatalogItem.findOne({ providerId: provider._id, $or: [{ externalId: order.providerProductId }, { externalUuid: order.providerProductId }] }).lean();
+
+  const quantity = order.quantity || 1;
+  const built = buildProviderFields({
+    schema: ((item && item.fields) || []).map(normalizeFieldDef),
+    schemaKnown: Boolean(item),
+    fieldMapping: provider.fieldMapping,
+    userData: openSecrets(order.userSubmittedData),
+    quantity,
+  });
+  const quantityField = built.quantityField || (item && item.quantity && item.quantity.enabled ? 'Quantity' : null);
+
+  // Un produit du catalogue a été commandé avec ses propres champs : s'ils ne conviennent plus, le client est
+  // remboursé. Un service relié à la main se corrige dans ses réglages : l'admin reprend la commande.
+  const problems = [
+    ...built.missing.map((name) => `« ${name} » manquant`),
+    ...built.invalid.map(({ name, reason }) => `« ${name} » : ${reason}`),
+    ...built.unmapped.map((name) => `« ${name} » n'est relié à aucun champ du fournisseur`),
+    ...(quantity > 1 && !quantityField ? [`le fournisseur ne reçoit pas de quantité pour ce produit (${quantity} payés)`] : []),
+  ];
+  if (problems.length) return { problem: `données à corriger : ${problems.join(', ')}`, refund: Boolean(order.catalogItemId) };
+
+  const caps = adapter.capabilitiesOf(ctx);
+  const callbackBase = (process.env.PROVIDER_CALLBACK_BASE_URL || '').replace(/\/+$/, '');
+  const feedback = caps.feedback || {};
+  const feedbackUrl = feedback.callback && callbackBase ? `${callbackBase}/api/provider-feedback/${provider.slug}` : null;
+  const workflow = feedbackUrl || feedback.configuredAtSupplier ? 'callback' : 'polling';
+  if (workflow === 'polling' && !caps.orderStatus.available) {
+    return { problem: `aucun moyen de suivre une commande chez ${provider.name} (ni adresse de statut, ni webhook signé)`, refund: false };
+  }
+
+  return {
+    productCode: order.providerProductId,
+    fields: built.fields,
+    quantityField,
+    quantity,
+    workflow,
+    feedbackUrl,
+    cost: item && item.price !== null && item.price !== undefined ? item.price * quantity : null,
+  };
+}
+
+async function cannotSend(order, { problem, refund }) {
+  if (refund) return markNotPlaced(String(order._id), { reason: problem });
+  return handOver(order, { from: PLACEABLE_STATES, reason: problem, sent: false });
+}
+
+/**
+ * Le moteur s'arrête et l'admin prend la suite ; pour le client, la commande reste « En cours ».
+ * sent : la commande a pu être reçue. Sinon sa référence est effacée, ce qui autorise un renvoi.
+ */
+async function handOver(order, { from, reason, sent }) {
+  const { transitioned } = await transitionEngineState(String(order._id), {
+    from,
+    to: ENGINE_STATE.MANUAL,
+    filter: { status: { $in: LOCAL_ACTIVE_STATUSES } },
+    extraSet: { providerLockedUntil: null, providerNextActionAt: null, providerLastError: reason, ...(sent ? {} : { providerReferenceId: null }) },
+    eventType: 'placement',
+    eventMessage: `Reprise à la main : ${reason}`,
+  });
+  if (!transitioned) return;
+  await notifyAllAdmins({
+    title: 'Commande payée à traiter à la main',
+    message: `Commande ${short(order._id)} (« ${serviceNameOf(order)} ») : ${reason}. ${sent
+      ? 'Elle a été achetée chez le fournisseur : retrouvez-la chez lui avant toute autre action.'
+      : 'Elle n\'est pas partie : réalisez-la puis passez-la à « Terminé », ou corrigez le réglage puis cliquez sur « Renvoyer ».'}`,
+    type: 'error',
+  });
+}
+
+const describe = (err) => (err.providerMessage && err.providerMessage !== err.message ? `${err.message} — ${err.providerMessage}` : String(err.message || err));
+
+async function placementFailed(order, { provider, adapter, ctx }, request, err, now) {
+  const { decision, delayMs, pauseReason } = placementDecision(err);
+  const reason = describe(err);
+  const from = ENGINE_STATE.PLACING;
+
+  switch (decision) {
+    case PLACEMENT_DECISION.NOT_PLACED:
+      await markNotPlaced(String(order._id), { reason });
+      return undefined;
+
+    case PLACEMENT_DECISION.MANUAL:
+      await handOver(order, { from, reason, sent: false });
+      return undefined;
+
+    case PLACEMENT_DECISION.REQUEUE: {
+      if (await accountIsFine(err, { adapter, ctx }, request.cost)) {
+        await markNotPlaced(String(order._id), { reason });
+        return undefined;
       }
-    } else if (decision.decision === 'unknown') {
-      await transitionEngineState(orderId, { from: ENGINE_STATE.PLACING, to: ENGINE_STATE.UNKNOWN, extraSet: { providerLockedUntil: null, providerNextActionAt: new Date(now.getTime() + RECONCILE_DELAY_MS), providerLastError: errorMsg }, eventType: 'placement', eventMessage: `Issue inconnue: ${errorMsg}` });
-      notifyAllAdmins({ title: 'Commande à issue inconnue', message: `Commande ${orderId} : issue inconnue après placement. Vérification manuelle recommandée.`, type: 'warning' }).catch(() => {});
-    } else if (decision.decision === 'not_placed') {
-      await markNotPlaced(orderId, { reason: errorMsg });
-    } else if (decision.decision === 'manual') {
-      await transitionEngineState(orderId, { from: ENGINE_STATE.PLACING, to: ENGINE_STATE.MANUAL, extraSet: { providerLockedUntil: null, providerLastError: errorMsg, status: LOCAL_STATUS.FAILED }, eventType: 'admin', eventMessage: `Passage en manuel: ${errorMsg}` });
-      notifyAllAdmins({ title: 'Commande en mode manuel', message: `Commande ${orderId} nécessite une intervention manuelle : ${errorMsg}`, type: 'error' }).catch(() => {});
-    } else {
-      // requeue / pause
-      await transitionEngineState(orderId, { from: ENGINE_STATE.PLACING, to: ENGINE_STATE.RETRY_WAIT, extraSet: { providerLockedUntil: null, providerNextActionAt: new Date(now.getTime() + RETRY_DELAY_MS), providerLastError: errorMsg } });
+      await waitAgain(order, { delayMs: 5 * MINUTE, reason, now });
+      await pauseProvider(provider._id, pauseReason === 'insufficient_funds' ? 'insufficient_funds' : 'auth_failed', reason);
+      return SILENT;
     }
+
+    case PLACEMENT_DECISION.RETRY: {
+      if (err.kind === ERROR_KIND.RATE_LIMITED) { // rien à reprocher à la commande : aucun essai compté
+        await waitAgain(order, { delayMs, reason, now });
+        return SILENT;
+      }
+      if (err.kind === ERROR_KIND.UNSENT) await coolDown(provider._id, now);
+      const errors = (order.providerPlacementErrors || 0) + 1;
+      const { maxRetries = 3, retryDelays } = provider.retryConfig || {};
+      if (errors > maxRetries) {
+        await markNotPlaced(String(order._id), { reason: `${reason} (${errors} essais)` });
+      } else {
+        const delays = retryDelays && retryDelays.length ? retryDelays : RETRY_DELAYS_S;
+        await waitAgain(order, { delayMs: Math.max(delayMs || 0, delays[Math.min(errors, delays.length) - 1] * 1000), reason, now, errors });
+      }
+      return err.kind === ERROR_KIND.UNSENT ? SILENT : undefined;
+    }
+
+    default: // peut-être reçue, donc peut-être achetée : jamais de renvoi, on la recherche
+      await transitionEngineState(String(order._id), {
+        from, to: ENGINE_STATE.UNKNOWN,
+        extraSet: { providerLockedUntil: null, providerPollCount: 0, providerNextActionAt: new Date(now.getTime() + RECONCILE_DELAYS_MS[0]), providerLastError: reason },
+        eventType: 'placement', eventMessage: `Issue inconnue : ${reason}`,
+      });
+      await coolDown(provider._id, now);
+      return SILENT;
+  }
+}
+
+/** Rien n'a été reçu : la même commande repartira, avec la même référence. */
+const waitAgain = (order, { delayMs, reason, now, errors }) => Order.updateOne(
+  { _id: order._id, providerState: ENGINE_STATE.PLACING },
+  {
+    $set: {
+      providerState: ENGINE_STATE.RETRY_WAIT, providerLockedUntil: null, providerLastError: reason,
+      providerNextActionAt: new Date(now.getTime() + delayMs),
+      ...(errors === undefined ? {} : { providerPlacementErrors: errors }),
+    },
+  },
+);
+
+/** Un refus peut ressembler à un problème de compte sans en être un (« minimum credit »…) : le compte tranche. */
+async function accountIsFine(err, { adapter, ctx }, cost) {
+  try {
+    const account = await adapter.getAccount(ctx);
+    if (account.checked === false) return false;
+    if (err.kind !== ERROR_KIND.INSUFFICIENT_FUNDS) return true;
+    return cost !== null && account.balance !== null && account.balance >= cost;
+  } catch {
+    return false;
+  }
+}
+
+async function placementAccepted(order, workflow, result, now) {
+  if (!result.providerOrderUuid && workflow !== 'callback') {
+    await handOver(order, { from: ENGINE_STATE.PLACING, reason: 'acceptée par le fournisseur, mais sa réponse ne contient aucun numéro de suivi', sent: true });
     return;
   }
-
-  // Succès de placement
-  await Order.findByIdAndUpdate(order._id, {
-    $set: {
-      providerState: ENGINE_STATE.SUBMITTED,
-      providerOrderUuid: result.providerOrderUuid,
-      providerAmount: result.amount,
-      providerCurrency: result.currency,
-      providerWorkflow: workflow,
-      providerLockedUntil: null,
-      providerNextActionAt: new Date(now.getTime() + POLL_INITIAL_MS),
-    },
-  });
-
-  await ProviderEvent.create({
-    providerId: locked.providerId,
-    orderId,
-    type: 'placement',
-    outcome: ENGINE_STATE.SUBMITTED,
-    stateBefore: ENGINE_STATE.PLACING,
-    stateAfter: ENGINE_STATE.SUBMITTED,
-    message: `Placé : uuid=${result.providerOrderUuid}`,
-    details: result.raw,
-  }).catch(() => {});
-}
-
-async function processPollable(now) {
-  const orders = await Order.find({
-    providerState: { $in: POLLABLE_STATES },
-    $or: [{ providerNextActionAt: null }, { providerNextActionAt: { $lte: now } }],
-    providerWorkflow: 'polling',
-  }).select('_id providerId providerOrderUuid providerAttempt providerPollCount providerUnavailableCount trackingConfig').limit(30).lean();
-
-  let polled = 0;
-  for (const order of orders) {
-    try { await pollOne(order, now); polled++; } catch (e) { console.error(`[worker] pollOne ${order._id}:`, e.message); }
+  const trace = `commande ${order._id}, référence ${order.providerReferenceId}, suivi ${result.providerOrderUuid}`;
+  let saved;
+  try {
+    ({ modifiedCount: saved } = await Order.updateOne(
+      { _id: order._id, providerReferenceId: order.providerReferenceId, providerState: { $in: [ENGINE_STATE.PLACING, ENGINE_STATE.UNKNOWN] } },
+      {
+        $set: {
+          providerState: ENGINE_STATE.SUBMITTED,
+          providerOrderUuid: result.providerOrderUuid,
+          providerAmount: result.amount,
+          providerCurrency: result.currency,
+          providerWorkflow: workflow,
+          providerLockedUntil: null,
+          providerLastError: null,
+          providerPollCount: 0,
+          providerUnavailableCount: 0,
+          providerNextActionAt: new Date(now.getTime() + FIRST_READ_MS),
+        },
+      },
+    ));
+  } catch (err) {
+    console.error(`[worker] ⚠️ Acceptée par le fournisseur mais non enregistrée (${trace}) :`, err.message);
+    return; // le verrou expirera, puis la commande sera recherchée par sa référence
   }
-  return polled;
+
+  await recordEvent({
+    providerId: order.providerId, orderId: order._id, type: 'placement', outcome: ENGINE_STATE.SUBMITTED,
+    stateBefore: ENGINE_STATE.PLACING, stateAfter: ENGINE_STATE.SUBMITTED, message: `Placé : uuid=${result.providerOrderUuid}`, details: result.raw,
+  });
+  if (!saved) {
+    await alertOnce({
+      providerId: order.providerId, orderId: order._id, key: `late-${order.providerReferenceId}`,
+      title: 'Commande acceptée trop tard',
+      message: `Le fournisseur a accepté la ${trace}, alors qu'elle était déjà fermée sur le site. Demandez-lui de l'annuler.`,
+      type: 'error',
+    });
+  }
 }
+
+// ─── Suivi ───────────────────────────────────────────────────────────────────
 
 async function pollOne(order, now) {
-  const orderId = String(order._id);
-  const provider = await Provider.findById(order.providerId).lean();
-  if (!provider) return;
-
-  const adapter = adapterFor(provider);
-  const ctx = adapter.createContext(provider);
-
-  let statusResult;
+  let supplier = null;
+  let result;
   try {
-    statusResult = await adapter.getOrderStatus(ctx, { providerOrderUuid: order.providerOrderUuid, referenceId: null });
+    supplier = await openAdapter(order.providerId);
+    result = await findAtProvider(order, supplier);
   } catch (err) {
-    const decision = readDecision(err);
-    const nextActionAt = new Date(now.getTime() + (decision.retryAfterMs || POLL_STEP_MS));
-    const unavailCount = (order.providerUnavailableCount || 0) + 1;
-
-    if (decision.action === 'split') {
-      // Pas de bulk ici (un seul ordre), on attend
-      await Order.findByIdAndUpdate(order._id, { $set: { providerNextActionAt: nextActionAt, providerLastError: err.message } });
-    } else if (decision.action === 'pause_provider') {
-      notifyAllAdmins({ title: 'Fournisseur en pause', message: `Fournisseur ${provider.name} suspendu : ${err.message}`, type: 'warning' }).catch(() => {});
-    } else {
-      await Order.findByIdAndUpdate(order._id, {
-        $set: {
-          providerState: ENGINE_STATE.UNAVAILABLE,
-          providerUnavailableCount: unavailCount,
-          providerNextActionAt: nextActionAt,
-          providerLastError: err.message,
-        },
-        $inc: { providerPollCount: 1 },
-      });
-    }
-    return;
+    await readFailed(order, err, { now, supplier });
+    return SILENT;
   }
-
-  const pollCount = (order.providerPollCount || 0) + 1;
-
-  if (!statusResult.found || statusResult.status === PROVIDER_STATUS.UNAVAILABLE) {
-    const delay = Math.min(POLL_STEP_MS * pollCount, POLL_MAX_MS);
-    await Order.findByIdAndUpdate(order._id, { $set: { providerState: ENGINE_STATE.UNAVAILABLE, providerNextActionAt: new Date(now.getTime() + delay), providerLastPolledAt: now }, $inc: { providerPollCount: 1 } });
-    return;
-  }
-
-  if (statusResult.status === PROVIDER_STATUS.UNRECOGNIZED) {
-    notifyAllAdmins({ title: 'Statut inconnu', message: `Commande ${orderId} : statut fournisseur non reconnu "${statusResult.rawStatus}"`, type: 'warning' }).catch(() => {});
-    const delay = Math.min(POLL_STEP_MS * pollCount, POLL_MAX_MS);
-    await Order.findByIdAndUpdate(order._id, { $set: { providerNextActionAt: new Date(now.getTime() + delay), providerLastPolledAt: now }, $inc: { providerPollCount: 1 } });
-    return;
-  }
-
-  const engineState = engineStateForProviderStatus(statusResult.status);
-
-  await ProviderEvent.create({
-    providerId: order.providerId,
-    orderId,
-    type: 'status',
-    outcome: engineState,
-    providerStatus: statusResult.rawStatus,
-    stateAfter: engineState,
-    message: `Statut : ${statusResult.rawStatus}`,
-    details: statusResult.raw,
-  }).catch(() => {});
-
-  if (statusResult.status === PROVIDER_STATUS.SUCCESS || statusResult.status === PROVIDER_STATUS.REJECTED) {
-    await deliverOrder(orderId, {
-      status: engineState,
-      replay: statusResult.replay,
-      amount: statusResult.amount,
-      currency: statusResult.currency,
-      providerOrderUuid: statusResult.providerOrderUuid,
-      raw: statusResult.raw,
-    });
-  } else {
-    const delay = Math.min(POLL_STEP_MS * pollCount, POLL_MAX_MS);
-    await Order.findByIdAndUpdate(order._id, {
-      $set: { providerState: engineState, providerNextActionAt: new Date(now.getTime() + delay), providerLastPolledAt: now },
-      $inc: { providerPollCount: 1 },
-    });
-  }
-}
-
-async function processReconcilable(now) {
-  const orders = await Order.find({
-    providerState: { $in: RECONCILABLE_STATES },
-    $or: [{ providerNextActionAt: null }, { providerNextActionAt: { $lte: now } }],
-  }).select('_id providerId providerReferenceId providerOrderUuid').limit(10).lean();
-
-  let reconciled = 0;
-  for (const order of orders) {
-    try { await reconcileOne(order, now); reconciled++; } catch (e) { console.error(`[worker] reconcileOne ${order._id}:`, e.message); }
-  }
-  return reconciled;
+  if (result) await applyStatus(order, result, { now, supplier });
+  else await markUnavailable(order, { now, supplier });
+  return undefined;
 }
 
 async function reconcileOne(order, now) {
-  const orderId = String(order._id);
-  const provider = await Provider.findById(order.providerId).lean();
-  if (!provider) return;
-
-  const adapter = adapterFor(provider);
-  const ctx = adapter.createContext(provider);
-
-  // Essayer par UUID si connu
-  if (order.providerOrderUuid) {
-    try {
-      const sr = await adapter.getOrderStatus(ctx, { providerOrderUuid: order.providerOrderUuid });
-      if (sr.found) {
-        const engineState = engineStateForProviderStatus(sr.status);
-        await ProviderEvent.create({ providerId: order.providerId, orderId, type: 'reconciliation', outcome: engineState, stateAfter: engineState, message: `Réconcilié par uuid: ${sr.rawStatus}` }).catch(() => {});
-        if (sr.status === PROVIDER_STATUS.SUCCESS || sr.status === PROVIDER_STATUS.REJECTED) {
-          await deliverOrder(orderId, { status: engineState, replay: sr.replay, providerOrderUuid: sr.providerOrderUuid, raw: sr.raw });
-        } else {
-          await Order.findByIdAndUpdate(order._id, { $set: { providerState: ENGINE_STATE.SUBMITTED, providerNextActionAt: new Date(now.getTime() + POLL_INITIAL_MS) } });
-        }
-        return;
-      }
-    } catch { /* essayer par référence */ }
+  let reason = 'introuvable chez le fournisseur';
+  try {
+    const supplier = await openAdapter(order.providerId);
+    const result = await findAtProvider(order, supplier);
+    if (result) {
+      await applyStatus(order, result, { now, supplier, source: 'reconciliation' });
+      return;
+    }
+  } catch (err) {
+    reason = err.message;
   }
 
-  // Essayer par référence
-  if (order.providerReferenceId && adapter.lookupByReference) {
-    try {
-      const map = await adapter.lookupByReference(ctx, [order.providerReferenceId]);
-      const sr = map.get(order.providerReferenceId);
-      if (sr && sr.found) {
-        const engineState = engineStateForProviderStatus(sr.status);
-        await Order.findByIdAndUpdate(order._id, { $set: { providerOrderUuid: sr.providerOrderUuid } });
-        await ProviderEvent.create({ providerId: order.providerId, orderId, type: 'reconciliation', outcome: engineState, stateAfter: engineState, message: `Réconcilié par référence: ${sr.rawStatus}` }).catch(() => {});
-        if (sr.status === PROVIDER_STATUS.SUCCESS || sr.status === PROVIDER_STATUS.REJECTED) {
-          await deliverOrder(orderId, { status: engineState, replay: sr.replay, providerOrderUuid: sr.providerOrderUuid, raw: sr.raw });
-        } else {
-          await Order.findByIdAndUpdate(order._id, { $set: { providerState: ENGINE_STATE.SUBMITTED, providerNextActionAt: new Date(now.getTime() + POLL_INITIAL_MS) } });
-        }
-        return;
-      }
-    } catch { /* laisser inconnu */ }
-  }
-
-  // Pas trouvé → prolonger la fenêtre et alerter l'admin
-  await Order.findByIdAndUpdate(order._id, { $set: { providerNextActionAt: new Date(now.getTime() + RECONCILE_DELAY_MS) } });
-  notifyAllAdmins({ title: 'Réconciliation impossible', message: `Commande ${orderId} reste à l'état inconnu — intervention manuelle recommandée.`, type: 'error' }).catch(() => {});
+  const tries = order.providerPollCount || 0;
+  await Order.updateOne(
+    { _id: order._id, providerState: ENGINE_STATE.UNKNOWN },
+    {
+      $set: { providerNextActionAt: new Date(now.getTime() + RECONCILE_DELAYS_MS[Math.min(tries, RECONCILE_DELAYS_MS.length - 1)]), providerLastPolledAt: now },
+      $inc: { providerPollCount: 1 },
+    },
+  );
+  await alertOnce({
+    providerId: order.providerId, orderId: order._id, key: `unknown-${order._id}-${day(now)}`,
+    title: 'Commande à vérifier chez le fournisseur',
+    message: `L'envoi de la commande ${short(order._id)} (« ${serviceNameOf(order)} ») n'a pas été confirmé (${reason}). Elle a pu être achetée : cherchez la référence ${order.providerReferenceId || 'de la commande'} chez le fournisseur, puis indiquez ce que vous avez trouvé avec « Résoudre manuellement » (tableau de bord fournisseurs).`,
+    type: 'error',
+  });
 }
 
 module.exports = { startProviderWorker, stopProviderWorker, runWorkerTick };

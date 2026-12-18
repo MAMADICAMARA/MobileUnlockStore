@@ -13,6 +13,7 @@
     "addFunds": "Add Funds",
     "addFundsLong": "Add funds",
     "myWorks": "My Works",
+    "forum": "Forum",
     "serviceImei": "IMEI Services",
     "serviceServer": "Server Services",
     "serviceRental": "Rental & Remote",
@@ -79,6 +80,11 @@
     "emailOtpCode": "Code received by email",
     "verificationCode": "Verification code",
     "verifyCode": "Verify code",
+    "resendCode": "Resend a code",
+    "resendCodeIn": "Resend a code ({{s}} s)",
+    "codeResent": "New code sent. Check your inbox.",
+    "codeStillValid": "The last code sent is still valid.",
+    "confirmByEmail": "Confirm by email",
     "verifying": "Verifying...",
     "signingIn": "Signing in...",
     "backToLogin": "← Back to login",
@@ -165,7 +171,8 @@
       "oldest": "Oldest",
       "amountDesc": "Amount ↓",
       "amountAsc": "Amount ↑"
-    }
+    },
+    "totalSpent": "Total spent"
   },
   "payments": {
     "title": "Payment history",
@@ -194,7 +201,6 @@
     "clearSearch": "Reset",
     "transactions": "transaction(s)",
     "loading": "Loading transactions…",
-    "errorLoad": "Unable to load payment history.",
     "retry": "Retry",
     "refresh": "Refresh",
     "noResults": "No transaction found",
@@ -214,7 +220,8 @@
       "completed": "Validated",
       "failed": "Failed",
       "pending": "Pending",
-      "cancelled": "Cancelled"
+      "cancelled": "Cancelled",
+      "review": "Under review"
     },
     "stats": {
       "total": "Transactions",
@@ -222,7 +229,9 @@
       "successCount": "Validated",
       "failedCount": "Failed",
       "pendingCount": "Pending"
-    }
+    },
+    "reviewHint": "Payment received and being checked by our team. Do not pay again.",
+    "resume": "Resume payment"
   },
   "licenses": {
     "title": "My Licenses",
@@ -246,12 +255,17 @@
     "submit": "Send",
     "submitting": "Sending...",
     "success": "Your ticket was sent successfully!",
-    "error": "Error sending ticket.",
     "status": {
       "Ouvert": "Open",
       "Répondu": "Replied",
       "Fermé": "Closed"
-    }
+    },
+    "team": "Support",
+    "you": "You",
+    "client": "Client",
+    "reply": "Your reply",
+    "closedHint": "This request is closed: a new message will reopen it.",
+    "updated": "Last updated: {{date}}"
   },
   "addFunds": {
     "title": "Add funds",
@@ -360,7 +374,6 @@
     "mobileSeeServices": "See services",
     "statsUnlocks": "Unlocks completed",
     "statsSuccessRate": "Success rate",
-    "statsSupport": "Support available",
     "statsServices": "Services available",
     "categoriesBadge": "Our services",
     "categoriesTitle": "Everything you need",
@@ -418,5 +431,28 @@
     "watchOnYoutube": "Watch on YouTube",
     "empty": "No tutorials yet. Check back soon!",
     "error": "Unable to load the tutorials."
+  },
+  "notFound": {
+    "title": "Page not found",
+    "text": "This address does not exist, or no longer does.",
+    "home": "Back to home",
+    "services": "Browse services"
+  },
+  "reset": {
+    "title": "Forgotten password",
+    "newTitle": "New password",
+    "linkMissing": "This link is incomplete. Request a new one.",
+    "changed": "Your password has been changed. You can log in.",
+    "sent": "If an account exists for this address, a link has just been sent to it. Remember to check your spam folder.",
+    "explain": "Enter the address of your account: we will send you a link to choose a new password.",
+    "email": "Email address",
+    "newPassword": "New password",
+    "confirm": "Confirm password",
+    "mismatch": "The two passwords do not match.",
+    "wait": "One moment…",
+    "save": "Save password",
+    "send": "Send me the link",
+    "again": "Request a new link",
+    "back": "Back to login"
   }
 }

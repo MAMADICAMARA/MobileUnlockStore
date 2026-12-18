@@ -1,8 +1,8 @@
 // src/components/WhatsAppButton.jsx
+import { whatsappUrl, SUPPORT_MESSAGE } from '../config/contact';
+
 const WhatsAppButton = () => {
-  const phone   = '224612563702';
-  const message = encodeURIComponent('Bonjour, j\'ai besoin d\'aide concernant mon compte.');
-  const url     = `https://wa.me/${phone}?text=${message}`;
+  const url = whatsappUrl(SUPPORT_MESSAGE);
 
   return (
     <a

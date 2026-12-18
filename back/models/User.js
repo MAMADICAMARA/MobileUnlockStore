@@ -38,6 +38,13 @@ const UserSchema = new mongoose.Schema({
     default: 0,
     min: [0, 'Le solde ne peut pas être négatif'],
   },
+  // Augmente à chaque changement de mot de passe : les jetons émis avant sont refusés (utils/session.js).
+  sessionVersion: { type: Number, default: 0, select: false },
+  // Lien « mot de passe oublié » : empreinte du jeton envoyé par e-mail, jamais le jeton lui-même.
+  resetTokenHash: { type: String, default: null, select: false },
+  resetExpires:   { type: Date,   default: null, select: false },
+  // Clés des derniers mouvements de solde : écrites avec le solde, dans la même opération (services/wallet.js).
+  walletKeys: { type: [String], default: undefined, select: false },
   isActive: {
     type: Boolean,
     default: true,
@@ -56,6 +63,9 @@ const UserSchema = new mongoose.Schema({
     type: Boolean,
     default: false,
   },
+  // Vrai après « mot de passe oublié », jusqu'à la prochaine connexion avec l'application : d'ici là, pas de code
+  // par email, sinon la boîte mail suffirait à elle seule pour entrer.
+  appCodeOnly: { type: Boolean, default: false, select: false },
 
   // B-1 fix : verrouillage de compte après N échecs de connexion
   failedLoginAttempts: {
@@ -99,12 +109,15 @@ const UserSchema = new mongoose.Schema({
   timestamps: true,
 });
 
+UserSchema.index({ resetTokenHash: 1 }, { partialFilterExpression: { resetTokenHash: { $type: 'string' } } });
+
 // ─── Hash password ────────────────────────────────────────────────────────────
-UserSchema.pre('save', async function (next) {
-  if (!this.isModified('password')) return next();
+UserSchema.pre('save', async function () {
+  // $locals.passwordHashed : mot de passe déjà haché à l'inscription (PendingRegistration),
+  // le hacher une 2e fois rendrait la connexion impossible.
+  if (!this.isModified('password') || this.$locals.passwordHashed) return;
   const salt = await bcrypt.genSalt(12);
   this.password = await bcrypt.hash(this.password, salt);
-  next();
 });
 
 // ─── Compare password ─────────────────────────────────────────────────────────

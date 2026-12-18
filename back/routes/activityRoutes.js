@@ -1,182 +1,86 @@
 'use strict';
-const express     = require('express');
-const router      = express.Router();
-const mongoose    = require('mongoose');
+// Journaux : activité des comptes, événements du système, échanges avec les fournisseurs.
+
+const express = require('express');
 const ActivityLog = require('../models/ActivityLog');
+const ProviderRequestLog = require('../models/ProviderRequestLog');
 const { protect, admin } = require('../middleware/authMiddleware');
+const { BadRequest, isId, oneOf, searchPattern, pageOf, requireIds } = require('../utils/input');
 
-// GET /api/activity/me — historique de l'utilisateur connecté
+const router = express.Router();
+requireIds(router, 'userId');
+
+const CATEGORIES = ['auth', 'order', 'payment', 'account', 'admin', 'system'];
+const STATUSES = ['success', 'failure', 'info'];
+
+function readDate(value, endOfDay) {
+  if (!value) return null;
+  const date = new Date(typeof value === 'string' ? value : NaN);
+  if (Number.isNaN(date.getTime())) throw new BadRequest('Date invalide.');
+  if (endOfDay) date.setHours(23, 59, 59, 999);
+  return date;
+}
+
+/** Période demandée, ou rien. Le dernier jour est compris en entier. */
+function period(query, field) {
+  const from = readDate(query.startDate);
+  const to = readDate(query.endDate, true);
+  return from || to ? { [field]: { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) } } : {};
+}
+
+function logFilter(query) {
+  const status = oneOf(query.status, STATUSES);
+  const action = searchPattern(query.action);
+  return { ...(status ? { status } : {}), ...(action ? { action } : {}), ...period(query, 'createdAt') };
+}
+
+async function list(Model, filter, query, { fallback = 30, max = 100, sort = { createdAt: -1 }, populate = [] } = {}) {
+  const { page, limit, skip } = pageOf(query, { limit: fallback, max });
+  const [logs, total] = await Promise.all([
+    Model.find(filter).sort(sort).skip(skip).limit(limit).populate(populate).lean(),
+    Model.countDocuments(filter),
+  ]);
+  return { success: true, logs, total, page, pages: Math.ceil(total / limit) };
+}
+
 router.get('/me', protect, async (req, res) => {
-  try {
-    const userId = req.user.id || req.user._id;
-    const page   = Math.max(1, parseInt(req.query.page)  || 1);
-    const limit  = Math.min(50, parseInt(req.query.limit) || 20);
-    const skip   = (page - 1) * limit;
-
-    const [logs, total] = await Promise.all([
-      ActivityLog.find({ userId })
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      ActivityLog.countDocuments({ userId }),
-    ]);
-
-    res.json({ success: true, logs, total, page, pages: Math.ceil(total / limit) });
-  } catch (err) {
-    console.error('[ACTIVITY] /me error:', err.message);
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  res.json(await list(ActivityLog, { userId: req.user._id }, req.query, { fallback: 20, max: 50 }));
 });
 
-// GET /api/activity — tous les logs (admin uniquement)
 router.get('/', protect, admin, async (req, res) => {
-  try {
-    const page   = Math.max(1, parseInt(req.query.page)   || 1);
-    const limit  = Math.min(100, parseInt(req.query.limit) || 30);
-    const skip   = (page - 1) * limit;
-    const filter = {};
-
-    if (req.query.userId && mongoose.Types.ObjectId.isValid(req.query.userId)) {
-      filter.userId = req.query.userId;
-    }
-    const VALID_CATEGORIES = ['auth', 'order', 'payment', 'account', 'admin', 'system'];
-    const VALID_STATUSES   = ['success', 'failure', 'info'];
-    if (req.query.category && VALID_CATEGORIES.includes(req.query.category)) filter.category = req.query.category;
-    if (req.query.status   && VALID_STATUSES.includes(req.query.status))     filter.status   = req.query.status;
-    if (req.query.action) {
-      const escapeRE = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.action = { $regex: escapeRE(req.query.action), $options: 'i' };
-    }
-    if (req.query.startDate || req.query.endDate) {
-      filter.createdAt = {};
-      if (req.query.startDate) filter.createdAt.$gte = new Date(req.query.startDate);
-      if (req.query.endDate)   filter.createdAt.$lte = new Date(req.query.endDate);
-    }
-
-    const [logs, total] = await Promise.all([
-      ActivityLog.find(filter)
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      ActivityLog.countDocuments(filter),
-    ]);
-
-    res.json({ success: true, logs, total, page, pages: Math.ceil(total / limit) });
-  } catch (err) {
-    console.error('[ACTIVITY] / error:', err.message);
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  const category = oneOf(req.query.category, CATEGORIES);
+  const filter = { ...logFilter(req.query), ...(isId(req.query.userId) ? { userId: req.query.userId } : {}), ...(category ? { category } : {}) };
+  res.json(await list(ActivityLog, filter, req.query));
 });
 
-// GET /api/activity/system — logs système uniquement (admin)
 router.get('/system', protect, admin, async (req, res) => {
-  try {
-    const page  = Math.max(1, parseInt(req.query.page)   || 1);
-    const limit = Math.min(100, parseInt(req.query.limit) || 30);
-    const skip  = (page - 1) * limit;
-    const filter = { category: 'system' };
-    const VALID_STATUSES = ['success', 'failure', 'info'];
-
-    if (req.query.status && VALID_STATUSES.includes(req.query.status)) filter.status = req.query.status;
-    if (req.query.action) {
-      const escapeRE = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      filter.action = { $regex: escapeRE(req.query.action), $options: 'i' };
-    }
-    if (req.query.startDate || req.query.endDate) {
-      filter.createdAt = {};
-      if (req.query.startDate) filter.createdAt.$gte = new Date(req.query.startDate);
-      if (req.query.endDate)   filter.createdAt.$lte = new Date(new Date(req.query.endDate).setHours(23, 59, 59, 999));
-    }
-
-    const [logs, total] = await Promise.all([
-      ActivityLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
-      ActivityLog.countDocuments(filter),
-    ]);
-
-    // Résumé compteurs
-    const [errors, starts, maintenances] = await Promise.all([
-      ActivityLog.countDocuments({ category: 'system', action: 'SERVER_ERROR' }),
-      ActivityLog.countDocuments({ category: 'system', action: 'SERVER_START' }),
-      ActivityLog.countDocuments({ category: 'system', action: { $in: ['MAINTENANCE_ON', 'MAINTENANCE_OFF'] } }),
-    ]);
-
-    res.json({ success: true, logs, total, page, pages: Math.ceil(total / limit), summary: { errors, starts, maintenances } });
-  } catch (err) {
-    console.error('[ACTIVITY] /system error:', err.message);
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  const count = (action) => ActivityLog.countDocuments({ category: 'system', action });
+  const [page, errors, starts, maintenances] = await Promise.all([
+    list(ActivityLog, { ...logFilter(req.query), category: 'system' }, req.query),
+    count('SERVER_ERROR'), count('SERVER_START'), count({ $in: ['MAINTENANCE_ON', 'MAINTENANCE_OFF'] }),
+  ]);
+  res.json({ ...page, summary: { errors, starts, maintenances } });
 });
 
-// GET /api/activity/provider-logs — appels API fournisseurs (admin)
 router.get('/provider-logs', protect, admin, async (req, res) => {
-  try {
-    const ProviderRequestLog = require('../models/ProviderRequestLog');
-    const page  = Math.max(1, parseInt(req.query.page)   || 1);
-    const limit = Math.min(100, parseInt(req.query.limit) || 30);
-    const skip  = (page - 1) * limit;
-    const filter = {};
-
-    if (req.query.providerId && mongoose.Types.ObjectId.isValid(req.query.providerId)) {
-      filter.providerId = req.query.providerId;
-    }
-    if (req.query.httpStatus) filter.httpStatus = parseInt(req.query.httpStatus);
-    if (req.query.purpose)    filter.purpose    = req.query.purpose;
-    if (req.query.startDate || req.query.endDate) {
-      filter.at = {};
-      if (req.query.startDate) filter.at.$gte = new Date(req.query.startDate);
-      if (req.query.endDate)   filter.at.$lte = new Date(new Date(req.query.endDate).setHours(23, 59, 59, 999));
-    }
-
-    const [logs, total] = await Promise.all([
-      ProviderRequestLog.find(filter)
-        .populate('providerId', 'name')
-        .populate('orderId', 'orderRef')
-        .sort({ at: -1 }).skip(skip).limit(limit).lean(),
-      ProviderRequestLog.countDocuments(filter),
-    ]);
-
-    // Stats rapides : taux d'erreur 24h
-    const since24h = new Date(Date.now() - 24 * 3600 * 1000);
-    const [total24h, errors24h] = await Promise.all([
-      ProviderRequestLog.countDocuments({ at: { $gte: since24h } }),
-      ProviderRequestLog.countDocuments({ at: { $gte: since24h }, httpStatus: { $gte: 400 } }),
-    ]);
-
-    res.json({
-      success: true, logs, total, page, pages: Math.ceil(total / limit),
-      stats24h: { total: total24h, errors: errors24h, errorRate: total24h ? Math.round(errors24h / total24h * 100) : 0 },
-    });
-  } catch (err) {
-    console.error('[ACTIVITY] /provider-logs error:', err.message);
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  const httpStatus = Number.parseInt(req.query.httpStatus, 10);
+  const filter = {
+    ...(isId(req.query.providerId) ? { providerId: req.query.providerId } : {}),
+    ...(Number.isInteger(httpStatus) ? { httpStatus } : {}),
+    ...(typeof req.query.purpose === 'string' && req.query.purpose ? { purpose: req.query.purpose } : {}),
+    ...period(req.query, 'at'),
+  };
+  const last24h = { at: { $gte: new Date(Date.now() - 24 * 3600 * 1000) } };
+  const [page, total, errors] = await Promise.all([
+    list(ProviderRequestLog, filter, req.query, { sort: { at: -1 }, populate: [{ path: 'providerId', select: 'name' }, { path: 'orderId', select: 'transactionId' }] }),
+    ProviderRequestLog.countDocuments(last24h),
+    ProviderRequestLog.countDocuments({ ...last24h, httpStatus: { $gte: 400 } }),
+  ]);
+  res.json({ ...page, stats24h: { total, errors, errorRate: total ? Math.round((errors / total) * 100) : 0 } });
 });
 
-// GET /api/activity/user/:userId — logs d'un utilisateur précis (admin)
 router.get('/user/:userId', protect, admin, async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.userId)) {
-      return res.status(400).json({ success: false, message: 'userId invalide.' });
-    }
-    const page  = Math.max(1, parseInt(req.query.page)   || 1);
-    const limit = Math.min(100, parseInt(req.query.limit) || 30);
-    const skip  = (page - 1) * limit;
-
-    const [logs, total] = await Promise.all([
-      ActivityLog.find({ userId: req.params.userId })
-        .sort({ createdAt: -1 })
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      ActivityLog.countDocuments({ userId: req.params.userId }),
-    ]);
-
-    res.json({ success: true, logs, total, page, pages: Math.ceil(total / limit) });
-  } catch (err) {
-    res.status(500).json({ success: false, message: 'Erreur serveur.' });
-  }
+  res.json(await list(ActivityLog, { userId: req.params.userId }, req.query));
 });
 
 module.exports = router;

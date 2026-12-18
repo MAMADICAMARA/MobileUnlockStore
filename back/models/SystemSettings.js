@@ -28,6 +28,37 @@ const SystemSettingsSchema = new mongoose.Schema({
     ref: 'User',
     default: null,
   },
+
+  // Forum public : visible dans la nav et accessible seulement si activé.
+  // Défaut false : l'admin l'active explicitement quand il est prêt.
+  forumEnabled: {
+    type: Boolean,
+    default: false,
+  },
+  forumActivatedAt: {
+    type: Date,
+    default: null,
+  },
+  forumActivatedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
+
+  // Tutoriels publics : même principe que le forum.
+  tutorialsEnabled: {
+    type: Boolean,
+    default: false,
+  },
+  tutorialsActivatedAt: {
+    type: Date,
+    default: null,
+  },
+  tutorialsActivatedBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User',
+    default: null,
+  },
 }, { timestamps: true });
 
 /**
@@ -37,7 +68,10 @@ const SystemSettingsSchema = new mongoose.Schema({
 SystemSettingsSchema.statics.getSettings = async function () {
   let settings = await this.findOne({ key: 'global' });
   if (!settings) {
-    settings = await this.create({ key: 'global' });
+    settings = await this.create({ key: 'global' }).catch((err) => {
+      if (err.code !== 11000) throw err; // une requête simultanée vient de la créer
+      return this.findOne({ key: 'global' });
+    });
   }
   return settings;
 };

@@ -1,6 +1,6 @@
 // src/pages/auth/RegisterPage.jsx
 import { useState, useRef, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
 import { Eye, EyeOff, UserPlus, Smartphone, User, Mail, Lock, CheckCircle2, Phone, Globe, ArrowLeft, ShieldCheck, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import authService from '../../services/authService';
@@ -9,6 +9,7 @@ import CountrySelector from '../../components/ui/CountrySelector';
 
 const RegisterPage = () => {
   const navigate = useNavigate();
+  const location = useLocation(); // service à commander, transmis à la page de connexion
   const { showNotification } = useNotification();
   const { t, i18n } = useTranslation();
 
@@ -27,7 +28,7 @@ const RegisterPage = () => {
 
   // Vérification email
   const [verifyStep, setVerifyStep]   = useState(false); // modal visible
-  const [userId, setUserId]           = useState(null);
+  const [verificationId, setVerificationId] = useState(null);
   const [verifyCode, setVerifyCode]   = useState('');
   const [verifyError, setVerifyError] = useState('');
   const [verifyLoading, setVerifyLoading]   = useState(false);
@@ -67,7 +68,7 @@ const RegisterPage = () => {
       const res = await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
 
       if (res.data?.emailVerificationRequired) {
-        setUserId(res.data.userId);
+        setVerificationId(res.data.verificationId);
         setVerifyCode('');
         setVerifyError('');
         setVerifyStep(true);
@@ -87,11 +88,11 @@ const RegisterPage = () => {
     setVerifyError('');
     setVerifyLoading(true);
     try {
-      await authService.verifyEmail(userId, verifyCode);
+      await authService.verifyEmail(verificationId, verifyCode);
       setSuccess(t('auth.emailVerifySuccess'));
       showNotification('success', t('auth.registerSuccess'));
       setVerifyStep(false);
-      setTimeout(() => navigate('/login'), 1500);
+      setTimeout(() => navigate('/login', { state: location.state }), 1500);
     } catch (err) {
       const msg = err.response?.data?.message || err.message || 'Code invalide.';
       setVerifyError(msg);
@@ -104,11 +105,13 @@ const RegisterPage = () => {
     setResendLoading(true);
     setVerifyError('');
     try {
-      await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
+      const res = await authService.register({ name, email, password, phone: phone || undefined, country: country || undefined, language });
+      // Chaque envoi crée un nouvel identifiant : l'ancien ne marche plus.
+      if (res.data?.verificationId) setVerificationId(res.data.verificationId);
       showNotification('success', 'Nouveau code envoyé !');
       setVerifyCode('');
     } catch (err) {
-      setVerifyError(err.response?.data?.message || 'Erreur lors du renvoi.');
+      setVerifyError(err.response?.data?.message || err.message || 'Erreur lors du renvoi.');
     } finally {
       setResendLoading(false);
     }
@@ -397,7 +400,7 @@ const RegisterPage = () => {
 
           <p className="text-center text-sm text-slate-400">
             {t('auth.hasAccount')}{' '}
-            <Link to="/login" className="text-cyan-400 hover:text-cyan-300 transition-colors font-medium">
+            <Link to="/login" state={location.state} className="text-cyan-400 hover:text-cyan-300 transition-colors font-medium">
               {t('auth.loginBtn')}
             </Link>
           </p>

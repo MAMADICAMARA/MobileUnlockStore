@@ -1,6 +1,5 @@
 // src/pages/client/LicensesPage.jsx
 import { useState, useEffect, useMemo, useId } from 'react';
-import { useTranslation } from 'react-i18next';
 import {
   Copy, Check, Key, Package, Shield, ShieldAlert, ShieldOff,
   Calendar, CalendarClock, Clock, RefreshCw, ChevronDown, ChevronUp,
@@ -134,12 +133,12 @@ const LicenseCard = ({ item }) => {
         {entries.length === 0 && item.isOrderResult && (
           <div className="bg-white/3 rounded-xl border border-white/5 p-3 mb-4 flex items-center gap-2">
             <Shield className="w-4 h-4 text-slate-600 shrink-0" />
-            <p className="text-xs text-slate-600 italic">Accès confirmé — aucun code à afficher pour ce service</p>
+            <p className="text-xs text-slate-400 italic">Accès confirmé — aucun code à afficher pour ce service</p>
           </div>
         )}
         {entries.length > 0 && (
           <div className="bg-white/5 rounded-xl border border-white/5 p-3 mb-4">
-            {entries.slice(0, expanded ? undefined : 1).map(([k, v]) => (
+            {entries.slice(0, 1).map(([k, v]) => (
               <div key={k} className="flex items-center gap-2 flex-wrap">
                 {entries.length > 1 && <span className="text-xs text-slate-500 shrink-0">{k}:</span>}
                 <span className="font-mono text-sm text-white break-all flex-1">{String(v)}</span>
@@ -247,7 +246,7 @@ const LicenseCard = ({ item }) => {
 
         {status === 'expired' && (
           <div className="mt-3 text-center">
-            <span className="text-xs text-slate-600 italic">Licence expirée — contactez le support pour renouveler</span>
+            <span className="text-xs text-slate-400 italic">Licence expirée — contactez le support pour renouveler</span>
           </div>
         )}
       </div>
@@ -257,7 +256,6 @@ const LicenseCard = ({ item }) => {
 
 // ─── Page principale ──────────────────────────────────────────────────────────
 const LicensesPage = () => {
-  const { t } = useTranslation();
   const [results, setResults]   = useState([]);
   const [loading, setLoading]   = useState(true);
   const [error, setError]       = useState('');
@@ -268,11 +266,11 @@ const LicensesPage = () => {
     setError('');
     licenseService.getResults()
       .then(res => setResults(res.data || []))
-      .catch(() => setError(t('common.error')))
+      .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [t]);
+  useEffect(load, []);
 
   const getStatus = (r) => getExpiryInfo(r.expiryDate, !r.isOrderResult && !r.expiryDate).status;
 

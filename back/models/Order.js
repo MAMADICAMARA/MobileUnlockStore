@@ -130,6 +130,9 @@ const OrderSchema = new mongoose.Schema({
     default: '',
   },
 
+  // Remboursement (services/refunds.js) : refundKind dit pourquoi, refundPending = décidé mais pas encore versé.
+  refundKind:    { type: String, enum: [null, 'cancel', 'dispute', 'failed'], default: null },
+  refundPending: { type: Boolean, default: false },
   refundReason: { type: String, default: '' },
   refundedAt:   Date,
   refundedBy: {
@@ -155,6 +158,8 @@ OrderSchema.index(
   { providerReferenceId: 1 },
   { unique: true, partialFilterExpression: { providerReferenceId: { $type: 'string' } } },
 );
+// Remboursements décidés mais pas encore versés : repris par services/walletRecovery.js
+OrderSchema.index({ refundPending: 1 }, { partialFilterExpression: { refundPending: true } });
 // F08 : index unique partiel sur (idempotencyKey, userId) — rejette les doubles soumissions par client
 OrderSchema.index(
   { idempotencyKey: 1, userId: 1 },
@@ -162,7 +167,8 @@ OrderSchema.index(
 );
 
 // ─── Middleware dates ─────────────────────────────────────────────────────────
-OrderSchema.pre('save', function(next) {
+// Sans next() : Mongoose 9 ne le transmet plus aux hooks (et Mongoose 8 s'en passe très bien).
+OrderSchema.pre('save', function() {
   if (this.isModified('status')) {
     if (this.status === 'En cours' && !this.processedAt) {
       this.processedAt = new Date();
@@ -174,7 +180,6 @@ OrderSchema.pre('save', function(next) {
       this.refundedAt = new Date();
     }
   }
-  next();
 });
 
 // ─── Virtual ─────────────────────────────────────────────────────────────────

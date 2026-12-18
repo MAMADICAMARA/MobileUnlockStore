@@ -49,26 +49,32 @@ const checkStatus = async ({ transaction, apiKeys }) => {
 
   const rawStatus = data.data?.status; // "ACCEPTED" | "REFUSED" | ...
   const status = data.code === '00' && rawStatus === 'ACCEPTED' ? 'completed'
-    : rawStatus ? 'failed' : 'pending';
+    : ['REFUSED', 'CANCELED', 'CANCELLED', 'EXPIRED'].includes(rawStatus) ? 'failed' : 'pending';
 
-  return { status, raw: data };
+  return { status, confirmedAmount: data.data?.amount ?? null, raw: data };
 };
 
 // ─── Vérifier un webhook entrant ────────────────────────────────────────────
 // Le webhook CinetPay ne contient volontairement pas le statut du paiement —
 // il ne sert qu'à déclencher une vérification via checkStatus().
 const verifyWebhook = async ({ body, provider, apiKeys }) => {
-  const internalRef = body.cpm_trans_id;
-  if (!internalRef) return { valid: false };
+  const internalRef = body?.cpm_trans_id;
+  if (typeof internalRef !== 'string' || !internalRef) return { valid: false };
 
   // On ne fait pas confiance au corps du webhook : on re-vérifie nous-mêmes.
-  const { status, raw } = await checkStatus({
+  const { status, confirmedAmount, raw } = await checkStatus({
     transaction: { internalRef },
     provider,
     apiKeys,
   });
 
-  return { valid: true, internalRef, status, raw };
+  return { valid: true, internalRef, status, confirmedAmount, raw };
 };
 
-module.exports = { initiate, checkStatus, verifyWebhook };
+/** Lecture seule : cherche une référence inexistante ; seules de mauvaises clés donnent 609 ou 613. */
+const testConnection = async ({ apiKeys }) => {
+  const { data } = await axios.post(CHECK_URL, { apikey: apiKeys.key1, site_id: apiKeys.key2, transaction_id: `TEST-${Date.now()}` }, { timeout: 15000, validateStatus: (s) => s < 500 });
+  return { ok: Boolean(data?.code) && !['609', '613', '403', '401'].includes(String(data.code)), message: data?.message };
+};
+
+module.exports = { initiate, checkStatus, verifyWebhook, testConnection };

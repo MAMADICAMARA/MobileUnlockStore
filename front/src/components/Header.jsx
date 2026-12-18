@@ -21,10 +21,12 @@ import {
   Ticket,
   Home,
   CirclePlay,
+  MessagesSquare,
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import useAuth from '../hooks/useAuth';
 import { useCurrency } from '../hooks/useCurrency';
+import { useSystem } from '../context/SystemContext';
 import NotificationBell from './NotificationBell';
 import { getPopularServices } from '../services/serviceService';
 
@@ -141,6 +143,7 @@ const Header = () => {
   const { isAuthenticated, user, logout } = useAuth();
   const { t, i18n } = useTranslation();
   const { formatBalance, currency } = useCurrency();
+  const { forumEnabled, tutorialsEnabled } = useSystem();
   const lang = i18n.language?.slice(0, 2) || 'fr';
   const navigate = useNavigate();
   const location = useLocation();
@@ -251,9 +254,12 @@ const Header = () => {
         </Link>
 
         {/* ---------- Navigation desktop : catégories ----------
-            À partir de 1280 px (en dessous : hamburger), et sans icônes jusqu'à 1399 px :
-            sinon les derniers onglets passent sous les boutons de droite. */}
-        <nav className="hidden min-w-0 items-center gap-1 max-[1399px]:[&_svg]:hidden xl:flex" aria-label="Catégories de services">
+            À partir de 1280 px (en dessous : hamburger). Sans icônes jusqu'à 1399 px, ou jusqu'à 1535 px et
+            plus serré quand l'onglet Forum s'ajoute : sinon les derniers onglets passent sous les boutons de droite. */}
+        <nav
+          className={`hidden min-w-0 items-center gap-1 xl:flex ${forumEnabled ? 'max-2xl:[&>a]:px-2 max-2xl:[&_svg]:hidden' : 'max-[1399px]:[&_svg]:hidden'}`}
+          aria-label="Catégories de services"
+        >
           {/* Accueil */}
           <Link
             to="/"
@@ -277,14 +283,29 @@ const Header = () => {
               </Link>
             ))}
 
-          {/* Tutoriels */}
-          <Link
-            to="/tutorials"
-            className={`${pillBase} ${location.pathname === '/tutorials' ? pillActive : pillIdle}`}
-          >
-            <CirclePlay className="h-4 w-4 flex-shrink-0 text-cyan-500 dark:text-cyan-400" />
-            <span className="hidden lg:inline">{t('nav.tutorials')}</span>
-          </Link>
+          {/* Tutoriels — visible uniquement si activé par l'admin */}
+          {tutorialsEnabled && (
+            <Link
+              to="/tutorials"
+              className={`${pillBase} ${location.pathname === '/tutorials' ? pillActive : pillIdle}`}
+            >
+              <CirclePlay className="h-4 w-4 flex-shrink-0 text-cyan-500 dark:text-cyan-400" />
+              <span className="hidden lg:inline">{t('nav.tutorials')}</span>
+            </Link>
+          )}
+
+          {/* Forum — visible uniquement si activé par l'admin */}
+          {forumEnabled && (
+            <Link
+              to="/forum"
+              title={t('nav.forum')}
+              aria-label={t('nav.forum')}
+              className={`${pillBase} ${location.pathname.startsWith('/forum') ? pillActive : pillIdle}`}
+            >
+              <MessagesSquare className="h-4 w-4 flex-shrink-0 text-cyan-500 dark:text-cyan-400" />
+              <span className="hidden lg:inline">{t('nav.forum')}</span>
+            </Link>
+          )}
 
         </nav>
 
@@ -518,17 +539,33 @@ const Header = () => {
                   </div>
                 )}
 
-                {/* Tutoriels */}
-                <div className="px-4 pb-1">
-                  <Link
-                    to="/tutorials"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    <CirclePlay className="h-4 w-4 text-cyan-500" />
-                    {t('nav.tutorials')}
-                  </Link>
-                </div>
+                {/* Tutoriels — visible uniquement si activé par l'admin */}
+                {tutorialsEnabled && (
+                  <div className="px-4 pb-1">
+                    <Link
+                      to="/tutorials"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <CirclePlay className="h-4 w-4 text-cyan-500" />
+                      {t('nav.tutorials')}
+                    </Link>
+                  </div>
+                )}
+
+                {/* Forum — visible uniquement si activé par l'admin */}
+                {forumEnabled && (
+                  <div className="px-4 pb-1">
+                    <Link
+                      to="/forum"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <MessagesSquare className="h-4 w-4 text-cyan-500" />
+                      {t('nav.forum')}
+                    </Link>
+                  </div>
+                )}
 
                 <div className="mx-4 my-2 h-px bg-white/10" />
 
@@ -673,17 +710,33 @@ const Header = () => {
                   </div>
                 )}
 
-                {/* Tutoriels */}
-                <div className="px-4 pb-1">
-                  <Link
-                    to="/tutorials"
-                    onClick={() => setMobileOpen(false)}
-                    className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
-                  >
-                    <CirclePlay className="h-4 w-4 text-cyan-500" />
-                    {t('nav.tutorials')}
-                  </Link>
-                </div>
+                {/* Tutoriels — visible uniquement si activé par l'admin */}
+                {tutorialsEnabled && (
+                  <div className="px-4 pb-1">
+                    <Link
+                      to="/tutorials"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <CirclePlay className="h-4 w-4 text-cyan-500" />
+                      {t('nav.tutorials')}
+                    </Link>
+                  </div>
+                )}
+
+                {/* Forum — visible uniquement si activé par l'admin */}
+                {forumEnabled && (
+                  <div className="px-4 pb-2">
+                    <Link
+                      to="/forum"
+                      onClick={() => setMobileOpen(false)}
+                      className="flex items-center gap-2.5 rounded-lg px-3 py-2.5 text-sm text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
+                    >
+                      <MessagesSquare className="h-4 w-4 text-cyan-500" />
+                      {t('nav.forum')}
+                    </Link>
+                  </div>
+                )}
 
                 <div className="mx-4 my-2 h-px bg-white/10" />
 

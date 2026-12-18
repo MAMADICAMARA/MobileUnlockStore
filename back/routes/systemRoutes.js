@@ -1,73 +1,72 @@
-// back/routes/systemRoutes.js
-// Routes liées à l'état global du système (maintenance).
-// À monter dans app.js : app.use('/api/system', systemRoutes);
+'use strict';
+// Réglages du site : mode maintenance, forum public et tutoriels publics.
 
 const express = require('express');
-const router  = express.Router();
-const jwt     = require('jsonwebtoken');
-const logger  = require('../utils/logger');
 const { protect, admin } = require('../middleware/authMiddleware');
 const SystemSettings = require('../models/SystemSettings');
 const User = require('../models/User');
+const { logSystem } = require('../middleware/errors');
+const { readSession, isRevoked } = require('../utils/session');
+const { BadRequest, text } = require('../utils/input');
 
-// ✅ GET /api/system/status — PUBLIC, pas de protect()
-// Permet au frontend de vérifier l'état du système en polling, même
-// pour un visiteur non connecté (sinon il ne saurait jamais que le site
-// est en maintenance avant de tenter de se connecter).
+const router = express.Router();
+
+/** La personne connectée peut-elle utiliser le site pendant la maintenance ? */
+async function mayBypass(req) {
+  const session = readSession(req);
+  if (!session) return false;
+  const user = await User.findById(session.id).select('isMaintenanceAllowed role +sessionVersion').lean();
+  return Boolean(user) && !isRevoked(session, user) && (user.role === 'admin' || Boolean(user.isMaintenanceAllowed));
+}
+
+// Lu par toutes les pages, connecté ou non. Ne bloque jamais l'affichage du site.
 router.get('/status', async (req, res) => {
   try {
-    const settings = await SystemSettings.getSettings();
-
-    // Lire isMaintenanceAllowed depuis la DB si un token est présent
-    let isMaintenanceAllowed = false;
-    const authHeader = req.headers.authorization;
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      try {
-        const decoded = jwt.verify(authHeader.split(' ')[1], process.env.JWT_SECRET);
-        if (decoded.id) {
-          const user = await User.findById(decoded.id).select('isMaintenanceAllowed role');
-          if (user) isMaintenanceAllowed = user.role === 'admin' || !!user.isMaintenanceAllowed;
-        }
-      } catch {
-        // token invalide ou expiré — on ignore silencieusement
-      }
-    }
-
+    const [settings, isMaintenanceAllowed] = await Promise.all([SystemSettings.getSettings(), mayBypass(req)]);
     res.json({
       success: true,
       maintenanceMode: settings.maintenanceMode,
       maintenanceMessage: settings.maintenanceMessage,
       isMaintenanceAllowed,
+      forumEnabled: settings.forumEnabled,
+      tutorialsEnabled: settings.tutorialsEnabled,
     });
-  } catch (error) {
-    console.error('Erreur lecture system status:', error);
-    res.json({ success: true, maintenanceMode: false, maintenanceMessage: '', isMaintenanceAllowed: false });
+  } catch (err) {
+    console.error('Lecture des réglages impossible :', err.message);
+    res.json({ success: true, maintenanceMode: false, maintenanceMessage: '', isMaintenanceAllowed: false, forumEnabled: false, tutorialsEnabled: false });
   }
 });
 
-// ✅ PUT /api/system/maintenance — ADMIN uniquement
+const readSwitch = (value) => {
+  if (typeof value !== 'boolean') throw new BadRequest('Activation : vrai ou faux attendu.');
+  return value;
+};
+
 router.put('/maintenance', protect, admin, async (req, res) => {
-  try {
-    const { enabled, message } = req.body;
-
-    const settings = await SystemSettings.getSettings();
-    settings.maintenanceMode = !!enabled;
-    if (message !== undefined) settings.maintenanceMessage = message;
-    settings.maintenanceActivatedAt = enabled ? new Date() : null;
-    settings.maintenanceActivatedBy = enabled ? req.user.id : null;
-    await settings.save();
-
-    logger.log(`🔧 Mode maintenance ${enabled ? 'ACTIVÉ' : 'DÉSACTIVÉ'} par ${req.user.email}`);
-
-    res.json({
-      success: true,
-      maintenanceMode: settings.maintenanceMode,
-      message: enabled ? 'Mode maintenance activé.' : 'Mode maintenance désactivé.',
-    });
-  } catch (error) {
-    console.error('Erreur toggle maintenance:', error);
-    res.status(500).json({ success: false, message: 'Erreur lors du changement de mode maintenance.' });
-  }
+  const enabled = readSwitch(req.body.enabled);
+  const message = req.body.message === undefined ? null : text(req.body.message, 'Message', { max: 1000 });
+  const settings = await SystemSettings.getSettings();
+  settings.maintenanceMode = enabled;
+  if (message) settings.maintenanceMessage = message;
+  settings.maintenanceActivatedAt = enabled ? new Date() : null;
+  settings.maintenanceActivatedBy = enabled ? req.user._id : null;
+  await settings.save();
+  logSystem(enabled ? 'MAINTENANCE_ON' : 'MAINTENANCE_OFF', 'info', { by: req.user.name }, req);
+  res.json({ success: true, maintenanceMode: enabled, message: enabled ? 'Mode maintenance activé.' : 'Mode maintenance désactivé.' });
 });
+
+/** Affiche ou masque une rubrique publique ('forum' ou 'tutorials') : lien du header, pages et API. */
+const sectionSwitch = (section, shown, hidden) => async (req, res) => {
+  const enabled = readSwitch(req.body.enabled);
+  const settings = await SystemSettings.getSettings();
+  settings[`${section}Enabled`] = enabled;
+  settings[`${section}ActivatedAt`] = enabled ? new Date() : null;
+  settings[`${section}ActivatedBy`] = enabled ? req.user._id : null;
+  await settings.save();
+  res.json({ success: true, [`${section}Enabled`]: enabled, message: enabled ? shown : hidden });
+};
+
+router.put('/forum', protect, admin, sectionSwitch('forum', 'Forum activé.', 'Forum désactivé.'));
+router.put('/tutorials', protect, admin, sectionSwitch('tutorials', 'Tutoriels affichés.', 'Tutoriels masqués.'));
 
 module.exports = router;

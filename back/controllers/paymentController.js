@@ -1,216 +1,157 @@
-// back/controllers/paymentController.js
-const User = require('../models/User');
-const PaymentProvider    = require('../models/PaymentProvider');
+'use strict';
+// Paiement en ligne, côté client.
+
+const PaymentProvider = require('../models/PaymentProvider');
 const PaymentTransaction = require('../models/PaymentTransaction');
-const PaymentSettings    = require('../models/PaymentSettings');
+const PaymentSettings = require('../models/PaymentSettings');
+const wallet = require('../services/wallet');
 const { getPaymentService } = require('../services/payment');
-const { generateInternalRef, decryptApiKeys, calculateFees, withRef } = require('../utils/paymentHelpers');
+const { checkNow, firstCheckAt } = require('../services/payment/catchUp');
+const { BadRequest, isId } = require('../utils/input');
+const {
+  generateInternalRef, decryptApiKeys, calculateFees, effectiveFees, rateOf, isBaseCurrency, withRef,
+} = require('../utils/paymentHelpers');
 
-// ════════════════════════════════════════════════════════════════════════
-// SYSTÈME DE PAIEMENT AUTOMATIQUE (providers configurables) — NOUVEAU
-// ════════════════════════════════════════════════════════════════════════
+const RECHECK_AFTER_MS = 5_000;
+const CHECKABLE_FOR_MS = 72 * 60 * 60_000;
 
-const sanitizeProvider = (provider, isAdmin = false) => {
-  const obj = provider.toObject ? provider.toObject() : { ...provider };
-  delete obj.apiKeys;
-  if (!isAdmin) {
-    return {
-      _id:              obj._id,
-      name:             obj.name,
-      slug:             obj.slug,
-      type:             obj.type,
-      isActive:         obj.isActive,
-      supportedMethods: obj.supportedMethods,
-      logoUrl:          obj.logoUrl,
-      limits:           obj.limits,
-      fees:             obj.fees,
-      quickAmounts:     obj.quickAmounts,
-    };
-  }
-  return obj;
-};
+/** Ce qu'un client voit d'un moyen de paiement ; les frais sont ceux qui s'appliqueront vraiment. */
+const publicProvider = (provider, settings) => ({
+  _id: provider._id, name: provider.name, slug: provider.slug, type: provider.type, isActive: provider.isActive,
+  supportedMethods: provider.supportedMethods, logoUrl: provider.logoUrl, limits: provider.limits,
+  fees: effectiveFees(provider, settings), quickAmounts: provider.quickAmounts,
+});
 
-/**
- * @desc  Liste des providers de paiement — admin voit tout, client ne voit
- *        que les providers actifs (et sans les clés API).
- * @route GET /api/payments/providers
- * @access Private (client ou admin)
- */
+/** Ce qu'un client voit de son paiement : jamais les réponses brutes du service. */
+function publicTransaction(tx) {
+  const p = tx.providerId && tx.providerId.slug ? tx.providerId : null;
+  const converted = isBaseCurrency(tx.currency) || Boolean(tx.exchangeRate) || tx.credited;
+  return {
+    _id: tx._id, internalRef: tx.internalRef, status: tx.status, currency: tx.currency,
+    providerId: p && { _id: p._id, name: p.name, slug: p.slug, type: p.type, logoUrl: p.logoUrl },
+    amount: tx.amount, amountRequested: tx.amountRequested, amountCharged: tx.amountCharged, fees: tx.fees,
+    amountCredited: converted ? tx.amountCredited : null, // toujours en FG
+    credited: tx.credited, creditedAt: tx.creditedAt, underReview: Boolean(tx.reviewReason) && !tx.credited,
+    paymentUrl: tx.status === 'pending' ? tx.paymentUrl : null,
+    createdAt: tx.createdAt, updatedAt: tx.updatedAt,
+  };
+}
+
+/** GET /api/payments/providers — client : services actifs ; admin : tous, sans les clés. */
 exports.getAllProviders = async (req, res) => {
-  try {
-    const isAdmin = req.user.role === 'admin';
-    const filter = isAdmin ? {} : { isActive: true };
-    const providers = await PaymentProvider.find(filter).sort({ name: 1 });
-    res.json({ success: true, data: providers.map(p => sanitizeProvider(p, isAdmin)) });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Erreur lors du chargement des providers.' });
-  }
+  const isAdmin = req.user.role === 'admin';
+  const providers = await PaymentProvider.find(isAdmin ? {} : { isActive: true }).sort({ name: 1 }).lean();
+  if (isAdmin) return res.json({ success: true, data: providers.map(({ apiKeys, ...provider }) => provider) });
+  const settings = await PaymentSettings.getSettings();
+  return res.json({ success: true, data: providers.map((p) => publicProvider(p, settings)) });
 };
 
-/**
- * @desc  Paramètres généraux du paiement automatique (interrupteur + frais)
- * @route GET /api/payments/settings
- * @access Public (le client doit savoir si l'auto-paiement est activé)
- */
+/** GET /api/payments/settings — public : le client doit savoir si le paiement en ligne est ouvert. */
 exports.getSettings = async (req, res) => {
-  try {
-    const settings = await PaymentSettings.getSettings();
-    res.json({ success: true, data: settings });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Erreur lors du chargement des paramètres.' });
-  }
+  const { automaticPaymentEnabled, fees } = await PaymentSettings.getSettings();
+  res.json({ success: true, data: { automaticPaymentEnabled, fees } });
 };
 
-/**
- * @desc  Initier un paiement automatique
- * @route POST /api/payments/initiate
- * @body  { providerId, amount }
- * @access Private (client)
- */
+function readAmount(value) {
+  const raw = ['string', 'number'].includes(typeof value) && value !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(raw) || raw <= 0) throw new BadRequest('Montant invalide.');
+  if (Math.abs(Math.round(raw * 100) - raw * 100) > 1e-3) throw new BadRequest('Le montant ne peut pas avoir plus de 2 décimales.');
+  if (raw > 1_000_000_000) throw new BadRequest('Montant trop élevé.');
+  return Math.round(raw * 100) / 100;
+}
+
+/** POST /api/payments/initiate { providerId, amount } — amount dans la devise du service. */
 exports.initiatePayment = async (req, res) => {
-  try {
-    const settings = await PaymentSettings.getSettings();
-    if (!settings.automaticPaymentEnabled) {
-      return res.status(400).json({ success: false, message: 'Le paiement automatique n\'est pas activé.' });
-    }
+  const { providerId } = req.body;
+  const settings = await PaymentSettings.getSettings();
+  if (!settings.automaticPaymentEnabled) throw new BadRequest('Le paiement automatique n\'est pas activé.');
+  if (!isId(providerId)) throw new BadRequest('Provider invalide.');
+  const amount = readAmount(req.body.amount);
 
-    const { providerId, amount } = req.body;
-
-    // ── Validation stricte ──────────────────────────────────────────────
-    // providerId : doit être un ObjectId MongoDB valide
-    if (!providerId || !/^[a-f\d]{24}$/i.test(String(providerId))) {
-      return res.status(400).json({ success: false, message: 'Provider invalide.' });
-    }
-    const rawAmount = Number(amount);
-    // amount : nombre fini, positif, pas NaN/Infinity, pas de trick JS
-    if (!Number.isFinite(rawAmount) || rawAmount <= 0) {
-      return res.status(400).json({ success: false, message: 'Montant invalide.' });
-    }
-    // Montant monétaire : les décimales sont autorisées, mais au plus 2 chiffres après la virgule
-    // (précision monétaire standard ; évite d'accumuler des erreurs de virgule flottante sur le solde).
-    // Tolérance 1e-3 : au-dessus du bruit flottant de x*100 sur de grands montants, bien sous 0.1
-    // (le plus petit « signal » d'une 3e décimale), donc aucun faux rejet ni faux accept.
-    if (Math.abs(Math.round(rawAmount * 100) - rawAmount * 100) > 1e-3) {
-      return res.status(400).json({ success: false, message: 'Le montant ne peut pas avoir plus de 2 décimales.' });
-    }
-    const parsedAmount = Math.round(rawAmount * 100) / 100;
-    // Pas de valeur absurde (> 1 milliard dans n'importe quelle devise)
-    if (parsedAmount > 1_000_000_000) {
-      return res.status(400).json({ success: false, message: 'Montant trop élevé.' });
-    }
-
-    const provider = await PaymentProvider.findById(providerId);
-    // Provider doit exister ET être actif ET avoir ses clés configurées
-    if (!provider || !provider.isActive || !provider.apiKeys?.key1) {
-      return res.status(400).json({ success: false, message: 'Ce provider de paiement n\'est pas disponible.' });
-    }
-    // Vérification des limites du provider
-    if (parsedAmount < provider.limits.minAmount || parsedAmount > provider.limits.maxAmount) {
-      return res.status(400).json({
-        success: false,
-        message: `Le montant doit être compris entre ${provider.limits.minAmount} et ${provider.limits.maxAmount} ${provider.limits.currency}.`,
-      });
-    }
-    // Frais du provider en priorité, frais globaux en fallback
-    const activeFeesConfig = provider.fees?.enabled ? provider.fees : settings.fees;
-    const { fees, type, percentage, fixedAmount, totalAmount } = calculateFees(parsedAmount, activeFeesConfig);
-    const internalRef = generateInternalRef();
-    // Si le provider accepte une devise autre que GNF, le client saisit
-    // directement dans cette devise (USD pour GsmPayme, etc.) — pas de conversion.
-    const amountInProviderCurrency = provider.limits.currency === 'GNF' ? null : Math.round(totalAmount * 100) / 100;
-
-    const transaction = await PaymentTransaction.create({
-      userId: req.user._id,
-      providerId: provider._id,
-      amount: parsedAmount,
-      amountInProviderCurrency,
-      currency: provider.limits.currency,
-      internalRef,
-      amountRequested: parsedAmount,
-      amountCharged: totalAmount,
-      amountCredited: parsedAmount,
-      fees: { amount: fees, type, percentage, fixedAmount },
-    });
-
-    const service = getPaymentService(provider.slug);
-    const apiKeys = decryptApiKeys(provider);
-    const webhookUrl = `${process.env.SITE_BASE_URL}/api/payments/webhook/${provider.slug}`;
-    const providerWithWebhook = {
-      ...provider.toObject(),
-      config: {
-        ...provider.config,
-        returnUrl: withRef(provider.config.returnUrl, internalRef),
-        cancelUrl: withRef(provider.config.cancelUrl, internalRef),
-        extraParams: { ...provider.config.extraParams, webhookUrl },
-      },
-    };
-
-    const result = await service.initiate({ transaction, provider: providerWithWebhook, apiKeys });
-
-    transaction.paymentUrl      = result.paymentUrl;
-    transaction.providerRef     = result.providerRef;
-    transaction.providerOrderId = result.providerOrderId;
-    transaction.providerResponse = result.raw;
-    await transaction.save();
-
-    res.status(201).json({ success: true, paymentUrl: result.paymentUrl, internalRef });
-  } catch (error) {
-    console.error('❌ Erreur initiatePayment:', error.message);
-    res.status(500).json({ success: false, message: error.message || 'Erreur lors de l\'initiation du paiement.' });
+  const provider = await PaymentProvider.findById(providerId);
+  const rate = provider && rateOf(provider);
+  if (provider && provider.isActive && !rate) {
+    console.error(`[PAIEMENT] ${provider.slug} : taux de conversion ${provider.limits.currency} → FG non réglé, paiement refusé`);
   }
+  if (!provider || !provider.isActive || !provider.apiKeys?.key1 || !rate) {
+    throw new BadRequest('Ce provider de paiement n\'est pas disponible.');
+  }
+  const { minAmount, maxAmount, currency } = provider.limits;
+  if (amount < minAmount || amount > maxAmount) {
+    throw new BadRequest(`Le montant doit être compris entre ${minAmount} et ${maxAmount} ${currency}.`);
+  }
+
+  const { fees, type, percentage, fixedAmount, totalAmount } = calculateFees(amount, effectiveFees(provider, settings), currency);
+  const internalRef = generateInternalRef();
+  const transaction = await PaymentTransaction.create({
+    userId: req.user._id,
+    providerId: provider._id,
+    amount,
+    amountInProviderCurrency: isBaseCurrency(currency) ? null : totalAmount,
+    currency,
+    internalRef,
+    amountRequested: amount,
+    amountCharged: totalAmount,
+    amountCredited: wallet.roundMoney(amount * rate),
+    exchangeRate: rate,
+    fees: { amount: fees, type, percentage, fixedAmount },
+  });
+
+  const { config } = provider.toObject();
+  const providerWithUrls = {
+    ...provider.toObject(),
+    config: {
+      ...config,
+      returnUrl: withRef(config.returnUrl, internalRef),
+      cancelUrl: withRef(config.cancelUrl, internalRef),
+      extraParams: { ...config.extraParams, webhookUrl: `${process.env.SITE_BASE_URL}/api/payments/webhook/${provider.slug}` },
+    },
+  };
+
+  let result;
+  try {
+    result = await getPaymentService(provider.slug).initiate({ transaction, provider: providerWithUrls, apiKeys: decryptApiKeys(provider) });
+    if (!result.paymentUrl) throw new Error('aucune page de paiement reçue');
+  } catch (err) {
+    console.error(`[PAIEMENT] ${provider.slug} n'a pas ouvert la facture ${internalRef} :`, err.message);
+    await PaymentTransaction.updateOne({ _id: transaction._id }, { $set: { status: 'cancelled' } });
+    return res.status(502).json({ success: false, message: 'Le service de paiement ne répond pas. Aucun montant n\'a été débité ; réessayez dans un instant.' });
+  }
+
+  Object.assign(transaction, {
+    paymentUrl: result.paymentUrl, providerRef: result.providerRef, providerOrderId: result.providerOrderId,
+    providerResponse: result.raw, autoCheck: true, nextCheckAt: firstCheckAt(),
+  });
+  await transaction.save();
+  return res.status(201).json({ success: true, paymentUrl: result.paymentUrl, internalRef });
 };
 
-/**
- * @desc  Vérifier le statut d'une transaction (utilisé par les pages de retour)
- * @route GET /api/payments/status/:transactionId
- * @access Private (propriétaire ou admin)
- */
+/** GET /api/payments/status/:transactionId (internalRef) — relit l'état chez le service si besoin. */
 exports.verifyPaymentStatus = async (req, res) => {
-  try {
-    const transaction = await PaymentTransaction.findOne({ internalRef: req.params.transactionId }).populate('providerId', 'name slug');
-    if (!transaction) return res.status(404).json({ success: false, message: 'Transaction non trouvée.' });
+  const find = () => PaymentTransaction.findOne({ internalRef: String(req.params.transactionId) }).populate('providerId', 'name slug type logoUrl').lean();
+  let transaction = await find();
+  const isMine = transaction && String(transaction.userId) === String(req.user._id);
+  if (!transaction || (!isMine && req.user.role !== 'admin')) throw new BadRequest('Transaction non trouvée.', { status: 404 });
 
-    if (transaction.userId.toString() !== req.user._id.toString() && req.user.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Accès non autorisé.' });
+  // Une facture notée échouée peut avoir été payée juste après : elle est relue aussi.
+  const age = Date.now() - transaction.createdAt;
+  if (!transaction.credited && !transaction.reviewReason && transaction.paymentUrl && age < CHECKABLE_FOR_MS) {
+    const { modifiedCount } = await PaymentTransaction.updateOne(
+      { _id: transaction._id, $or: [{ lastCheckAt: null }, { lastCheckAt: { $lt: new Date(Date.now() - RECHECK_AFTER_MS) } }] },
+      { $set: { lastCheckAt: new Date() } },
+    );
+    if (modifiedCount) {
+      await checkNow({ ...transaction, providerId: transaction.providerId?._id })
+        .catch((err) => console.warn(`[PAIEMENT] ${transaction.internalRef} non relu :`, err.message));
+      transaction = await find();
     }
-
-    // Si toujours en attente, on interroge le provider pour rafraîchir (utile
-    // pour les redirections de retour, avant qu'un éventuel webhook n'arrive).
-    if (transaction.status === 'pending') {
-      try {
-        const provider = await PaymentProvider.findById(transaction.providerId);
-        const service = getPaymentService(provider.slug);
-        const apiKeys = decryptApiKeys(provider);
-        const { confirmAndCredit } = require('../utils/paymentHelpers');
-        const { status } = await service.checkStatus({ transaction, provider, apiKeys });
-        if (status !== 'pending') {
-          await confirmAndCredit({ internalRef: transaction.internalRef, providerStatus: status, rawResponse: { source: 'status-check' }, providerId: provider._id });
-        }
-      } catch (err) {
-        console.warn('[PAYMENT] Vérification statut échouée (non bloquant):', err.message);
-      }
-    }
-
-    const fresh = await PaymentTransaction.findOne({ internalRef: req.params.transactionId });
-    res.json({ success: true, data: fresh });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Erreur lors de la vérification du statut.' });
   }
+  res.json({ success: true, data: publicTransaction(transaction) });
 };
 
-/**
- * @desc  Historique des transactions de paiement du client connecté
- * @route GET /api/payments/my-transactions
- * @access Private (client)
- */
+/** GET /api/payments/my-transactions */
 exports.getMyTransactions = async (req, res) => {
-  try {
-    const transactions = await PaymentTransaction.find({ userId: req.user._id })
-      .populate('providerId', 'name slug type logoUrl')
-      .select('-webhookData -providerResponse')
-      .sort({ createdAt: -1 });
-    res.json({ success: true, data: transactions });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Erreur lors du chargement de l\'historique.' });
-  }
+  const transactions = await PaymentTransaction.find({ userId: req.user._id })
+    .populate('providerId', 'name slug type logoUrl').sort({ createdAt: -1 }).limit(500).lean();
+  res.json({ success: true, data: transactions.map(publicTransaction) });
 };

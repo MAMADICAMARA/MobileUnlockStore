@@ -19,6 +19,9 @@ const ALWAYS_ALLOWED_PATHS = ['/login', '/maintenance'];
 
 export const SystemProvider = ({ children }) => {
   const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [forumEnabled, setForumEnabled]       = useState(false);
+  const [tutorialsEnabled, setTutorialsEnabled] = useState(false);
+  const [loaded, setLoaded]                   = useState(false); // 1er statut reçu ?
   const { user, loading: authLoading } = useAuth();
   const navigate     = useNavigate();
   const location     = useLocation();
@@ -36,6 +39,9 @@ export const SystemProvider = ({ children }) => {
       const res  = await systemService.getStatus();
       const data = res.data;
       setMaintenanceMode(!!data.maintenanceMode);
+      setForumEnabled(!!data.forumEnabled);
+      setTutorialsEnabled(!!data.tutorialsEnabled);
+      setLoaded(true);
 
       const pathname            = pathnameRef.current;
       const isAdmin             = user?.role === 'admin';
@@ -56,7 +62,10 @@ export const SystemProvider = ({ children }) => {
         navigate('/', { replace: true });
       }
     } catch {
-      // Silencieux — ne jamais bloquer l'utilisateur sur une erreur réseau
+      // Silencieux — ne jamais bloquer l'utilisateur sur une erreur réseau.
+      // On marque quand même « chargé » pour que la garde forum puisse trancher
+      // (forumEnabled garde sa dernière valeur connue — pas de réinitialisation ici).
+      setLoaded(true);
     }
   }, [user, authLoading, navigate]); // location.pathname retiré des dépendances
 
@@ -67,7 +76,7 @@ export const SystemProvider = ({ children }) => {
   }, [checkStatus]);
 
   return (
-    <SystemContext.Provider value={{ maintenanceMode }}>
+    <SystemContext.Provider value={{ maintenanceMode, forumEnabled, tutorialsEnabled, loaded, refresh: checkStatus }}>
       {children}
     </SystemContext.Provider>
   );

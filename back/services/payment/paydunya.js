@@ -64,14 +64,14 @@ const checkStatus = async ({ transaction, provider, apiKeys }) => {
     timeout: 15000,
   });
   const status = data.status === 'completed' ? 'completed' : data.status === 'cancelled' ? 'failed' : 'pending';
-  return { status, raw: data };
+  return { status, confirmedAmount: data?.invoice?.total_amount ?? data?.total_amount ?? null, raw: data };
 };
 
 // ─── Vérifier un webhook IPN entrant ────────────────────────────────────────
 // F02 fix : on ne se fie plus au hash sha512(masterKey) — valeur fixe qui ne
 // signe pas le contenu. On re-vérifie le statut auprès de l'API PayDunya.
 const verifyWebhook = async ({ body, apiKeys, provider }) => {
-  let payload = body.data;
+  let payload = body?.data;
   if (typeof payload === 'string') {
     try { payload = JSON.parse(payload); } catch { payload = null; }
   }
@@ -79,7 +79,7 @@ const verifyWebhook = async ({ body, apiKeys, provider }) => {
 
   const internalRef   = payload.custom_data?.internalRef;
   const providerOrderId = payload.invoice?.token || payload.token;
-  if (!internalRef || !providerOrderId) return { valid: false };
+  if (typeof internalRef !== 'string' || !/^[\w-]{1,100}$/.test(String(providerOrderId || ''))) return { valid: false };
 
   // Re-vérification du statut auprès de l'API PayDunya (source de vérité)
   const baseUrl = BASE_URL[provider?.environment || 'sandbox'];
@@ -94,7 +94,18 @@ const verifyWebhook = async ({ body, apiKeys, provider }) => {
   const confirmedAmount = data?.invoice?.total_amount ?? data?.total_amount ?? null;
 
   // Stocker la réponse API vérifiée, pas le payload IPN brut (ne contient pas le hash)
-  return { valid: true, internalRef, status, raw: data, confirmedAmount };
+  // Audit H-01 : on renvoie l'identifiant de facture réellement confirmé afin que
+  // confirmAndCredit vérifie qu'il correspond bien à la transaction ciblée.
+  return { valid: true, internalRef, status, raw: data, confirmedAmount, confirmedProviderRef: providerOrderId };
 };
 
-module.exports = { initiate, checkStatus, verifyWebhook };
+/** Lecture seule : cherche une facture inexistante ; seule une réponse sur les clés est un échec. */
+const testConnection = async ({ provider, apiKeys }) => {
+  const { data } = await axios.get(`${BASE_URL[provider.environment]}/checkout-invoice/confirm/test-connexion`, {
+    headers: buildHeaders(apiKeys), timeout: 15000, validateStatus: (s) => s < 500,
+  });
+  const text = String(data?.response_text || data?.description || '');
+  return { ok: Boolean(data?.response_code) && !/key|clé|token|unauthori|disabled|mode/i.test(text), message: text };
+};
+
+module.exports = { initiate, checkStatus, verifyWebhook, testConnection };

@@ -71,11 +71,11 @@ const PaymentProvidersPage = () => {
     }
   };
 
-  if (loading || !settings) return <div className="p-12 text-center text-gray-500">Chargement...</div>;
+  if (loading || !settings) return <div className="p-12 text-center text-gray-400">Chargement...</div>;
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-white">Gestion des paiements</h1>
+      <h1 className="text-2xl sm:text-3xl font-bold text-white">Gestion des paiements</h1>
       {message && <p className="text-sm">{message}</p>}
 
       {/* ── Interrupteur global ── */}

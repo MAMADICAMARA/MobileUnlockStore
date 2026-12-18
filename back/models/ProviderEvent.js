@@ -6,7 +6,7 @@ const mongoose = require('mongoose');
 
 const EVENT_TYPES = [
   'enqueued', 'placement', 'status', 'feedback', 'reconciliation',
-  'delivery', 'refund', 'admin', 'alert', 'discovery', 'catalog',
+  'delivery', 'rejection', 'refund', 'admin', 'alert', 'discovery', 'catalog',
 ];
 
 const ProviderEventSchema = new mongoose.Schema({

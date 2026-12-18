@@ -2,14 +2,6 @@
 import api from './api';
 
 const paymentService = {
-  /**
-   * Ajoute un paiement (simulation)
-   * @param {object} data - { amount, type }
-   */
-  addPayment: (data) => {
-    return api.post('api/payments', data);
-  },
-
   // ─── Paiement automatique (nouveau système) ────────────────────────────────
   getSettings:  ()               => api.get('/api/payments/settings'),
   getProviders: ()               => api.get('/api/payments/providers'),

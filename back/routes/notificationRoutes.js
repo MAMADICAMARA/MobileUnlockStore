@@ -1,146 +1,47 @@
-// backend/routes/notificationRoutes.js
+'use strict';
+// La cloche : notifications de la personne connectée, et vue d'ensemble pour l'admin.
+
 const express = require('express');
-const router = express.Router();
-// Importer les middlewares depuis authMiddleware.js et garder les noms attendus
-const { protect: authenticate, admin: authorizeAdmin } = require('../middleware/authMiddleware');
+const { protect, admin } = require('../middleware/authMiddleware');
 const Notification = require('../models/Notification');
+const { BadRequest, pageOf, requireIds } = require('../utils/input');
 
-// GET /api/notifications/me - Notifications de l'utilisateur connecté
-// ?limit=5 → aperçu cloche | ?page=N → pagination page complète
-router.get('/me', authenticate, async (req, res) => {
-  try {
-    const limit   = Math.min(parseInt(req.query.limit)  || 50, 100);
-    const page    = Math.max(parseInt(req.query.page)   || 1, 1);
-    const skip    = (page - 1) * limit;
-    const userId  = req.user.id || req.user._id;
+const router = express.Router();
+router.use(protect);
+requireIds(router, 'id');
 
-    const [notifications, total] = await Promise.all([
-      Notification.find({ userId }).sort({ createdAt: -1 }).skip(skip).limit(limit),
-      Notification.countDocuments({ userId }),
-    ]);
+async function list(filter, query, populate = []) {
+  const { page, limit, skip } = pageOf(query, { limit: 50, max: 100 });
+  const [data, total, unread] = await Promise.all([
+    Notification.find(filter).populate(populate).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    Notification.countDocuments(filter),
+    Notification.countDocuments({ ...filter, isRead: false }),
+  ]);
+  return { success: true, data, total, unread, page, pages: Math.ceil(total / limit) };
+}
 
-    res.json({
-      success: true,
-      data: notifications,
-      total,
-      unread: await Notification.countDocuments({ userId, isRead: false }),
-      page,
-      pages: Math.ceil(total / limit),
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Erreur lors de la récupération des notifications',
-    });
-  }
+router.get('/me', async (req, res) => res.json(await list({ userId: req.user._id }, req.query)));
+router.get('/all', admin, async (req, res) => res.json(await list({}, req.query, [{ path: 'userId', select: 'name email' }])));
+
+router.put('/mark-all-read', async (req, res) => {
+  await Notification.updateMany({ userId: req.user._id, isRead: false }, { $set: { isRead: true } });
+  res.json({ success: true, message: 'Toutes les notifications marquées comme lues.' });
 });
 
-// GET /api/notifications/all - Toutes les notifications (admin, paginées)
-router.get('/all', authenticate, authorizeAdmin, async (req, res) => {
-  try {
-    const limit = Math.min(parseInt(req.query.limit) || 50, 100);
-    const page  = Math.max(parseInt(req.query.page)  || 1, 1);
-    const skip  = (page - 1) * limit;
+// Une notification d'une autre personne est « non trouvée », sauf pour un admin.
+const reachable = (req) => ({ _id: req.params.id, ...(req.user.role === 'admin' ? {} : { userId: req.user._id }) });
+const notFound = () => new BadRequest('Notification non trouvée', { status: 404 });
 
-    const [notifications, total] = await Promise.all([
-      Notification.find().populate('userId', 'name email').sort({ createdAt: -1 }).skip(skip).limit(limit),
-      Notification.countDocuments(),
-    ]);
-
-    res.json({
-      success: true,
-      data: notifications,
-      total,
-      unread: await Notification.countDocuments({ isRead: false }),
-      page,
-      pages: Math.ceil(total / limit),
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Erreur lors de la récupération des notifications',
-    });
-  }
+router.put('/:id/read', async (req, res) => {
+  const { matchedCount } = await Notification.updateOne(reachable(req), { $set: { isRead: true } });
+  if (!matchedCount) throw notFound();
+  res.json({ success: true, message: 'Notification marquée comme lue' });
 });
 
-// PUT /api/notifications/mark-all-read - Marquer toutes comme lues (doit être AVANT /:id)
-router.put('/mark-all-read', authenticate, async (req, res) => {
-  try {
-    const userId = req.user.id || req.user._id;
-    await Notification.updateMany({ userId, isRead: false }, { $set: { isRead: true } });
-    res.json({ success: true, message: 'Toutes les notifications marquées comme lues.' });
-  } catch (error) {
-    res.status(500).json({ success: false, message: 'Erreur lors du marquage.' });
-  }
-});
-
-// PUT /api/notifications/:id/read - Marquer comme lu
-router.put('/:id/read', authenticate, async (req, res) => {
-  try {
-    const notification = await Notification.findById(req.params.id);
-    
-    if (!notification) {
-      return res.status(404).json({
-        success: false,
-        message: 'Notification non trouvée'
-      });
-    }
-    
-    // Vérifier que la notification appartient à l'utilisateur
-    if (notification.userId.toString() !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Non autorisé'
-      });
-    }
-    
-    notification.isRead = true;
-    await notification.save();
-    
-    res.json({
-      success: true,
-      message: 'Notification marquée comme lue'
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Erreur lors du marquage de la notification'
-    });
-  }
-});
-
-// DELETE /api/notifications/:id - Supprimer une notification
-router.delete('/:id', authenticate, async (req, res) => {
-  try {
-    const notification = await Notification.findById(req.params.id);
-    
-    if (!notification) {
-      return res.status(404).json({
-        success: false,
-        message: 'Notification non trouvée'
-      });
-    }
-    
-    // Vérifier que la notification appartient à l'utilisateur
-    if (notification.userId.toString() !== req.user.id && req.user.role !== 'admin') {
-      return res.status(403).json({
-        success: false,
-        message: 'Non autorisé'
-      });
-    }
-    
-    await notification.deleteOne();
-    
-    res.json({
-      success: true,
-      message: 'Notification supprimée'
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: 'Erreur lors de la suppression de la notification'
-    });
-  }
+router.delete('/:id', async (req, res) => {
+  const { deletedCount } = await Notification.deleteOne(reachable(req));
+  if (!deletedCount) throw notFound();
+  res.json({ success: true, message: 'Notification supprimée' });
 });
 
 module.exports = router;

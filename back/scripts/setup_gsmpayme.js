@@ -5,7 +5,7 @@
 // UTILISATION (PowerShell) :
 //   $env:GSMPAYME_API_KEY      = "1f9a4c7e2b8d..."   # 48 hex chars — onglet Developer/API
 //   $env:GSMPAYME_CB_SECRET    = "votre-callback-secret"  # Callback Secret du dashboard
-//   node scripts/setup_gsmpayme.js
+//   node scripts/setup_gsmpayme.js --confirmer
 //   Remove-Item Env:\GSMPAYME_API_KEY, Env:\GSMPAYME_CB_SECRET
 //
 // Les clés ne sont JAMAIS écrites dans un fichier — elles partent directement
@@ -19,6 +19,7 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const { encrypt }        = require('../utils/encryption');
 const PaymentProvider    = require('../models/PaymentProvider');
 
@@ -39,7 +40,7 @@ if (!CB_SECRET || CB_SECRET.trim().length < 8) {
 
 // ── Main ──────────────────────────────────────────────────────────────────────
 (async () => {
-  await mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅ MongoDB connecté');
 
   const encryptedApiKey  = encrypt(API_KEY.trim());

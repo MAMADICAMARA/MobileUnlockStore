@@ -24,7 +24,12 @@ const PaymentSettingsSchema = new mongoose.Schema({
 
 PaymentSettingsSchema.statics.getSettings = async function () {
   let settings = await this.findOne({ key: 'global' });
-  if (!settings) settings = await this.create({ key: 'global' });
+  if (!settings) {
+    settings = await this.create({ key: 'global' }).catch((err) => {
+      if (err.code !== 11000) throw err; // une requête simultanée vient de la créer
+      return this.findOne({ key: 'global' });
+    });
+  }
   return settings;
 };
 

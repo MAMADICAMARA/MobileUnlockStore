@@ -2,7 +2,7 @@ import { useAuth } from '../context/AuthContext';
 
 // La DB stocke TOUS les montants en FG (Francs Guinéens).
 // Taux fixe plateforme : 1 USD = 10 000 FG
-const GN_RATE = 10_000;
+export const GN_RATE = 10_000;
 
 export const useCurrency = () => {
   const { user } = useAuth();

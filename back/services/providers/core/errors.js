@@ -8,7 +8,7 @@
 const ERROR_KIND = Object.freeze({
   UNSENT: 'unsent',                       // la requête n'a pas pu partir (DNS, connexion refusée, budget local) → renvoi sûr
   AMBIGUOUS: 'ambiguous',                 // la requête a pu être reçue (timeout, coupure, 5xx) → issue inconnue
-  AUTH: 'auth',                           // 401 / 402 / 403 : jeton invalide, expiré, IP non autorisée
+  AUTH: 'auth',                           // 401 / 403 : jeton invalide, expiré, IP non autorisée
   INSUFFICIENT_FUNDS: 'insufficient_funds', // refus explicite : solde fournisseur insuffisant
   PRODUCT_UNAVAILABLE: 'product_unavailable', // refus explicite : produit/service indisponible chez le fournisseur
   RATE_LIMITED: 'rate_limited',           // 429 (ou budget local épuisé) : retryAfterMs

@@ -10,7 +10,8 @@ let mongod = null;
 async function connect() {
   mongod = await MongoMemoryServer.create();
   const uri = mongod.getUri();
-  await mongoose.connect(uri);
+  // Le pilote MongoDB 7.9 charge « os » par import() dynamique, que Jest ne sait pas faire : on le lui fournit.
+  await mongoose.connect(uri, { runtimeAdapters: { os: require('os') } });
   return uri;
 }
 

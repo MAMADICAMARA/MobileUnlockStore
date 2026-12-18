@@ -1,10 +1,11 @@
 // scripts/fixNotificationEncoding.js
 // Corrige les notifications déjà stockées en base avec de la corruption UTF-8 (mojibake)
-// Usage : node back/scripts/fixNotificationEncoding.js
+// Usage : node back/scripts/fixNotificationEncoding.js --confirmer
 'use strict';
 
 require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const Notification = require('../models/Notification');
 
 // Table de remplacement : séquence corrompue → caractère correct
@@ -34,7 +35,7 @@ function fixString(str) {
 }
 
 async function run() {
-  await mongoose.connect(process.env.MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('Connected to MongoDB');
 
   const notifications = await Notification.find({}).lean();

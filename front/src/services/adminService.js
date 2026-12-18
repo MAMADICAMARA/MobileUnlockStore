@@ -35,17 +35,12 @@ const adminService = {
     return api.get(`/api/admin/orders${q ? `?${q}` : ''}`);
   },
   getOrderById:          (orderId) => api.get(`/api/orders/admin/${orderId}`),
-  updateOrderStatus:     (orderId, newStatus) => api.put(`/api/admin/orders/${orderId}/status`, { status: newStatus }),
+  updateOrderStatus:     (orderId, status, extra = {}) => api.put(`/api/admin/orders/${orderId}/status`, { status, ...extra }),
   updateOrder:           (orderId, data)      => api.put(`/api/orders/admin/${orderId}`, data),
   getOrderByCode:        (code)  => api.get(`/api/admin/orders/code/${encodeURIComponent(code)}`),
   getOrderByTransaction: (txId)  => api.get(`/api/admin/orders/transaction/${encodeURIComponent(txId)}`),
   getOrdersByEmail:      (email) => api.get(`/api/admin/orders/by-email/${encodeURIComponent(email)}`),
   getOrderByIMEI:        (imei)  => api.get(`/api/admin/orders/imei/${imei}`),
-  getOrderStats:         ()      => api.get('/api/admin/orders/stats'),
-  exportOrders: (filters = {}) => {
-    const q = new URLSearchParams(filters).toString();
-    return api.get(`/api/admin/orders/export?${q}`, { responseType: 'blob' });
-  },
 
   // ─── REMBOURSEMENT (Niveau 2) ─────────────────────────────────────────────
   processRefund: (data) => api.post('/api/admin/refund', data),
@@ -60,30 +55,18 @@ const adminService = {
   // ─── RÔLES & EMPLOYÉS ─────────────────────────────────────────────────────
   changeUserRole:  (data) => api.post('/api/admin/change-role', data),
   getAllEmployees:  ()     => api.get('/api/admin/employees'),
-  addEmployee:     (data) => api.post('/api/admin/employees', data),
-  deleteEmployee:  (id)   => api.delete(`/api/admin/employees/${id}`),
 
   // ─── TICKETS ──────────────────────────────────────────────────────────────
-  getAllTickets:       ()           => api.get('/api/admin/tickets'),
+  getAllTickets:       (params = {}) => api.get('/api/admin/tickets', { params }),
   getTicketById:      (id)         => api.get(`/api/admin/tickets/${id}`),
   updateTicketStatus: (id, status) => api.patch(`/api/admin/tickets/${id}`, { status }),
-
-  // ─── PAIEMENTS ────────────────────────────────────────────────────────────
-  getAllPayments:  ()   => api.get('/api/admin/payments'),
-  getPaymentById: (id) => api.get(`/api/admin/payments/${id}`),
+  replyToTicket:      (id, message) => api.post(`/api/admin/tickets/${id}/messages`, { message }),
 
   // ─── LICENCES ─────────────────────────────────────────────────────────────
-  getAllLicenses:   ()     => api.get('/api/admin/licenses'),
-  generateLicense: (data) => api.post('/api/admin/licenses', data),
+  getAllLicenses:   (params = {}) => api.get('/api/admin/licenses', { params }),
 
   // ─── ADMINS ───────────────────────────────────────────────────────────────
-  getAdmins: () => api.get('/api/admin/users?role=admin'),
-
-  // ─── LOGS ─────────────────────────────────────────────────────────────────
-  getActivityLogs: (params = {}) => {
-    const q = new URLSearchParams(params).toString();
-    return api.get(`/api/admin/logs${q ? `?${q}` : ''}`);
-  },
+  getAdmins: () => api.get('/api/admin/users?role=admin&limit=100'),
 
   // ─── FOURNISSEURS API ───────────────────────────────────────────────────────
   getIntegrationTypes:    ()           => api.get('/api/provider-integration-types'),
@@ -133,6 +116,7 @@ const adminService = {
     return api.get(`/api/payments/transactions${q ? `?${q}` : ''}`);
   },
   getPaymentTransactionById: (id) => api.get(`/api/payments/transactions/${id}`),
+  closePaymentReview: (id, credit) => api.patch(`/api/payments/transactions/${id}/review`, { credit }),
 };
 
 export default adminService;

@@ -21,7 +21,7 @@ router.post('/:slug', async (req, res) => {
     return res.status(result.httpStatus).json({ success: result.accepted });
   } catch (err) {
     console.error(`[feedback] erreur slug=${slug}:`, err.message);
-    return res.status(200).json({ success: false }); // toujours 200 pour le fournisseur
+    return res.status(500).json({ success: false }); // panne chez nous : le fournisseur renverra sa réponse
   }
 });
 

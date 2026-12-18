@@ -1,6 +1,7 @@
 'use strict';
 // Usage : node scripts/diagnose_and_fix_provider.js
-// Affiche l'état des fournisseurs et commandes queued, active l'automation si nécessaire.
+// Lecture seule : affiche l'état des fournisseurs et des commandes en attente.
+// L'envoi automatique s'active uniquement dans l'espace admin, après ses vérifications.
 
 require('dotenv').config();
 const mongoose = require('mongoose');
@@ -22,14 +23,6 @@ async function main() {
     console.log(`    automationEnabled : ${p.automationEnabled}`);
     console.log(`    integrationType : ${p.integrationType}`);
     console.log(`    baseUrl        : ${url}`);
-
-    if (!p.automationEnabled) {
-      console.log(`    ⚠️  Activation de l'automation...`);
-      await Provider.findByIdAndUpdate(p._id, {
-        $set: { automationEnabled: true, automationEnabledAt: new Date() },
-      });
-      console.log(`    ✅ automationEnabled → true`);
-    }
   }
 
   // ─── Commandes en attente moteur ──────────────────────────────────────────

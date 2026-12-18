@@ -2,7 +2,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
-  Search, Smartphone, Key, CreditCard, X,
+  Search, Smartphone, Key, X,
   Sparkles, AlertCircle, Server, Wifi
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
@@ -11,8 +11,19 @@ import Footer from '../components/Footer';
 import ServiceCard from '../components/ServiceCard';
 import ServiceModal from '../components/ServiceModal';
 import serviceService from '../services/serviceService';
+import orderService from '../services/orderService';
 import { useAuth } from '../context/AuthContext';
 import { getServiceField } from '../utils/localizeService';
+import { sortByPrice } from '../utils/sortByPrice';
+
+// Commandes qui n'ont pas abouti : elles ne comptent pas dans les habitudes du client.
+const FAILED_STATUSES = ['Annulé', 'Remboursé', 'Échoué', 'Rejeté'];
+
+// Les 3 services que le client commande le plus, dans l'ordre ; à égalité, l'ordre de la liste (prix) est gardé.
+const mostOrdered = (services, orderCounts) => services
+  .filter(s => orderCounts[s._id])
+  .sort((a, b) => orderCounts[b._id] - orderCounts[a._id])
+  .slice(0, 3);
 
 const ServicesPage = () => {
   const { user, isAuthenticated } = useAuth();
@@ -25,10 +36,11 @@ const ServicesPage = () => {
   const [loading, setLoading]                 = useState(true);
   const [error, setError]                     = useState('');
   const [filter, setFilter]                   = useState('Tous');
+  const [orderCounts, setOrderCounts]         = useState({}); // id du service → nombre de commandes du client
+  const [historyReady, setHistoryReady]       = useState(false);
   const [searchTerm, setSearchTerm]           = useState('');
   const [isModalOpen, setIsModalOpen]         = useState(false);
   const [selectedService, setSelectedService] = useState(null);
-  const [showInsufficientModal, setShowInsufficientModal] = useState(false);
   const [pageLoaded, setPageLoaded]           = useState(false);
 
   useEffect(() => { setPageLoaded(true); }, []);
@@ -90,10 +102,11 @@ const ServicesPage = () => {
           else if (Array.isArray(r?.data))     catalog = r.data;
         }
 
-        setServices([...manual, ...catalog]);
+        // Les deux listes sont indépendantes ; sans aucune des deux, dire pourquoi plutôt que « aucun service ».
+        if (manualRes.status === 'rejected' && catalogRes.status === 'rejected') throw catalogRes.reason;
+        setServices(sortByPrice([...manual, ...catalog]));
       } catch (err) {
-        console.error('Erreur fetch services:', err);
-        setError('Impossible de charger les services. Vérifiez la connexion au backend.');
+        setError(err.message);
       } finally {
         setLoading(false);
       }
@@ -101,20 +114,51 @@ const ServicesPage = () => {
     fetchServices();
   }, [lang]);
 
+  // Combien de fois le client connecté a commandé chaque service. La liste attend cette réponse pour que les
+  // cartes ne bougent pas après coup ; au-delà de 3 s, ou en cas d'erreur, elle s'affiche simplement par prix.
+  const clientId = isAuthenticated && user?.role !== 'admin' ? user?.id : null;
+  useEffect(() => {
+    setOrderCounts({});
+    setHistoryReady(!clientId);
+    if (!clientId) return undefined;
+    let waiting = true;
+    const finish = (counts) => {
+      if (!waiting) return;
+      waiting = false;
+      setOrderCounts(counts);
+      setHistoryReady(true);
+    };
+    const timer = setTimeout(() => finish({}), 3000);
+    orderService.getMyOrders()
+      .then(res => {
+        const counts = {};
+        (res.data?.data || []).forEach(order => {
+          const id = order.catalogItemId?._id || order.serviceId?._id;
+          if (id && !FAILED_STATUSES.includes(order.status)) counts[id] = (counts[id] || 0) + 1;
+        });
+        finish(counts);
+      })
+      .catch(() => finish({}));
+    return () => { waiting = false; clearTimeout(timer); };
+  }, [clientId]);
+
+  const usualServices = useMemo(() => mostOrdered(services, orderCounts), [services, orderCounts]);
+
   const servicesByCategory = useMemo(() => {
     if (!Array.isArray(services)) return {};
     const grouped = {};
     services.forEach(service => {
+      if (usualServices.includes(service)) return; // déjà affiché en tête de page
       const normalized = normalizeCategory(service.category || service.type || '');
       if (!grouped[normalized]) grouped[normalized] = [];
       grouped[normalized].push(service);
     });
     return grouped;
-  }, [services]);
+  }, [services, usualServices]);
 
   const filteredServices = useMemo(() => {
     if (!Array.isArray(services)) return [];
-    return services
+    const found = services
       .filter(service => {
         if (filter === 'Tous') return true;
         return normalizeCategory(service.category || service.type || '') === filter;
@@ -122,11 +166,14 @@ const ServicesPage = () => {
       .filter(service =>
         getServiceField(service, 'name', lang).toLowerCase().includes(searchTerm.toLowerCase())
       );
-  }, [services, filter, searchTerm, lang]);
+    const usual = mostOrdered(found, orderCounts);
+    return [...usual, ...found.filter(service => !usual.includes(service))];
+  }, [services, orderCounts, filter, searchTerm, lang]);
 
   const handleServiceClick = (service) => {
     if (!isAuthenticated || !user) {
-      navigate('/login', { state: { from: location.pathname } });
+      // Après connexion, la fenêtre de commande de ce service se rouvre.
+      navigate('/login', { state: { from: `/services?serviceId=${service._id}` } });
       return;
     }
     if (user?.role === 'admin') {
@@ -142,29 +189,15 @@ const ServicesPage = () => {
     setSelectedService(null);
   };
 
-  const handleOrderFromModal = (service) => {
-    if (!isAuthenticated) {
-      navigate('/login', { state: { from: location.pathname } });
-      return;
-    }
-    if (user?.role === 'admin') {
-      alert('Un administrateur ne peut pas passer de commande.');
-      return;
-    }
-    if (user?.balance < service.price) {
-      setShowInsufficientModal(true);
-      setIsModalOpen(false);
-      return;
-    }
-    navigate(`/services/${service._id}/order`);
-  };
-
   const categories = [
     { id: 'IMEI',   label: 'Services IMEI',    icon: Smartphone, color: 'from-cyan-500 to-blue-500',     description: 'Déblocage et vérification par IMEI' },
     { id: 'Server', label: 'Services Serveur',  icon: Server,     color: 'from-orange-500 to-amber-500',  description: "Activation de compte logiciel" },
     { id: 'Rental', label: 'Location & Remote', icon: Wifi,       color: 'from-violet-500 to-purple-500', description: 'Services de location' },
     { id: 'Credit', label: 'Crédits',           icon: Key,        color: 'from-emerald-500 to-green-400', description: 'Recharge de crédits logiciels' },
   ];
+
+  // Onglet « Tous » : la location d'abord (petits prix d'appel), puis les autres catégories.
+  const displayOrder = [...categories].sort((a, b) => (b.id === 'Rental') - (a.id === 'Rental'));
 
   const filterTabs = [
     { id: 'Tous', label: 'Tous', icon: Sparkles, color: 'from-cyan-500 to-violet-600' },
@@ -245,6 +278,7 @@ const ServicesPage = () => {
                     }[tab.id];
                     if (urlCategory) params.set('category', urlCategory);
                     else params.delete('category');
+                    params.delete('serviceId'); // sinon la fenêtre de commande se rouvrirait
                     navigate(
                       { pathname: '/services', search: params.toString() ? `?${params.toString()}` : '' },
                       { replace: true }
@@ -271,7 +305,7 @@ const ServicesPage = () => {
         </div>
 
         {/* Chargement */}
-        {loading && (
+        {(loading || !historyReady) && (
           <div className="flex flex-col items-center justify-center py-20">
             <div className="relative">
               <div className="w-16 h-16 border-2 border-white/5 border-t-cyan-500 rounded-full animate-spin" />
@@ -292,10 +326,17 @@ const ServicesPage = () => {
         )}
 
         {/* Liste des services */}
-        {!loading && !error && (
+        {!loading && historyReady && !error && (
           <div className="space-y-12">
+            {filter === 'Tous' && !searchTerm && usualServices.length > 0 && (
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                {usualServices.map(service => (
+                  <ServiceCard key={service._id} service={service} onClick={() => handleServiceClick(service)} />
+                ))}
+              </div>
+            )}
             {filter === 'Tous' && !searchTerm ? (
-              categories.map((category) => {
+              displayOrder.map((category) => {
                 const categoryServices = servicesByCategory[category.id] || [];
                 if (categoryServices.length === 0) return null;
 
@@ -316,23 +357,23 @@ const ServicesPage = () => {
                     </div>
 
                     {(() => {
-                      const ungrouped = categoryServices.filter(s => !s.publishedGroup);
-                      const grouped   = categoryServices.reduce((acc, s) => {
-                        if (!s.publishedGroup) return acc;
-                        if (!acc[s.publishedGroup]) acc[s.publishedGroup] = [];
-                        acc[s.publishedGroup].push(s);
-                        return acc;
-                      }, {});
+                      // Services déjà triés par prix : les groupes (et le bloc sans groupe) sortent donc
+                      // dans l'ordre de leur service le moins cher.
+                      const blocks = new Map();
+                      categoryServices.forEach(s => {
+                        const groupName = s.publishedGroup || '';
+                        if (!blocks.has(groupName)) blocks.set(groupName, []);
+                        blocks.get(groupName).push(s);
+                      });
                       return (
                         <div className="space-y-6">
-                          {ungrouped.length > 0 && (
-                            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-                              {ungrouped.map(service => (
+                          {[...blocks].map(([groupName, groupServices]) => groupName === '' ? (
+                            <div key="sans-groupe" className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                              {groupServices.map(service => (
                                 <ServiceCard key={service._id} service={service} onClick={() => handleServiceClick(service)} />
                               ))}
                             </div>
-                          )}
-                          {Object.entries(grouped).map(([groupName, groupServices]) => (
+                          ) : (
                             <div key={groupName} className="border border-white/10 rounded-2xl overflow-hidden">
                               <div className="flex items-center gap-2 px-4 py-2.5 bg-white/5 border-b border-white/10">
                                 <div className={`w-2 h-2 rounded-full bg-gradient-to-r ${category.color}`} />
@@ -382,41 +423,9 @@ const ServicesPage = () => {
             isOpen={isModalOpen}
             service={selectedService}
             onClose={handleCloseModal}
-            onOrder={handleOrderFromModal}
           />
         )}
 
-        {showInsufficientModal && (
-          <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4">
-            <div className="w-full max-w-md bg-slate-900 border border-white/10 rounded-2xl p-6 shadow-2xl">
-              <div className="flex items-center gap-3 mb-3">
-                <div className="w-10 h-10 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-                  <AlertCircle className="w-5 h-5 text-amber-400" />
-                </div>
-                <h3 className="text-lg font-bold text-white">Solde insuffisant</h3>
-              </div>
-              <p className="text-slate-400 text-sm mb-6">
-                Rechargez votre compte pour commander ce service.
-              </p>
-              <div className="flex justify-end gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowInsufficientModal(false)}
-                  className="px-4 py-2 rounded-xl text-slate-400 hover:text-white hover:bg-white/10 transition-colors text-sm"
-                >
-                  Fermer
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/client/recharge')}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-violet-600 text-white font-semibold text-sm hover:opacity-90 transition-opacity"
-                >
-                  Recharger
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
       </main>
 
       <Footer />

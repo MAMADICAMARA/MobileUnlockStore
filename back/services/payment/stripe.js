@@ -6,11 +6,16 @@
 // limits.exchangeRateToProviderCurrency, configuré par l'admin.
 const Stripe = require('stripe');
 
+// Devises sans centimes chez Stripe : 5000 GNF s'envoie « 5000 », pas « 500000 ».
+const ZERO_DECIMAL = ['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf'];
+const unitsPer = (currency) => (ZERO_DECIMAL.includes(String(currency).toLowerCase()) ? 1 : 100);
+const paidAmount = (session) => (session.amount_total != null ? session.amount_total / unitsPer(session.currency) : null);
+
 // ─── Initier un paiement ────────────────────────────────────────────────────
 const initiate = async ({ transaction, provider, apiKeys }) => {
   const stripe = Stripe(apiKeys.key2); // Secret Key
   const currency = (transaction.currency || 'USD').toLowerCase();
-  const amountInCents = Math.round((transaction.amountInProviderCurrency || transaction.amountCharged) * 100);
+  const amountInCents = Math.round((transaction.amountInProviderCurrency || transaction.amountCharged) * unitsPer(currency));
 
   const session = await stripe.checkout.sessions.create({
     mode: 'payment',
@@ -43,7 +48,7 @@ const checkStatus = async ({ transaction, apiKeys }) => {
   const session = await stripe.checkout.sessions.retrieve(transaction.providerOrderId);
   const status = session.payment_status === 'paid' ? 'completed'
     : session.status === 'expired' ? 'failed' : 'pending';
-  return { status, raw: session };
+  return { status, confirmedAmount: paidAmount(session), raw: session };
 };
 
 // ─── Vérifier un webhook entrant ────────────────────────────────────────────
@@ -61,14 +66,21 @@ const verifyWebhook = ({ rawBody, headers, apiKeys }) => {
     return { valid: false, error: err.message };
   }
 
-  if (event.type === 'checkout.session.completed') {
+  if (['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed'].includes(event.type)) {
     const session = event.data.object;
-    const status = session.payment_status === 'paid' ? 'completed' : 'failed';
-    return { valid: true, internalRef: session.metadata?.internalRef, status, raw: event };
+    // « completed » non payé = moyen de paiement différé : la décision arrive avec l'événement async_payment_*.
+    const status = session.payment_status === 'paid' ? 'completed' : event.type === 'checkout.session.async_payment_failed' ? 'failed' : 'pending';
+    return { valid: true, internalRef: session.metadata?.internalRef, status, confirmedAmount: paidAmount(session), raw: event };
   }
 
   // Autre type d'événement Stripe — signature valide, mais rien à traiter.
   return { valid: true, internalRef: null, status: 'ignored', raw: event };
 };
 
-module.exports = { initiate, checkStatus, verifyWebhook };
+/** Lecture seule : le solde n'est lisible qu'avec une bonne clé secrète. */
+const testConnection = async ({ apiKeys }) => {
+  await Stripe(apiKeys.key2).balance.retrieve();
+  return { ok: true };
+};
+
+module.exports = { initiate, checkStatus, verifyWebhook, testConnection };

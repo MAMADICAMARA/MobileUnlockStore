@@ -5,14 +5,17 @@ import { useSearchParams } from 'react-router-dom';
 import { CreditCard, Banknote, History, MessageCircle, Shield, CheckCircle, Loader2 } from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import paymentService from '../../services/paymentService';
+import { whatsappUrl } from '../../config/contact';
 
 const MIN_AMOUNT = 100000;
 
 const formatFG = (n) => new Intl.NumberFormat('fr-FR').format(n || 0);
+const isFG = (currency) => currency === 'FG' || currency === 'GNF';
 
 const AddFundsPage = () => {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const accountRef = user?.id ? String(user.id).slice(-8) : '—';
   const [searchParams] = useSearchParams();
   const missingFromOrder = Number(searchParams.get('missing')) || 0;
   const [amount, setAmount] = useState(missingFromOrder || MIN_AMOUNT);
@@ -21,7 +24,7 @@ const AddFundsPage = () => {
   const [paying, setPaying] = useState(false);
   const [payError, setPayError] = useState('');
 
-  // â”€â”€ Paiement automatique (chargÃ© dynamiquement, dÃ©sactivÃ© par dÃ©faut) â”€â”€â”€â”€â”€â”€
+  // ── Paiement automatique (chargé dynamiquement, désactivé par défaut) ──────
   const [settings, setSettings] = useState(null);
   const [providers, setProviders] = useState([]);
 
@@ -35,7 +38,7 @@ const AddFundsPage = () => {
           setProviders(providersRes.data.data || []);
         }
       } catch (err) {
-        console.error('Erreur chargement paiement automatique:', err);
+        setPayError(err.message);
       }
     };
     loadAutoPayment();
@@ -46,29 +49,29 @@ const AddFundsPage = () => {
   const minAmount = selectedProvider?.limits?.minAmount || MIN_AMOUNT;
   // Décimales autorisées, aucun pas imposé (plus de restriction aux multiples arrondis).
   const amountStep = 'any';
-  const amountCurrency = selectedProvider?.limits?.currency || 'FG';
+  const providerCurrency = selectedProvider?.limits?.currency;
+  const amountCurrency = !providerCurrency || isFG(providerCurrency) ? 'FG' : providerCurrency;
 
   // Conversion automatique au changement de provider
-  // On stocke {currency, rate} du provider prÃ©cÃ©dent pour toujours avoir le taux
+  // On stocke {currency, rate} du provider précédent pour toujours avoir le taux
   const prevStateRef = useRef(undefined);
   useEffect(() => {
     const prev = prevStateRef.current;
     const prevCurrency = prev?.currency || 'FG';
     const nextCurrency = selectedProvider?.limits?.currency || 'FG';
-    const isFG = c => c === 'FG' || c === 'GNF';
 
     if (prev !== undefined && prevCurrency !== nextCurrency) {
-      // Le taux est toujours cÃ´tÃ© devise Ã©trangÃ¨re
+      // Le taux est toujours côté devise étrangère
       const rate = isFG(prevCurrency)
-        ? (selectedProvider?.limits?.exchangeRateToProviderCurrency || 1)  // FGâ†’USD : taux du nouveau
-        : (prev.rate || 1);                                                   // USDâ†’FG : taux de l'ancien
+        ? (selectedProvider?.limits?.exchangeRateToProviderCurrency || 1)  // FG→USD : taux du nouveau
+        : (prev.rate || 1);                                                   // USD→FG : taux de l'ancien
 
       setAmount(cur => {
         if (isFG(prevCurrency)) {
-          // FG â†’ devise Ã©trangÃ¨re : diviser  ex: 100000 / 10000 = 10
+          // FG → devise étrangère : diviser  ex: 100000 / 10000 = 10
           return Math.round((cur / rate) * 100) / 100;
         } else {
-          // devise Ã©trangÃ¨re â†’ FG : multiplier  ex: 10 * 10000 = 100000
+          // devise étrangère → FG : multiplier  ex: 10 * 10000 = 100000
           return Math.round(cur * rate);
         }
       });
@@ -80,7 +83,7 @@ const AddFundsPage = () => {
     };
   }, [selectedMethod]); // eslint-disable-line
 
-  // Frais spÃ©cifiques au provider sÃ©lectionnÃ© (remplacent les frais globaux si dÃ©finis)
+  // Frais spécifiques au provider sélectionné (remplacent les frais globaux si définis)
   const providerFees = selectedProvider?.fees;
   const effectiveFees = providerFees?.enabled ? providerFees : settings?.fees;
 
@@ -129,21 +132,20 @@ const AddFundsPage = () => {
     }
 
     if (selectedMethod === 'admin') {
-      const msg = encodeURIComponent(
-        `Bonjour Admin, je souhaite ajouter ${formatFG(parsed)} FG Ã  mon compte (ID: ${user?._id?.slice(-8)}). Solde actuel: ${formatFG(user?.balance)} FG.`
-      );
-      window.open(`https://wa.me/224612563702?text=${msg}`, '_blank');
+      window.open(whatsappUrl(
+        `Bonjour Admin, je souhaite ajouter ${formatFG(parsed)} FG à mon compte (${user?.email}, ID : ${accountRef}). Solde actuel : ${formatFG(user?.balance)} FG.`
+      ), '_blank', 'noopener');
       setSubmitted(true);
       setTimeout(() => setSubmitted(false), 3000);
       return;
     }
 
-    // VÃ©rifier que le provider sÃ©lectionnÃ© est bien dans la liste active
+    // Vérifier que le provider sélectionné est bien dans la liste active
     if (!selectedProvider) {
       setPayError(t('addFunds.errorInvalidMethod')); return;
     }
 
-    // Provider de paiement automatique sÃ©lectionnÃ©
+    // Provider de paiement automatique sélectionné
     setPaying(true);
     try {
       const res = await paymentService.initiate({ providerId: selectedMethod, amount: parsed });
@@ -158,7 +160,7 @@ const AddFundsPage = () => {
     <div className="w-full">
       <main className="w-full max-w-6xl mx-auto px-2 py-2 sm:px-6 sm:py-8">
 
-        {/* En-tÃªte */}
+        {/* En-tête */}
         <div className="text-center mb-6 sm:mb-10">
           <h1 className="text-2xl sm:text-4xl font-bold mb-2">
             <span className="bg-gradient-to-r from-blue-600 to-purple-600 text-transparent bg-clip-text">
@@ -172,7 +174,7 @@ const AddFundsPage = () => {
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6">
 
-          {/* â”€â”€ Colonne gauche â”€â”€ */}
+          {/* ── Colonne gauche ── */}
           <div className="space-y-4">
 
             {/* Carte solde */}
@@ -188,7 +190,7 @@ const AddFundsPage = () => {
                 <span className="text-xl sm:text-2xl font-bold">FG</span>
               </div>
               <p className="text-blue-100 text-xs sm:text-sm mb-4">
-                {t('addFunds.accountId')} #{user?._id?.slice(-8) || 'N/A'}
+                {t('addFunds.accountId')} #{accountRef}
               </p>
               <div className="pt-3 border-t border-white/20">
                 <p className="text-xs text-blue-100">
@@ -227,7 +229,7 @@ const AddFundsPage = () => {
             </div>
           </div>
 
-          {/* â”€â”€ Colonne droite : formulaire â”€â”€ */}
+          {/* ── Colonne droite : formulaire ── */}
           <div className="overflow-hidden rounded-xl sm:rounded-2xl shadow sm:shadow-lg bg-white dark:bg-slate-800 p-4 sm:p-6">
             <h2 className="text-lg sm:text-2xl font-bold text-gray-900 dark:text-white mb-5">
               {t('addFunds.amountLabel')} / {t('addFunds.methodLabel')}
@@ -243,7 +245,7 @@ const AddFundsPage = () => {
                 </div>
               )}
 
-              {/* Montant personnalisÃ© */}
+              {/* Montant personnalisé */}
               <div>
                 <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wide mb-2">
                   {t('addFunds.customAmount')}
@@ -253,25 +255,26 @@ const AddFundsPage = () => {
                     type="number"
                     min={minAmount}
                     step={amountStep}
+                    aria-label={t('addFunds.customAmount')}
                     value={amount}
-                    onChange={(e) => setAmount(Number(e.target.value))}
-                    className="flex-1 bg-transparent focus:outline-none dark:text-white text-sm"
+                    onChange={(e) => setAmount(e.target.value === '' ? '' : Number(e.target.value))}
+                    className="flex-1 bg-transparent focus:outline-none text-gray-900 dark:text-white text-sm"
                     placeholder={t('addFunds.amountPlaceholder')}
                   />
                   <span className="font-bold text-gray-700 dark:text-white text-sm">{amountCurrency}</span>
                 </div>
                 <p className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
                   {t('addFunds.minAmount')} : {amountCurrency === 'FG' ? formatFG(minAmount) : minAmount} {amountCurrency}
-                  {selectedProvider?.limits?.currency && selectedProvider.limits.currency !== 'GNF' && selectedProvider.limits.currency !== 'FG' && (
+                  {amountCurrency !== 'FG' && (
                     <span className="ml-2 text-blue-500">
-                      â‰ˆ {formatFG(Math.round(amount * (selectedProvider.limits.exchangeRateToProviderCurrency || 1)))} FG
+                      ≈ {formatFG(Math.round(amount * (selectedProvider.limits.exchangeRateToProviderCurrency || 1)))} FG
                       &nbsp;(1 {selectedProvider.limits.currency} = {formatFG(selectedProvider.limits.exchangeRateToProviderCurrency || 1)} FG)
                     </span>
                   )}
                 </p>
               </div>
 
-              {/* MÃ©thode de paiement */}
+              {/* Méthode de paiement */}
               <div>
                 <label className="block text-xs font-semibold text-gray-600 dark:text-gray-400 uppercase tracking-wide mb-2">
                   {t('addFunds.methodLabel')}
@@ -317,7 +320,7 @@ const AddFundsPage = () => {
                 </div>
               </div>
 
-              {/* RÃ©sumÃ© */}
+              {/* Résumé */}
               {feePreview ? (
                 <div className="bg-blue-50 dark:bg-blue-900/20 rounded-xl p-3 space-y-1 shadow-sm text-sm">
                   <div className="flex justify-between text-gray-600 dark:text-gray-300">
@@ -340,7 +343,7 @@ const AddFundsPage = () => {
                 </div>
               )}
 
-              {/* SuccÃ¨s */}
+              {/* Succès */}
               {submitted && (
                 <div className="p-3 bg-green-50 dark:bg-green-900/20 border border-green-200 rounded-xl flex items-center gap-2">
                   <CheckCircle className="w-4 h-4 text-green-500 flex-shrink-0" />

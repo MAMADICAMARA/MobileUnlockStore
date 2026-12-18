@@ -5,11 +5,13 @@ import { Link } from 'react-router-dom';
 import PCBProgressBar from './PCBProgressBar';
 import { useOrderTracking } from '../context/OrderTrackingContext';
 import orderService from '../services/orderService';
+import { useAccountPath } from '../hooks/useAccountPath';
 
 const POLL_MS = 6000;
 const TERMINAL = new Set(['Terminé', 'Annulé', 'Remboursé', 'Échoué', 'Rejeté', 'success', 'rejected', 'failed']);
 
 export default function OrderProgressModal() {
+  const base = useAccountPath();
   const { trackedOrder, modalOpen, minimizeModal, dismissTracking, updateOrder } = useOrderTracking();
 
   /* ── Polling ── */
@@ -39,7 +41,7 @@ export default function OrderProgressModal() {
   if (!modalOpen || !trackedOrder) return null;
 
   const isDone = trackedOrder.status === 'Terminé' || trackedOrder.providerState === 'success';
-  const isErr  = ['Annulé','Échoué','Rejeté'].includes(trackedOrder.status)
+  const isErr  = ['Annulé','Remboursé','Échoué','Rejeté'].includes(trackedOrder.status)
               || ['rejected','failed','error'].includes(trackedOrder.providerState);
 
   return (
@@ -129,7 +131,7 @@ export default function OrderProgressModal() {
           {/* Lien vers le détail */}
           <div style={{ marginTop:'12px', textAlign:'right' }}>
             <Link
-              to={`/client/orders/${trackedOrder._id}`}
+              to={`${base}/orders/${trackedOrder._id}`}
               onClick={minimizeModal}
               style={{
                 display:'inline-flex', alignItems:'center', gap:'4px',

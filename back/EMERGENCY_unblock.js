@@ -1,45 +1,26 @@
-// ⚠️ FICHIER TEMPORAIRE D'URGENCE — à supprimer après usage
-// back/EMERGENCY_unblock.js
+'use strict';
+// Secours : réactive un compte admin bloqué et coupe le mode maintenance.
+// Agit sur la base désignée par back/.env (la base en ligne si c'est elle qui y est inscrite).
 //
-// Utilisation :
-// 1. Placez ce fichier dans le dossier back/
-// 2. Dans le terminal, exécutez : node EMERGENCY_unblock.js
-// 3. Une fois le message de succès affiché, SUPPRIMEZ ce fichier
+// Usage, depuis le dossier back : node EMERGENCY_unblock.js adresse@exemple.com
 
 require('dotenv').config();
 const mongoose = require('mongoose');
 const User = require('./models/User');
 const SystemSettings = require('./models/SystemSettings');
 
-const EMAIL_ADMIN = "mamadicamara566@gmail.com"; // ← modifiez cette ligne
+async function main() {
+  const email = (process.argv[2] || '').trim().toLowerCase();
+  if (!email) throw new Error('Indiquez l\'adresse du compte admin : node EMERGENCY_unblock.js adresse@exemple.com');
+  await mongoose.connect(process.env.MONGO_URI);
 
-async function fix() {
-  try {
-    await mongoose.connect(process.env.MONGODB_URI || process.env.MONGO_URI);
-    console.log('✅ Connecté à MongoDB');
-
-    const user = await User.findOneAndUpdate(
-      { email: EMAIL_ADMIN },
-      { $set: { isActive: true } },
-      { new: true }
-    );
-
-    if (user) {
-      console.log(`✅ Compte débloqué : ${user.email} — isActive: ${user.isActive}`);
-    } else {
-      console.log(`❌ Aucun utilisateur trouvé avec l'email : ${EMAIL_ADMIN}`);
-    }
-
-    const settings = await SystemSettings.getSettings();
-    settings.maintenanceMode = false;
-    await settings.save();
-    console.log('✅ Mode maintenance désactivé');
-
-    process.exit(0);
-  } catch (err) {
-    console.error('❌ Erreur:', err);
-    process.exit(1);
-  }
+  // Seulement un compte déjà admin : ce script ne peut pas servir à en créer un.
+  const { matchedCount } = await User.updateOne({ email, role: 'admin' }, { $set: { isActive: true, failedLoginAttempts: 0, lockUntil: null } });
+  if (!matchedCount) throw new Error('Aucun compte admin avec cette adresse.');
+  await SystemSettings.updateOne({ key: 'global' }, { $set: { maintenanceMode: false, maintenanceActivatedAt: null, maintenanceActivatedBy: null } });
+  console.log(`✅ Compte réactivé et maintenance coupée (base « ${mongoose.connection.name} »).`);
 }
 
-fix();
+main()
+  .catch((err) => { console.error(`❌ ${err.message}`); process.exitCode = 1; })
+  .finally(() => mongoose.disconnect());

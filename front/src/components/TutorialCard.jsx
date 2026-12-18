@@ -29,7 +29,7 @@ const TutorialCard = ({ tutorial, onWatch }) => {
           href={youtubeWatchUrl(youtubeId)}
           target="_blank"
           rel="noopener noreferrer"
-          className="absolute bottom-4 left-4 z-10 inline-flex items-center gap-2 rounded-2xl bg-black/75 px-4 py-2 text-[15px] font-semibold text-white transition-colors hover:bg-black"
+          className="absolute bottom-4 left-4 z-10 inline-flex items-center gap-2 rounded-2xl bg-black/75 px-4 py-2 text-[15px] font-semibold text-white transition-colors hover:bg-black [@media(pointer:coarse)]:min-h-11"
         >
           <Play className="h-3 w-3 flex-shrink-0 fill-red-500 text-red-500" />
           {t('tutorials.watchOnYoutube')}
@@ -37,7 +37,7 @@ const TutorialCard = ({ tutorial, onWatch }) => {
       </div>
 
       <div className="flex flex-1 flex-col p-6">
-        <p className="text-sm font-bold uppercase tracking-wide text-lime-600 dark:text-lime-400">
+        <p className="break-words text-sm font-bold uppercase tracking-wide text-lime-600 dark:text-lime-400">
           {topic ? `${category} · ${topic}` : category}
         </p>
         <h2 className="mt-2 break-words text-[22px] font-semibold leading-[1.3] tracking-tight text-slate-700 dark:text-white">

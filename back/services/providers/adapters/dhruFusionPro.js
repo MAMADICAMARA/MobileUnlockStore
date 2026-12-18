@@ -25,6 +25,11 @@ function mapStatus(raw) {
   return DHRU_STATUS_MAP[String(raw).toLowerCase().trim()] || PROVIDER_STATUS.UNRECOGNIZED;
 }
 
+// Motifs précis : « Minimum credits is 5 » ou « not authorized for this product » parlent de la commande,
+// pas du compte. Un mauvais classement mettrait tout le fournisseur en pause.
+const AUTH_MESSAGE = /\b(invalid|expired|missing|wrong)\b.*\b(token|api ?key|credentials?)\b|\b(token|api ?key)\b.*\b(invalid|expired|missing|wrong|revoked)\b|unauthori[sz]ed|unauthenticated|authentication (failed|required)|\bip\b.*not (allowed|authori[sz]ed|whitelisted)/i;
+const FUNDS_MESSAGE = /insufficient|not enough (balance|credits?|funds?)|\bbalance\b.*\b(low|empty|exhausted|negative)\b|\blow balance\b/i;
+
 function parseEnvelope(body, ctx) {
   if (!body || typeof body !== 'object') {
     throw new ProviderError(ERROR_KIND.BAD_RESPONSE, `Réponse non-objet (${ctx})`);
@@ -33,10 +38,10 @@ function parseEnvelope(body, ctx) {
     const code = typeof body.code === 'number' ? body.code : null;
     const msg = String(body.message || 'Erreur fournisseur');
     const lower = msg.toLowerCase();
-    if (code === 401 || lower.includes('token') || lower.includes('unauthorized') || lower.includes('auth')) {
+    if (code === 401 || AUTH_MESSAGE.test(msg)) {
       throw new ProviderError(ERROR_KIND.AUTH, msg, { providerCode: code, providerMessage: msg });
     }
-    if (code === 402 || lower.includes('insufficient') || lower.includes('balance') || lower.includes('credit')) {
+    if (code === 402 || FUNDS_MESSAGE.test(msg)) {
       throw new ProviderError(ERROR_KIND.INSUFFICIENT_FUNDS, msg, { providerCode: code, providerMessage: msg });
     }
     if (lower.includes('unavailable') || lower.includes('not available')) {
@@ -72,14 +77,7 @@ function createContext(provider, deps = {}) {
   return { provider, http };
 }
 
-function limits() {
-  return {
-    status: { max: DEFAULT_LIMITS.status.max, windowMs: DEFAULT_LIMITS.status.windowMs },
-    placement: { max: DEFAULT_LIMITS.placement.max, windowMs: DEFAULT_LIMITS.placement.windowMs },
-    account: { max: DEFAULT_LIMITS.account.max, windowMs: DEFAULT_LIMITS.account.windowMs },
-    catalog: { max: DEFAULT_LIMITS.catalog.max, windowMs: DEFAULT_LIMITS.catalog.windowMs },
-  };
-}
+const limits = () => DEFAULT_LIMITS;
 
 function capabilitiesOf(ctx) {
   const cached = ctx.provider.capabilities;

@@ -81,7 +81,7 @@ const checkStatus = async ({ transaction, apiKeys }) => {
 
   const bizStatus = data.data?.status;
   const status = bizStatus === 'PAID' ? 'completed' : bizStatus === 'CANCELED' || bizStatus === 'ERROR' ? 'failed' : 'pending';
-  return { status, raw: data };
+  return { status, confirmedAmount: data.data?.orderAmount ?? null, raw: data };
 };
 
 // ─── Vérifier un webhook entrant ────────────────────────────────────────────
@@ -116,7 +116,7 @@ const verifyWebhook = ({ rawBody, headers, apiKeys }) => {
     try { data = JSON.parse(data); } catch { data = {}; }
   }
 
-  const status = payload.bizStatus === 'PAY_SUCCESS' ? 'completed' : 'failed';
+  const status = { PAY_SUCCESS: 'completed', PAY_CLOSED: 'failed' }[payload.bizStatus] || 'ignored';
   const confirmedAmount = data?.transAmount ?? data?.orderAmount ?? null;
   return { valid: true, internalRef: data?.merchantTradeNo, status, confirmedAmount, raw: payload };
 };
@@ -124,4 +124,23 @@ const verifyWebhook = ({ rawBody, headers, apiKeys }) => {
 // Réponse d'accusé de réception attendue par Binance Pay
 const ACK_RESPONSE = { returnCode: 'SUCCESS', returnMessage: null };
 
-module.exports = { initiate, checkStatus, verifyWebhook, ACK_RESPONSE };
+/** Lecture seule : cherche une commande inexistante. « Commande introuvable » prouve que les clés sont bonnes. */
+const testConnection = async ({ apiKeys }) => {
+  const timestamp = Date.now().toString();
+  const nonce = randomNonce();
+  const bodyStr = JSON.stringify({ merchantTradeNo: `TEST${timestamp}` });
+  const { data } = await axios.post(`${BASE_URL}/binancepay/openapi/v2/order/query`, bodyStr, {
+    headers: {
+      'Content-Type': 'application/json',
+      'BinancePay-Timestamp': timestamp,
+      'BinancePay-Nonce': nonce,
+      'BinancePay-Certificate-SN': apiKeys.key1,
+      'BinancePay-Signature': sign(timestamp, nonce, bodyStr, apiKeys.key2),
+    },
+    timeout: 15000,
+    validateStatus: (s) => s < 500,
+  });
+  return { ok: data?.status === 'SUCCESS' || String(data?.code) === '400202', message: data?.errorMessage };
+};
+
+module.exports = { initiate, checkStatus, verifyWebhook, testConnection, ACK_RESPONSE };

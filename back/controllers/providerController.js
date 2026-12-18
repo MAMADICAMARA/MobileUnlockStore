@@ -21,7 +21,11 @@ const ProviderService = require('../models/ProviderService');
 const ProviderCatalogItem = require('../models/ProviderCatalogItem');
 const ProviderEvent = require('../models/ProviderEvent');
 const Order = require('../models/Order');
+const Service = require('../models/Service');
 const { encrypt } = require('../utils/encryption');
+const { describeError } = require('../middleware/errors');
+const { publishedProducts } = require('../services/catalogView');
+const { releaseHeldOrders } = require('../services/providerEngine/health');
 const logger = require('../utils/logger');
 const providerEngine = require('../services/providerEngine');
 const { EngineError, ENGINE_ERROR_CODE, isEngineError } = require('../services/providerEngine/errors');
@@ -31,7 +35,6 @@ const { assertSafeBaseUrl } = require('../services/providers/core/http');
 const { redact, maskIdentifier } = require('../services/providers/core/redact');
 const {
   ENGINE_STATES,
-  TERMINAL_ENGINE_STATES,
   LOCAL_ACTIVE_STATUSES,
 } = require('../services/providers/core/states');
 
@@ -111,7 +114,6 @@ const PROVIDER_ERROR_MESSAGES = Object.freeze({
 
 const DEFAULT_REFUND_REASON = 'Remboursement manuel depuis le tableau de bord fournisseurs';
 
-const ACTIVE_ENGINE_STATES = Object.freeze(ENGINE_STATES.filter((state) => !TERMINAL_ENGINE_STATES.includes(state)));
 
 // ════════════════════════════════════════════════════════════════════════
 // OUTILS COMMUNS
@@ -176,6 +178,8 @@ function sendError(res, err, fallbackMessage) {
     logger.warn(`[PROVIDER] ${fallbackMessage} — erreur fournisseur (${err.kind}).`);
     return fail(res, 502, 'PROVIDER_ERROR', providerErrorMessage(err), { kind: err.kind });
   }
+  const { status, message } = describeError(err); // données mal formées : 400, jamais une panne
+  if (status < 500) return fail(res, status, 'INVALID_INPUT', message);
   logger.error(`[PROVIDER] ${fallbackMessage} — ${safeText(err && err.message)}`);
   return fail(res, 500, 'INTERNAL_ERROR', fallbackMessage);
 }
@@ -315,6 +319,7 @@ function normalizeWritablePaths(paths) {
   if ('integrationType' in paths && !providerRegistry.INTEGRATION_TYPES.includes(paths.integrationType)) {
     return `Type d’intégration inconnu. Types acceptés : ${providerRegistry.INTEGRATION_TYPES.join(', ')}.`;
   }
+  if (paths['apiConfig.requestFormat'] === 'xml') return 'Le format XML n’est pas pris en charge. Choisissez JSON ou formulaire.';
   if ('apiConfig.baseUrl' in paths) {
     if (typeof paths['apiConfig.baseUrl'] !== 'string') return 'L’URL de base doit être une chaîne de caractères.';
     paths['apiConfig.baseUrl'] = paths['apiConfig.baseUrl'].trim();
@@ -329,10 +334,12 @@ function normalizeWritablePaths(paths) {
   return null;
 }
 
-/** Applique les chemins validés au document (la clé API est chiffrée à part). */
+const SECRET_PATHS = Object.freeze(['apiConfig.apiKey', 'trackingConfig.webhookSecret']);
+
+/** Applique les chemins validés au document. Les secrets sont toujours enregistrés chiffrés. */
 function applyWritablePaths(provider, paths) {
   for (const [path, value] of Object.entries(paths)) {
-    if (path !== 'apiConfig.apiKey') provider.set(path, value);
+    provider.set(path, value && SECRET_PATHS.includes(path) ? encrypt(value) : value);
   }
 }
 
@@ -501,7 +508,6 @@ exports.createProvider = async (req, res) => {
     applyWritablePaths(provider, paths);
     const urlError = finalizeBaseUrl(provider, { mustValidate: true });
     if (urlError) return fail(res, 400, 'INVALID_INPUT', urlError);
-    provider.set('apiConfig.apiKey', encrypt(paths['apiConfig.apiKey']));
 
     await provider.save();
     await recordAdminEvent(provider._id, actorOf(req), 'provider_created',
@@ -532,7 +538,6 @@ exports.updateProvider = async (req, res) => {
       mustValidate: normalizeUrl(provider.apiConfig && provider.apiConfig.baseUrl) !== before.baseUrl,
     });
     if (urlError) return fail(res, 400, 'INVALID_INPUT', urlError);
-    if (paths['apiConfig.apiKey']) provider.set('apiConfig.apiKey', encrypt(paths['apiConfig.apiKey']));
 
     const changes = detectChanges(before, provider, Boolean(paths['apiConfig.apiKey']));
     const resetAutomation = changes.some((c) => AUTOMATION_RESET_CHANGES.includes(c));
@@ -557,16 +562,8 @@ exports.updateProvider = async (req, res) => {
   }
 };
 
-/** Commandes encore vivantes chez ce fournisseur (moteur ou ancien flux). */
-function inFlightOrdersFilter(providerId) {
-  return {
-    providerId,
-    $or: [
-      { providerState: { $in: ACTIVE_ENGINE_STATES } },
-      { providerState: null, status: { $in: LOCAL_ACTIVE_STATUSES } },
-    ],
-  };
-}
+/** Commandes payées et pas encore terminées, quel que soit leur état dans le moteur. */
+const inFlightOrdersFilter = (providerId) => ({ providerId, status: { $in: LOCAL_ACTIVE_STATUSES } });
 
 /**
  * DELETE /providers/:id — refusé tant que des services y sont associés ou que des commandes sont en cours.
@@ -578,6 +575,11 @@ exports.deleteProvider = async (req, res) => {
     if (linked > 0) {
       return fail(res, 400, 'INVALID_STATE',
         `Impossible de supprimer : ${linked} service(s) sont encore associés à ce fournisseur.`);
+    }
+    const onSale = await ProviderCatalogItem.countDocuments({ providerId: req.params.id, isPublished: true, removedAt: null });
+    if (onSale > 0) {
+      return fail(res, 409, 'INVALID_STATE',
+        `Impossible de supprimer : ${onSale} produit(s) de ce fournisseur sont encore en vente. Retirez-les d’abord de la vente.`);
     }
     const inFlight = await Order.countDocuments(inFlightOrdersFilter(req.params.id));
     if (inFlight > 0) {
@@ -692,6 +694,14 @@ exports.getProviderCatalog = async (req, res) => {
 // CATALOGUE — mise à jour prix de vente / publication
 // ════════════════════════════════════════════════════════════════════════
 
+/** { years, months, days, hours } en nombres entiers, ou null si la saisie est invalide. */
+function readDuration(value) {
+  const source = value === null ? {} : value;
+  if (!isPlainObject(source)) return null;
+  const duration = Object.fromEntries(['years', 'months', 'days', 'hours'].map((unit) => [unit, Number(source[unit] || 0)]));
+  return Object.values(duration).every((n) => Number.isInteger(n) && n >= 0 && n <= 1000) ? duration : null;
+}
+
 exports.updateCatalogItem = async (req, res) => {
   try {
     if (!isObjectId(req.params.id))     return fail(res, 400, 'INVALID_INPUT', 'ID fournisseur invalide');
@@ -700,11 +710,11 @@ exports.updateCatalogItem = async (req, res) => {
     const item = await ProviderCatalogItem.findOne({ _id: req.params.itemId, providerId: req.params.id });
     if (!item) return fail(res, 404, 'NOT_FOUND', 'Produit introuvable dans ce catalogue');
 
-    const { sellingPrice, isPublished, publishedCategory, publishedGroup, imageUrl, minQuantity, maxQuantity, guides } = req.body;
+    const { sellingPrice, isPublished, publishedCategory, publishedGroup, imageUrl, minQuantity, maxQuantity, guides, licenseDuration } = req.body;
     const updates = {};
 
     if (sellingPrice !== undefined) {
-      const p = Number(sellingPrice);
+      const p = sellingPrice === null || typeof sellingPrice === 'object' ? NaN : Number(sellingPrice);
       if (!Number.isFinite(p) || p < 0) return fail(res, 400, 'INVALID_INPUT', 'Prix de vente invalide (nombre positif ou nul requis)');
       updates.sellingPrice = p;
     }
@@ -729,7 +739,8 @@ exports.updateCatalogItem = async (req, res) => {
       updates.publishedGroup = publishedGroup ? String(publishedGroup).trim().slice(0, 100) : null;
     }
     if (imageUrl !== undefined) {
-      updates.imageUrl = imageUrl ? String(imageUrl).trim().slice(0, 2000) : null;
+      updates.imageUrl = sanitizeImageUrl(imageUrl);
+      if (imageUrl && !updates.imageUrl) return fail(res, 400, 'INVALID_INPUT', 'Adresse d’image invalide : elle doit commencer par http:// ou https://');
     }
     if (minQuantity !== undefined) {
       const v = minQuantity === null || minQuantity === '' ? null : Number(minQuantity);
@@ -743,14 +754,22 @@ exports.updateCatalogItem = async (req, res) => {
     }
     if (guides !== undefined) {
       if (!Array.isArray(guides)) return fail(res, 400, 'INVALID_INPUT', 'guides doit être un tableau');
-      updates.guides = guides
+      updates.guides = guides.filter(isPlainObject)
         .map(g => ({ title: String(g.title || '').trim().slice(0, 200), content: String(g.content || '').trim().slice(0, 5000) }))
         .filter(g => g.title || g.content);
     }
 
+    if (licenseDuration !== undefined) {
+      updates.licenseDuration = readDuration(licenseDuration);
+      if (!updates.licenseDuration) return fail(res, 400, 'INVALID_INPUT', 'Durée invalide : nombres entiers positifs attendus');
+    }
+    if (updates.minQuantity && updates.maxQuantity && updates.maxQuantity < updates.minQuantity) {
+      return fail(res, 400, 'INVALID_INPUT', 'La quantité maximale doit être supérieure ou égale à la quantité minimale');
+    }
+
     if (Object.keys(updates).length === 0) return fail(res, 400, 'INVALID_INPUT', 'Aucun champ à mettre à jour');
 
-    const updated = await ProviderCatalogItem.findByIdAndUpdate(item._id, { $set: updates }, { new: true }).lean();
+    const updated = await ProviderCatalogItem.findByIdAndUpdate(item._id, { $set: updates }, { returnDocument: 'after' }).lean();
     return res.json({ success: true, data: updated });
   } catch (err) {
     return sendError(res, err, 'Erreur lors de la mise à jour du produit catalogue');
@@ -761,74 +780,10 @@ exports.updateCatalogItem = async (req, res) => {
 // CATALOGUE PUBLIC — produits publiés visibles côté client
 // ════════════════════════════════════════════════════════════════════════
 
-/**
- * Normalise le serviceType (numérique ou string) vers les catégories du site.
- * Doc UnlockRapide : SERVER 0=IMEI, 1=SERVER, 2=REMOTE
- */
-function normalizeServiceType(serviceType, category) {
-  const raw = String(serviceType || '').toLowerCase().trim();
-  if (raw === '0' || raw === 'imei' || raw === 'imei_service' || raw === 'ime') return 'IMEI';
-  if (raw === '1' || raw === 'server' || raw === 'server_service') return 'Server';
-  if (raw === '2' || raw === 'remote' || raw === 'rental') return 'Rental';
-  // Fallback : lire le nom de catégorie
-  const cat = String(category || '').toLowerCase().trim();
-  if (cat.includes('imei')) return 'IMEI';
-  if (cat.includes('server') || cat.includes('serveur')) return 'Server';
-  if (cat.includes('remote') || cat.includes('rental') || cat.includes('location')) return 'Rental';
-  return 'IMEI'; // défaut : services de déblocage
-}
-
 exports.getPublishedCatalog = async (req, res) => {
-  try {
-    const { category, search } = req.query;
-    // T-1/T-2 fix : lire la langue depuis ?lang= (défaut fr)
-    const lang = /^[a-z]{2}$/.test(req.query.lang || '') ? req.query.lang : 'fr';
-
-    const filter = { isPublished: true, available: true, removedAt: null };
-
-    const items = await ProviderCatalogItem.find(filter)
-      .select('name category serviceType publishedCategory sellingPrice fields deliveryTime info quantity externalId publishedGroup imageUrl minQuantity maxQuantity guides translations')
-      .sort({ name: 1 })
-      .lean();
-
-    let result = items.map((item) => {
-      // T-1/T-2 fix : utiliser la traduction si dispo, sinon fallback sur la valeur brute du fournisseur
-      const tr = item.translations && item.translations[lang];
-      const displayName = (tr && tr.name) || item.name;
-      const displayInfo = (tr && tr.info) || item.info || null;
-
-      return {
-        _id:            item._id,
-        name:           displayName,
-        category:       item.publishedCategory || normalizeServiceType(item.serviceType, item.category),
-        providerCategory: item.category || null,
-        price:          item.sellingPrice,
-        description:    displayInfo,
-        deliveryTime:   item.deliveryTime || null,
-        fields:         item.fields || [],
-        quantity:       item.quantity || null,
-        source:         'catalog',
-        externalId:     item.externalId,
-        publishedGroup: item.publishedGroup || null,
-        imageUrl:       item.imageUrl || null,
-        minQuantity:    item.minQuantity ?? null,
-        maxQuantity:    item.maxQuantity ?? null,
-        guides:         item.guides || [],
-      };
-    });
-
-    if (category) {
-      result = result.filter((s) => s.category === category);
-    }
-    if (search) {
-      const q = search.toLowerCase();
-      result = result.filter((s) => s.name.toLowerCase().includes(q));
-    }
-
-    return res.json({ success: true, data: result, count: result.length });
-  } catch (err) {
-    return sendError(res, err, 'Erreur chargement catalogue public');
-  }
+  const { category, search, lang } = req.query;
+  const data = await publishedProducts({ lang, category, search });
+  return res.json({ success: true, data, count: data.length });
 };
 
 // ════════════════════════════════════════════════════════════════════════
@@ -905,7 +860,7 @@ exports.updateCatalogGroup = async (req, res) => {
 exports.bulkAssignGroup = async (req, res) => {
   try {
     const { itemIds, publishedGroup } = req.body;
-    if (!Array.isArray(itemIds) || itemIds.length === 0) return fail(res, 400, 'INVALID_INPUT', 'itemIds requis');
+    if (!Array.isArray(itemIds) || itemIds.length === 0 || !itemIds.every(isObjectId)) return fail(res, 400, 'INVALID_INPUT', 'itemIds requis');
     const group = publishedGroup ? String(publishedGroup).trim().slice(0, 100) : null;
     const result = await ProviderCatalogItem.updateMany(
       { _id: { $in: itemIds }, providerId: req.params.id },
@@ -1025,11 +980,12 @@ async function enableAutomation(req, res, confirmations) {
   }
   const updated = await Provider.findOneAndUpdate(activationGuard(provider), {
     $set: { automationEnabled: true, automationEnabledAt: new Date(), automationEnabledBy: actorOf(req) },
-  }, { new: true });
+  }, { returnDocument: 'after' });
   if (!updated) {
     return fail(res, 409, 'INVALID_STATE',
       'La configuration du fournisseur a changé pendant l’activation : relancez le test de connexion puis réessayez.');
   }
+  await releaseHeldOrders(updated._id);
   await recordAdminEvent(updated._id, actorOf(req), 'automation_enabled',
     'Automatisation activée par un administrateur (prérequis et confirmations vérifiés).',
     { confirmations: Object.fromEntries(Object.keys(AUTOMATION_CONFIRMATIONS).map((k) => [k, true])), activeLinks });
@@ -1045,11 +1001,12 @@ async function disableAutomation(req, res) {
   const updated = await Provider.findOneAndUpdate(
     { _id: req.params.id, automationEnabled: true },
     { $set: { automationEnabled: false } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   const provider = updated || await Provider.findById(req.params.id);
   if (!provider) return fail(res, 404, 'NOT_FOUND', 'Fournisseur non trouvé');
   if (updated) {
+    await releaseHeldOrders(provider._id); // relues tout de suite : elles passent en traitement manuel, avec une alerte
     await recordAdminEvent(provider._id, actorOf(req), 'automation_disabled', 'Automatisation désactivée par un administrateur.');
   }
   return res.json({
@@ -1082,65 +1039,44 @@ exports.setProviderAutomation = async (req, res) => {
 // ASSOCIATIONS SERVICE ↔ FOURNISSEUR (inchangées)
 // ════════════════════════════════════════════════════════════════════════
 
+const LINK_PEOPLE = [{ path: 'serviceId', select: 'name category' }, { path: 'providerId', select: 'name isActive' }];
+const LINK_FIELDS = Object.freeze(['providerServiceCode', 'isPrimary', 'isBackup', 'priority', 'isActive']);
+const pickLink = (body) => Object.fromEntries(LINK_FIELDS.filter((key) => body[key] !== undefined).map((key) => [key, body[key]]));
+
 exports.getAllProviderServices = async (req, res) => {
-  try {
-    const links = await ProviderService.find({})
-      .populate('serviceId', 'name category')
-      .populate('providerId', 'name isActive')
-      .sort({ createdAt: -1 });
-    res.json({ success: true, data: links });
-  } catch (error) {
-    console.error('Erreur getAllProviderServices:', error);
-    res.status(500).json({ success: false, message: 'Erreur lors du chargement des associations' });
-  }
+  const links = await ProviderService.find({}).populate(LINK_PEOPLE).sort({ createdAt: -1 });
+  return res.json({ success: true, data: links });
 };
 
 exports.createProviderService = async (req, res) => {
   try {
-    const { serviceId, providerId, providerServiceCode, isPrimary, isBackup, priority, isActive } = req.body;
-    const link = await ProviderService.create({ serviceId, providerId, providerServiceCode, isPrimary, isBackup, priority, isActive });
-    const populated = await link.populate([
-      { path: 'serviceId', select: 'name category' },
-      { path: 'providerId', select: 'name isActive' },
-    ]);
-    res.status(201).json({ success: true, data: populated });
-  } catch (error) {
-    console.error('Erreur createProviderService:', error);
-    if (error.code === 11000) {
-      return res.status(400).json({ success: false, message: 'Ce service est déjà associé à ce fournisseur.' });
-    }
-    res.status(500).json({ success: false, message: error.message || 'Erreur lors de la création de l\'association' });
+    const { serviceId, providerId } = req.body;
+    if (!isObjectId(serviceId) || !isObjectId(providerId)) return fail(res, 400, 'INVALID_INPUT', 'Choisissez un service et un fournisseur.');
+    const [service, provider] = await Promise.all([Service.exists({ _id: serviceId }), Provider.exists({ _id: providerId })]);
+    if (!service || !provider) return fail(res, 404, 'NOT_FOUND', 'Service ou fournisseur introuvable.');
+    const link = await ProviderService.create({ ...pickLink(req.body), serviceId, providerId });
+    return res.status(201).json({ success: true, data: await link.populate(LINK_PEOPLE) });
+  } catch (err) {
+    if (err.code === 11000) return fail(res, 400, 'DUPLICATE', 'Ce service est déjà associé à ce fournisseur.');
+    return sendError(res, err, 'Erreur lors de la création de l’association');
   }
 };
 
+// Le service et le fournisseur d'une association ne changent plus après sa création.
 exports.updateProviderService = async (req, res) => {
   try {
-    // Whitelist explicite : serviceId et providerId ne sont pas modifiables après création
-    const ALLOWED = ['providerServiceCode', 'isPrimary', 'isBackup', 'priority', 'isActive'];
-    const update = {};
-    for (const field of ALLOWED) {
-      if (req.body[field] !== undefined) update[field] = req.body[field];
-    }
-    const link = await ProviderService.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true })
-      .populate('serviceId', 'name category')
-      .populate('providerId', 'name isActive');
-    if (!link) return res.status(404).json({ success: false, message: 'Association non trouvée' });
-    res.json({ success: true, data: link });
-  } catch (error) {
-    console.error('Erreur updateProviderService:', error);
-    res.status(500).json({ success: false, message: 'Erreur lors de la mise à jour de l\'association' });
+    const link = await ProviderService.findByIdAndUpdate(req.params.id, { $set: pickLink(req.body) }, { returnDocument: 'after', runValidators: true }).populate(LINK_PEOPLE);
+    if (!link) return fail(res, 404, 'NOT_FOUND', 'Association non trouvée');
+    return res.json({ success: true, data: link });
+  } catch (err) {
+    return sendError(res, err, 'Erreur lors de la mise à jour de l’association');
   }
 };
 
 exports.deleteProviderService = async (req, res) => {
-  try {
-    const link = await ProviderService.findByIdAndDelete(req.params.id);
-    if (!link) return res.status(404).json({ success: false, message: 'Association non trouvée' });
-    res.json({ success: true, message: 'Association supprimée' });
-  } catch (error) {
-    console.error('Erreur deleteProviderService:', error);
-    res.status(500).json({ success: false, message: 'Erreur lors de la suppression de l\'association' });
-  }
+  const link = await ProviderService.findByIdAndDelete(req.params.id);
+  if (!link) return fail(res, 404, 'NOT_FOUND', 'Association non trouvée');
+  return res.json({ success: true, message: 'Association supprimée' });
 };
 
 // ════════════════════════════════════════════════════════════════════════

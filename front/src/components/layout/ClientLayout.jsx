@@ -11,6 +11,8 @@ import useAuth from '../../hooks/useAuth';
 import { useCurrency } from '../../hooks/useCurrency';
 import NotificationBell from '../NotificationBell';
 import WhatsAppButton from '../WhatsAppButton';
+import ErrorBoundary from '../ErrorBoundary';
+import { useAccountPath } from '../../hooks/useAccountPath';
 
 /* ─── Données nav (définies dans le composant pour i18n) ─────────── */
 
@@ -56,6 +58,7 @@ const ClientLayout = () => {
   }, [dark]);
 
   const isEmployee = user?.role === 'utilisateur-employer';
+  const base = useAccountPath();
 
   /* Fermer menus au changement de route */
   useEffect(() => {
@@ -100,12 +103,12 @@ const ClientLayout = () => {
   ];
 
   const COMPTE_LINKS = [
-    { to: '/client/dashboard', icon: LayoutDashboard, label: t('nav.dashboard') },
-    { to: '/client/orders',    icon: ShoppingBag,     label: t('nav.myOrders')  },
-    { to: '/client/payments-history', icon: Receipt,  label: t('nav.paymentsHistory') },
-    { to: '/client/licenses',  icon: Key,             label: t('nav.licenses')  },
-    { to: '/client/tickets',   icon: Ticket,          label: t('nav.myTickets') },
-    { to: '/client/profile',   icon: User,            label: t('nav.myProfile') },
+    { to: `${base}/dashboard`, icon: LayoutDashboard, label: t('nav.dashboard') },
+    { to: `${base}/orders`,    icon: ShoppingBag,     label: t('nav.myOrders')  },
+    { to: `${base}/payments-history`, icon: Receipt,  label: t('nav.paymentsHistory') },
+    { to: `${base}/licenses`,  icon: Key,             label: t('nav.licenses')  },
+    { to: `${base}/tickets`,   icon: Ticket,          label: t('nav.myTickets') },
+    { to: `${base}/profile`,   icon: User,            label: t('nav.myProfile') },
   ];
 
   const handleLogout = () => { setMobileOpen(false); logout(); navigate('/'); };
@@ -144,10 +147,12 @@ const ClientLayout = () => {
             {/* Accueil */}
             <Link
               to="/"
+              title={t('nav.home')}
+              aria-label={t('nav.home')}
               className={`${pillBase} ${location.pathname === '/' ? pillActive : pillIdle}`}
             >
               <Home className="h-4 w-4 flex-shrink-0 text-cyan-500" />
-              <span className="hidden xl:inline">{t('nav.home')}</span>
+              <span className="hidden 2xl:inline">{t('nav.home')}</span>
             </Link>
 
             {/* Commander (dropdown) */}
@@ -186,10 +191,12 @@ const ClientLayout = () => {
               <Link
                 key={to}
                 to={to}
+                title={label}
+                aria-label={label}
                 className={`${pillBase} ${isActive(to) ? pillActive : pillIdle}`}
               >
                 <Icon className="h-4 w-4 flex-shrink-0 text-cyan-500" />
-                <span className="hidden xl:inline">{label}</span>
+                <span className="hidden 2xl:inline">{label}</span>
               </Link>
             ))}
           </nav>
@@ -265,7 +272,7 @@ const ClientLayout = () => {
               </button>
               {openMenu === 'user' && (
                 <div className="absolute right-0 top-full z-50 mt-2 w-52 rounded-xl border border-white/10 bg-slate-900/95 backdrop-blur-xl p-1.5 shadow-xl shadow-black/40" role="menu">
-                  <Link to="/client/dashboard" role="menuitem" className={panelItem} onClick={() => setOpenMenu(null)}>
+                  <Link to={`${base}/dashboard`} role="menuitem" className={panelItem} onClick={() => setOpenMenu(null)}>
                     <LayoutDashboard className="h-4 w-4 text-cyan-500" />
                     {t('nav.dashboard')}
                   </Link>
@@ -305,7 +312,7 @@ const ClientLayout = () => {
 
       {/* ── Contenu ── */}
       <main className="flex-1">
-        <Outlet />
+        <ErrorBoundary resetKey={location.pathname}><Outlet /></ErrorBoundary>
       </main>
 
       {/* ══════════════════════════════════════════

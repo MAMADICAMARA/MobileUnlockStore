@@ -43,19 +43,16 @@ PORT=5000
 back/
 ├── config/           # Connexion MongoDB
 ├── controllers/      # Logique métier (auth, user, service, order, etc.)
-├── data/             # Données de seed (services, users...)
 ├── middleware/       # Middlewares (auth, admin...)
 ├── models/           # Schémas Mongoose (User, Service, Order...)
 ├── routes/           # Définition des routes API
-├── seeder.js         # Script pour peupler/vider la base
 ├── server.js         # Point d’entrée principal
 └── .env              # Variables d’environnement
 ```
 
 ## 6. Principales routes API
 
-- **/api/auth/** : Inscription, connexion, profil
-- **/api/users/** : Mise à jour profil, changement mot de passe
+- **/api/auth/** : Inscription, connexion, profil, mot de passe
 - **/api/services/** : Liste des services
 - **/api/orders/** : Passer commande, historique utilisateur
 - **/api/licenses/** : Licences utilisateur
@@ -65,16 +62,10 @@ back/
 
 Toutes les routes sensibles sont protégées par JWT et, pour l’admin, par un contrôle de rôle.
 
-## 7. Seeder (données de test)
+## 7. Données de test
 
-- Pour peupler la base avec des services de test :
-  ```bash
-  npm run data:import
-  ```
-- Pour tout supprimer :
-  ```bash
-  npm run data:destroy
-  ```
+Les tests automatiques (`npm test`) créent leur propre base en mémoire. Aucune commande ne remplit ni ne vide une vraie base.
+Les scripts de `scripts/` qui écrivent en base annoncent la base visée et attendent `--confirmer`.
 
 ## 8. Sécurité
 - Authentification JWT (token dans l’en-tête Authorization)

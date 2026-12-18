@@ -1,15 +1,16 @@
 'use strict';
 // back/scripts/fix_catalog_retired.js
 // Réactive tous les items retirés du catalogue UnlockRapide Pro.
-// Usage : node scripts/fix_catalog_retired.js
+// Usage : node scripts/fix_catalog_retired.js --confirmer
 
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const ProviderCatalogItem = require('../models/ProviderCatalogItem');
 const Provider = require('../models/Provider');
 
 async function main() {
-  await mongoose.connect(process.env.MONGO_URI || process.env.MONGODB_URI);
+  await mongoose.connect(confirmedUri());
 
   const provider = await Provider.findOne({ slug: 'unlockrapide-pro' }).lean();
   if (!provider) { console.error('Fournisseur unlockrapide-pro introuvable'); process.exit(1); }

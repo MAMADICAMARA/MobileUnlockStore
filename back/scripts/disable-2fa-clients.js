@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // back/scripts/disable-2fa-clients.js
-// Usage : node scripts/disable-2fa-clients.js
+// Usage : node scripts/disable-2fa-clients.js --confirmer
 // Lance depuis le dossier back/ (le .env doit s'y trouver)
 //
 // Ce script désactive le 2FA (TOTP) pour tous les clients qui l'ont activé.
@@ -11,6 +11,7 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 
 const MONGO_URI = process.env.MONGO_URI || process.env.MONGODB_URI;
 if (!MONGO_URI) {
@@ -19,7 +20,7 @@ if (!MONGO_URI) {
 }
 
 async function run() {
-  await mongoose.connect(MONGO_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅  Connecté à MongoDB\n');
 
   // Compter avant

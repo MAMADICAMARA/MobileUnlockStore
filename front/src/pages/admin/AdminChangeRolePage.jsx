@@ -49,15 +49,13 @@ const AdminChangeRolePage = () => {
       toast.success(msg);
       reset();
     } catch (err) {
-      const errorMessage = err.response?.data?.error || 'Une erreur est survenue';
+      const errorMessage = err.message;
       setError(errorMessage);
       toast.error(errorMessage);
     } finally {
       setLoading(false);
     }
   };
-
-  const onError = (errors) => console.log('Erreurs de validation:', errors);
 
   const getRoleIcon = (role) => {
     switch (role) {
@@ -82,10 +80,10 @@ const AdminChangeRolePage = () => {
 
       {/* Header */}
       <div className="mb-10">
-        <h1 className="text-4xl sm:text-5xl font-black text-gray-800 mb-3 tracking-tight">
+        <h1 className="text-4xl sm:text-5xl font-black text-white mb-3 tracking-tight">
           Gestion des rôles
         </h1>
-        <p className="text-gray-600 text-lg flex items-center gap-2">
+        <p className="text-gray-300 text-lg flex items-center gap-2">
           <span className="w-2 h-2 bg-indigo-500 rounded-full" />
           Modifiez les permissions des utilisateurs
         </p>
@@ -108,7 +106,7 @@ const AdminChangeRolePage = () => {
           </div>
 
           <div className="p-8">
-            <form onSubmit={handleSubmit(onSubmit, onError)} className="space-y-6">
+            <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
 
               {/* Champ Email */}
               <div className="space-y-2">

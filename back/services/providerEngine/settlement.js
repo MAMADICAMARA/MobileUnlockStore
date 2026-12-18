@@ -1,163 +1,191 @@
 'use strict';
-// Transitions atomiques « une seule fois » : livraison, rejet, remboursement.
-// Sans replica set MongoDB les opérations utilisent findOneAndUpdate avec garde atomique
-// au lieu de sessions/transactions. Le remboursement est en deux étapes : marquer d'abord
-// (garde idempotente), puis créditer — si le serveur tombe entre les deux, l'audit peut
-// détecter le cas (statut Remboursé sans crédit versé) et le corriger manuellement.
+// Règlement d'une commande confiée au moteur : livrée, refusée, jamais placée ou remboursée.
+// Chaque transition est une seule écriture gardée (état du moteur + statut de la commande) : deux
+// résultats simultanés, ou un résultat qui arrive après une décision de l'admin, n'ont qu'un effet.
 
-const mongoose = require('mongoose');
 const Order = require('../../models/Order');
-const User = require('../../models/User');
+const Provider = require('../../models/Provider');
 const ProviderEvent = require('../../models/ProviderEvent');
-const { notifyUser, notifyAllAdmins } = require('../notify');
-const { sendOrderStatus } = require('../../utils/sendEmail');
-const { ENGINE_STATE, LOCAL_STATUS, TERMINAL_ENGINE_STATES, localStatusForEngineState } = require('../providers/core/states');
+const { notifyAllAdmins } = require('../../utils/notifications');
+const { refundOrder, isRefunded } = require('../refunds');
+const { noticeStatus, serviceNameOf, formatFG } = require('../orderNotices');
+const { createLicenseForOrder } = require('../licenses');
+const {
+  ENGINE_STATE, LOCAL_STATUS, LOCAL_ACTIVE_STATUSES, TERMINAL_ENGINE_STATES, PLACEABLE_STATES, POLLABLE_STATES, localStatusForEngineState,
+} = require('../providers/core/states');
 const { redact } = require('../providers/core/redact');
 
-const POLLABLE_FOR_DELIVERY = [ENGINE_STATE.SUBMITTED, ENGINE_STATE.PROCESSING, ENGINE_STATE.UNAVAILABLE, ENGINE_STATE.UNKNOWN];
+const SENT_STATES = [...POLLABLE_STATES, ENGINE_STATE.UNKNOWN];
+const UNSENT_STATES = [...PLACEABLE_STATES, ENGINE_STATE.PLACING];
 const REFUNDABLE_STATES = [ENGINE_STATE.REJECTED, ENGINE_STATE.NOT_PLACED, ENGINE_STATE.MANUAL];
 
+const recordEvent = (event) => ProviderEvent.create(event).catch((err) => {
+  if (err.code !== 11000) console.error('[ENGINE] Événement non enregistré :', err.message);
+});
+
+const ended = (engineState, extra = {}) => ({
+  ...extra, providerState: engineState, providerTerminalAt: new Date(), providerLockedUntil: null, providerNextActionAt: null,
+});
+
+/**
+ * Résultat final lu chez le fournisseur : livraison (success) ou refus (rejected).
+ * @returns {Promise<{delivered:boolean, alreadyDelivered:boolean}>}
+ */
 async function deliverOrder(orderId, { status, replay, amount, currency, providerOrderUuid, raw }) {
-  const targetEngineState = status; // 'success' ou 'rejected'
-  const targetLocalStatus = localStatusForEngineState(targetEngineState);
+  const success = status === ENGINE_STATE.SUCCESS;
+  const result = {
+    ...(replay ? { providerReplay: replay } : {}),
+    ...(amount != null ? { providerAmount: amount } : {}),
+    ...(currency ? { providerCurrency: currency } : {}),
+    ...(providerOrderUuid ? { providerOrderUuid } : {}),
+  };
 
-  const updated = await Order.findOneAndUpdate(
-    {
-      _id: orderId,
-      providerState: { $in: POLLABLE_FOR_DELIVERY },
-      status: { $nin: [LOCAL_STATUS.DONE, LOCAL_STATUS.CANCELLED, LOCAL_STATUS.REFUNDED, LOCAL_STATUS.REJECTED] },
-    },
-    {
-      $set: {
-        providerState: targetEngineState,
-        status: targetLocalStatus || undefined,
-        ...(replay ? { providerReplay: replay } : {}),
-        ...(amount != null ? { providerAmount: amount } : {}),
-        ...(currency ? { providerCurrency: currency } : {}),
-        ...(providerOrderUuid ? { providerOrderUuid } : {}),
-        providerTerminalAt: new Date(),
-        ...(targetEngineState === ENGINE_STATE.SUCCESS ? { completedAt: new Date() } : {}),
-      },
-    },
-    { new: true },
-  );
+  const order = success
+    ? await complete(orderId, result)
+    : await abandon(orderId, { engineState: ENGINE_STATE.REJECTED, from: SENT_STATES, set: result, reason: replay ? `Refus du fournisseur : ${replay}` : 'Commande refusée par le fournisseur' });
 
-  if (!updated) {
+  if (!order) {
     const existing = await Order.findById(orderId).select('providerState').lean();
-    const alreadyTerminal = existing && TERMINAL_ENGINE_STATES.includes(existing.providerState);
-    return { delivered: false, alreadyDelivered: alreadyTerminal };
+    return { delivered: false, alreadyDelivered: Boolean(existing && TERMINAL_ENGINE_STATES.includes(existing.providerState)) };
   }
 
-  await ProviderEvent.create({
-    providerId: updated.providerId,
+  await recordEvent({
+    providerId: order.providerId,
     orderId,
-    type: targetEngineState === ENGINE_STATE.SUCCESS ? 'delivery' : 'rejection',
-    outcome: targetEngineState,
-    stateBefore: null,
-    stateAfter: targetEngineState,
-    message: targetEngineState === ENGINE_STATE.SUCCESS ? `Livraison : ${(replay || '').slice(0, 200)}` : `Rejeté : ${(replay || '').slice(0, 200)}`,
+    type: success ? 'delivery' : 'rejection',
+    outcome: status,
+    stateAfter: status,
+    message: `${success ? 'Livraison' : 'Rejeté'} : ${(replay || '').slice(0, 200)}`,
     details: raw ? redact(raw) : null,
     dedupeKey: `delivery-${orderId}`,
-  }).catch(() => {});
-
-  const serviceName = (updated.serviceDetails && updated.serviceDetails.name) || 'Service';
-  if (targetEngineState === ENGINE_STATE.SUCCESS) {
-    const replaySnippet = replay ? ` — Résultat : ${String(replay).slice(0, 300)}` : '';
-    notifyUser({ userId: updated.userId, title: '✅ Commande traitée', message: `Votre commande "${serviceName}" est terminée${replaySnippet}.`, type: 'success' }).catch(() => {});
-    User.findById(updated.userId).select('email name language').lean()
-      .then(u => { if (u) sendOrderStatus(u, serviceName, 'Terminé', { replay }).catch(() => {}); }).catch(() => {});
-  } else {
-    notifyUser({ userId: updated.userId, title: '❌ Commande rejetée', message: `Votre commande "${serviceName}" a été rejetée par le fournisseur. Contactez le support si nécessaire.`, type: 'error' }).catch(() => {});
-    User.findById(updated.userId).select('email name language').lean()
-      .then(u => { if (u) sendOrderStatus(u, serviceName, 'Rejeté').catch(() => {}); }).catch(() => {});
-  }
-
+  });
   return { delivered: true, alreadyDelivered: false };
 }
 
-async function markNotPlaced(orderId, { reason }) {
-  const updated = await Order.findOneAndUpdate(
-    { _id: orderId, providerState: { $in: [ENGINE_STATE.QUEUED, ENGINE_STATE.RETRY_WAIT, ENGINE_STATE.PLACING] } },
-    { $set: { providerState: ENGINE_STATE.NOT_PLACED, status: LOCAL_STATUS.FAILED, providerTerminalAt: new Date(), providerLastError: reason } },
-    { new: true },
+async function complete(orderId, result) {
+  const order = await Order.findOneAndUpdate(
+    { _id: orderId, providerState: { $in: SENT_STATES }, status: { $in: LOCAL_ACTIVE_STATUSES } },
+    { $set: ended(ENGINE_STATE.SUCCESS, { ...result, status: LOCAL_STATUS.DONE, completedAt: new Date() }) },
+    { returnDocument: 'after' },
+  ).lean();
+  if (!order) {
+    await stopEngine(orderId, { engineState: ENGINE_STATE.SUCCESS, from: SENT_STATES, set: result });
+    return null;
+  }
+  await createLicenseForOrder(order);
+  await noticeStatus(order);
+  return order;
+}
+
+/**
+ * Commande qui n'aboutira pas : remboursée d'office quand le fournisseur est réglé ainsi (« Rembourser
+ * automatiquement si échec définitif », coché par défaut), sinon laissée à l'admin, qui est prévenu.
+ * @returns {Promise<Object|null>} commande fermée par cet appel, ou null
+ */
+async function abandon(orderId, { engineState, from, set = {}, reason }) {
+  const current = await Order.findById(orderId).select('providerId').lean();
+  if (!current) return null;
+  const provider = await Provider.findById(current.providerId).select('name retryConfig.autoRefundOnFailure').lean();
+  const autoRefund = !(provider && provider.retryConfig && provider.retryConfig.autoRefundOnFailure === false);
+  const engine = ended(engineState, { ...set, providerLastError: reason });
+  const guard = { providerState: { $in: from } };
+  const supplier = (provider && provider.name) || 'fournisseur supprimé';
+
+  if (autoRefund) {
+    const refund = await refundOrder(orderId, { kind: 'failed', from: LOCAL_ACTIVE_STATUSES, filter: guard, set: engine, reason });
+    if (refund.claimed) {
+      await notifyAllAdmins({
+        title: 'Commande non aboutie, client remboursé',
+        message: `« ${serviceNameOf(refund.order)} » chez ${supplier} : ${reason}. ${formatFG(refund.amount)} recrédités au client.`,
+        type: 'warning',
+      });
+      return refund.order;
+    }
+    // Seul un compte client disparu empêche le remboursement : la commande est alors fermée sans lui.
+    if (refund.code !== 'CLIENT_NOT_FOUND') {
+      await stopEngine(orderId, { engineState, from, set });
+      return null;
+    }
+  }
+
+  const order = await Order.findOneAndUpdate(
+    { _id: orderId, ...guard, status: { $in: LOCAL_ACTIVE_STATUSES } },
+    { $set: { ...engine, status: localStatusForEngineState(engineState) } },
+    { returnDocument: 'after' },
+  ).lean();
+  if (!order) {
+    await stopEngine(orderId, { engineState, from, set });
+    return null;
+  }
+  await noticeStatus(order);
+  await notifyAllAdmins({
+    title: 'Commande non aboutie à traiter',
+    message: `« ${serviceNameOf(order)} » chez ${supplier} : ${reason}. Le client n'est pas remboursé : annulez la commande pour le rembourser, ou reprenez-la.`,
+    type: 'error',
+  });
+  return order;
+}
+
+/** Commande déjà réglée à la main (annulée, terminée…) : le moteur s'arrête, sans toucher au statut ni à l'argent. */
+function stopEngine(orderId, { engineState, from, set = {} }) {
+  return Order.updateOne(
+    { _id: orderId, providerState: { $in: from }, status: { $nin: LOCAL_ACTIVE_STATUSES } },
+    { $set: ended(engineState, set) },
   );
-  if (!updated) return { marked: false };
-  await ProviderEvent.create({ providerId: updated.providerId, orderId, type: 'delivery', outcome: ENGINE_STATE.NOT_PLACED, stateAfter: ENGINE_STATE.NOT_PLACED, message: reason, dedupeKey: `not-placed-${orderId}` }).catch(() => {});
-  const serviceName = (updated.serviceDetails && updated.serviceDetails.name) || 'Service';
-  User.findById(updated.userId).select('email name language').lean()
-    .then(u => { if (u) sendOrderStatus(u, serviceName, 'Échoué').catch(() => {}); }).catch(() => {});
+}
+
+/** Commande certainement jamais passée chez le fournisseur. */
+async function markNotPlaced(orderId, { reason }) {
+  const order = await abandon(orderId, { engineState: ENGINE_STATE.NOT_PLACED, from: UNSENT_STATES, reason });
+  if (!order) return { marked: false };
+  await recordEvent({
+    providerId: order.providerId, orderId, type: 'rejection', outcome: ENGINE_STATE.NOT_PLACED, stateAfter: ENGINE_STATE.NOT_PLACED,
+    message: reason, dedupeKey: `not-placed-${orderId}-${order.providerAttempt || 1}`,
+  });
   return { marked: true };
 }
 
+/** Remboursement décidé par un admin depuis la page fournisseurs. */
 async function refundOrderOnce(orderId, { reason, adminId } = {}) {
-  const order = await Order.findById(orderId).select('providerState status userId serviceDetails providerId amount').lean();
+  const order = await Order.findById(orderId).select('providerState providerId status').lean();
   if (!order) return { refunded: false, alreadyRefunded: false, error: 'Commande introuvable' };
-
-  if (order.status === LOCAL_STATUS.REFUNDED) return { refunded: false, alreadyRefunded: true };
+  if (isRefunded(order)) return { refunded: false, alreadyRefunded: true };
   if (!REFUNDABLE_STATES.includes(order.providerState)) {
     return { refunded: false, alreadyRefunded: false, error: `État non remboursable : ${order.providerState}` };
   }
 
-  const claimed = await Order.findOneAndUpdate(
-    { _id: orderId, status: { $ne: LOCAL_STATUS.REFUNDED }, providerState: { $in: REFUNDABLE_STATES } },
-    { $set: { status: LOCAL_STATUS.REFUNDED, refundedAt: new Date() } },
-    { new: true },
-  );
+  const refund = await refundOrder(orderId, {
+    kind: 'failed',
+    from: [...LOCAL_ACTIVE_STATUSES, LOCAL_STATUS.FAILED, LOCAL_STATUS.REJECTED],
+    filter: { providerState: { $in: REFUNDABLE_STATES } },
+    reason: reason || 'Remboursement admin',
+    adminId,
+  });
+  if (!refund.claimed) return { refunded: false, alreadyRefunded: refund.alreadyRefunded, ...(refund.error ? { error: refund.error } : {}) };
 
-  if (!claimed) {
-    const existing = await Order.findById(orderId).select('status').lean();
-    if (existing && existing.status === LOCAL_STATUS.REFUNDED) return { refunded: false, alreadyRefunded: true };
-    return { refunded: false, alreadyRefunded: false, error: 'Transition de remboursement échouée (état concurrent)' };
-  }
-
-  const amount = order.amount || (order.serviceDetails && order.serviceDetails.price) || 0;
-  if (amount > 0) {
-    await User.findByIdAndUpdate(order.userId, { $inc: { balance: amount } }).catch((err) => {
-      notifyAllAdmins({ title: 'Alerte remboursement', message: `Commande ${orderId} marquée remboursée mais le crédit n'a pas pu être versé : ${err.message}. À corriger manuellement.`, type: 'error' }).catch(() => {});
-    });
-  }
-
-  await ProviderEvent.create({
-    providerId: order.providerId,
-    orderId,
-    type: 'refund',
-    outcome: 'refunded',
-    stateAfter: ENGINE_STATE.REJECTED,
-    message: reason || 'Remboursement admin',
-    actorId: adminId || null,
-    dedupeKey: `refund-${orderId}`,
-  }).catch(() => {});
-
-  notifyUser({ userId: order.userId, title: 'Remboursement', message: `Votre solde a été crédité de ${amount} pour la commande #${orderId}.`, type: 'info' }).catch(() => {});
-  const refundServiceName = (order.serviceDetails && order.serviceDetails.name) || 'Service';
-  User.findById(order.userId).select('email name language').lean()
-    .then(u => { if (u) sendOrderStatus(u, refundServiceName, 'Remboursé').catch(() => {}); }).catch(() => {});
-
+  await recordEvent({
+    providerId: order.providerId, orderId, type: 'refund', outcome: 'refunded', stateAfter: order.providerState,
+    message: reason || 'Remboursement admin', actorId: adminId || null, dedupeKey: `refund-${orderId}`,
+  });
   return { refunded: true, alreadyRefunded: false };
 }
 
-async function transitionEngineState(orderId, { from, to, extraSet, dedupeKey, eventType, eventMessage, actorId }) {
-  const filter = { _id: orderId };
-  if (Array.isArray(from)) filter.providerState = { $in: from };
-  else if (from !== undefined) filter.providerState = from;
-
-  const updated = await Order.findOneAndUpdate(filter, { $set: { providerState: to, ...extraSet } }, { new: true });
+/** Changement d'état du moteur, sans effet si la commande a quitté l'état attendu. */
+async function transitionEngineState(orderId, { from, to, filter = {}, extraSet, dedupeKey, eventType, eventMessage, actorId }) {
+  const updated = await Order.findOneAndUpdate(
+    { _id: orderId, ...filter, ...(from === undefined ? {} : { providerState: Array.isArray(from) ? { $in: from } : from }) },
+    { $set: { providerState: to, ...extraSet } },
+    { returnDocument: 'after' },
+  ).lean();
   if (!updated) return { transitioned: false };
 
   if (eventType) {
-    await ProviderEvent.create({
-      providerId: updated.providerId,
-      orderId,
-      type: eventType,
-      outcome: to,
-      stateAfter: to,
-      message: eventMessage || null,
-      actorId: actorId || null,
-      ...(dedupeKey ? { dedupeKey } : {}),
-    }).catch(() => {});
+    await recordEvent({
+      providerId: updated.providerId, orderId, type: eventType, outcome: to, stateAfter: to,
+      message: eventMessage || null, actorId: actorId || null, ...(dedupeKey ? { dedupeKey } : {}),
+    });
   }
-
   return { transitioned: true, order: updated };
 }
 
-module.exports = { deliverOrder, markNotPlaced, refundOrderOnce, transitionEngineState };
+module.exports = { SENT_STATES, UNSENT_STATES, deliverOrder, markNotPlaced, refundOrderOnce, transitionEngineState, recordEvent };

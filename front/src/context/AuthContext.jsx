@@ -1,18 +1,20 @@
 // src/context/AuthContext.jsx
 import { createContext, useState, useEffect, useContext, useCallback, useRef } from "react";
-import {jwtDecode} from "jwt-decode";
+import { jwtDecode } from "jwt-decode";
+import { API_URL } from "../services/api";
 
 export const AuthContext = createContext(null);
 
-const API_BASE = (
-  import.meta.env.MODE === 'development'
-    ? 'http://localhost:5000'
-    : (import.meta.env.VITE_API_URL || '')
-).replace(/\/+$/, '');
-
 // ─── Constante : délai d'inactivité (15 minutes) ─────────────────────────────
 const INACTIVITY_DELAY = 15 * 60 * 1000;
-const LAST_ACTIVITY_KEY = 'lastActivityAt';
+const LAST_ACTIVITY_KEY = 'lastActivityAt'; // commun à tous les onglets
+const STAMP_EVERY = 5000;
+
+// Temps restant avant la déconnexion, d'après l'activité de TOUS les onglets.
+const idleTimeLeft = () => {
+  const last = Number(localStorage.getItem(LAST_ACTIVITY_KEY)) || 0;
+  return last ? last + INACTIVITY_DELAY - Date.now() : INACTIVITY_DELAY;
+};
 
 const readStoredToken = () => {
   const t = localStorage.getItem("token") || "";
@@ -23,8 +25,7 @@ const parseTokenSafe = (rawToken) => {
   try {
     if (!rawToken) return null;
     return jwtDecode(rawToken);
-  } catch (err) {
-    console.error("Échec du décodage JWT:", err, rawToken);
+  } catch {
     return null;
   }
 };
@@ -33,7 +34,7 @@ const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(() => readStoredToken());
   const [loading, setLoading] = useState(true);
-  const inactivityTimer = useRef(null);
+  const lastStamp = useRef(0);
 
   const logout = useCallback(() => {
     localStorage.removeItem("token");
@@ -42,67 +43,62 @@ const AuthProvider = ({ children }) => {
     localStorage.removeItem(LAST_ACTIVITY_KEY); // ✅ Nettoyer le timestamp
     setToken("");
     setUser(null);
-    if (inactivityTimer.current) {
-      clearTimeout(inactivityTimer.current);
-      inactivityTimer.current = null;
-    }
   }, []);
 
-  // ✅ Enregistre le timestamp de la dernière activité dans localStorage
+  // Note l'activité pour tous les onglets, au plus une fois toutes les 5 s.
   const stampActivity = useCallback(() => {
-    localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+    const now = Date.now();
+    if (now - lastStamp.current < STAMP_EVERY) return;
+    lastStamp.current = now;
+    localStorage.setItem(LAST_ACTIVITY_KEY, String(now));
   }, []);
 
-  const resetInactivityTimer = useCallback(() => {
-    stampActivity(); // ✅ Persiste l'activité même si la page est réduite ensuite
-    if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
-    inactivityTimer.current = setTimeout(logout, INACTIVITY_DELAY);
-  }, [logout, stampActivity]);
-
-  // ✅ Vérifie si l'inactivité dépasse 15 min en lisant le timestamp stocké
-  const checkInactivityFromTimestamp = useCallback(() => {
-    const lastActivity = parseInt(localStorage.getItem(LAST_ACTIVITY_KEY) || '0', 10);
-    if (!lastActivity) return; // Pas encore d'activité enregistrée
-    const elapsed = Date.now() - lastActivity;
-    if (elapsed >= INACTIVITY_DELAY) {
-      console.warn(`[AuthContext] Inactivité détectée : ${Math.round(elapsed / 60000)} min → déconnexion`);
-      logout();
-    }
-  }, [logout]);
-
-  // ✅ Écoute les événements DOM pour l'activité
+  // Déconnexion après 15 min sans activité dans AUCUN onglet.
+  const userId = user?.id;
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return undefined;
+    let timer;
+    const check = () => {
+      clearTimeout(timer);
+      const left = idleTimeLeft();
+      if (left <= 0) logout();
+      else timer = setTimeout(check, left);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') check(); };
+    // Vérifier avant de noter l'activité : le premier geste après une longue absence ne prolonge pas la session.
+    const onActivity = () => { if (idleTimeLeft() <= 0) logout(); else stampActivity(); };
 
     const events = ['mousemove', 'keydown', 'click', 'scroll', 'touchstart'];
-    events.forEach(e => window.addEventListener(e, resetInactivityTimer, { passive: true }));
-    resetInactivityTimer(); // Démarrer le timer au montage
-
-    // ✅ CLEF : vérifier l'inactivité quand l'utilisateur revient sur la page
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        checkInactivityFromTimestamp();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    // ✅ Vérifier aussi quand la fenêtre reprend le focus
-    const handleFocus = () => {
-      checkInactivityFromTimestamp();
-    };
-    window.addEventListener('focus', handleFocus);
+    events.forEach(e => window.addEventListener(e, onActivity, { passive: true }));
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', check);
+    if (idleTimeLeft() > 0) stampActivity();
+    check();
 
     return () => {
-      events.forEach(e => window.removeEventListener(e, resetInactivityTimer));
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('focus', handleFocus);
-      if (inactivityTimer.current) clearTimeout(inactivityTimer.current);
+      clearTimeout(timer);
+      events.forEach(e => window.removeEventListener(e, onActivity));
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', check);
     };
-  }, [user, resetInactivityTimer, checkInactivityFromTimestamp]);
+  }, [userId, logout, stampActivity]);
+
+  // Un autre onglet s'est déconnecté, reconnecté ou a changé de compte : celui-ci suit.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== null && e.key !== 'token') return;
+      const raw = readStoredToken();
+      if (!raw) { setToken(''); setUser(null); return; }
+      const owner = parseTokenSafe(raw);
+      if (userId && String(owner?.id || owner?._id) === String(userId)) setToken(raw);
+      else window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [userId]);
 
   const login = useCallback((userData) => {
     if (!userData) return;
-    if (import.meta.env.DEV) console.log('[AuthContext] Login appelé avec:', userData);
     const t = userData.token || userData.accessToken || "";
     if (!t) return;
     const raw = t.startsWith("Bearer ") ? t.slice(7) : t;
@@ -119,13 +115,18 @@ const AuthProvider = ({ children }) => {
       isMaintenanceAllowed: !!userData.isMaintenanceAllowed,
       twoFactorEnabled:     !!userData.twoFactorEnabled,
     };
-    if (import.meta.env.DEV) console.log('[AuthContext] Utilisateur créé avec rôle:', userRole);
     localStorage.setItem("user", JSON.stringify(userObject));
     localStorage.setItem("cachedBalance", String(userObject.balance));
-    stampActivity(); // ✅ Enregistrer l'activité au login
+    localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
     setToken(raw);
     setUser(userObject);
-  }, [stampActivity]);
+  }, []);
+
+  // Nouveau jeton du même compte (mot de passe changé : les autres appareils sont déconnectés).
+  const renewToken = useCallback((newToken) => {
+    localStorage.setItem('token', newToken);
+    setToken(newToken);
+  }, []);
 
   const updateUserBalance = useCallback((newBalance) => {
     if (typeof newBalance !== 'number' || isNaN(newBalance)) return;
@@ -141,7 +142,7 @@ const AuthProvider = ({ children }) => {
   const refreshBalance = useCallback(() => {
     const raw = readStoredToken();
     if (!raw) return;
-    fetch(`${API_BASE}/api/auth/profile`, {
+    fetch(`${API_URL}/api/auth/profile`, {
       headers: { Authorization: `Bearer ${raw}`, 'Content-Type': 'application/json' },
     })
       .then(r => r.ok ? r.json() : null)
@@ -164,7 +165,6 @@ const AuthProvider = ({ children }) => {
 
     // Vérifier expiration JWT
     if (decoded.exp && decoded.exp * 1000 < Date.now()) {
-      console.warn("Token expiré, déconnexion automatique.");
       logout();
       setLoading(false);
       return;
@@ -172,9 +172,7 @@ const AuthProvider = ({ children }) => {
 
     // ✅ Vérifier l'inactivité dès le chargement de la page
     // (cas : l'utilisateur revient après avoir fermé/rouvert le navigateur)
-    const lastActivity = parseInt(localStorage.getItem(LAST_ACTIVITY_KEY) || '0', 10);
-    if (lastActivity && Date.now() - lastActivity >= INACTIVITY_DELAY) {
-      console.warn("[AuthContext] Inactivité détectée au chargement → déconnexion");
+    if (idleTimeLeft() <= 0) {
       logout();
       setLoading(false);
       return;
@@ -201,14 +199,18 @@ const AuthProvider = ({ children }) => {
     setToken(raw);
 
     // Fetcher le profil depuis l'API pour avoir le vrai solde
-    fetch(`${API_BASE}/api/auth/profile`, {
+    fetch(`${API_URL}/api/auth/profile`, {
       headers: { Authorization: `Bearer ${raw}`, 'Content-Type': 'application/json' },
     })
-      .then(r => r.ok ? r.json() : null)
+      .then(r => {
+        if (r.status === 401 && readStoredToken() === raw) logout(); // session fermée par le serveur
+        return r.ok ? r.json() : null;
+      })
       .then(data => {
         if (data?.user) {
           const freshUser = {
             ...userObject,
+            role:                 data.user.role || userObject.role,
             balance:              data.user.balance  ?? userObject.balance,
             name:                 data.user.name     || userObject.name,
             email:                data.user.email    || userObject.email,
@@ -227,10 +229,6 @@ const AuthProvider = ({ children }) => {
 
   }, [logout]);
 
-  useEffect(() => {
-    if (import.meta.env.DEV) console.debug('[AuthContext] état:', { user, token: !!token, loading });
-  }, [user, token, loading]);
-
   // F6 — Auto-refresh solde toutes les 30 secondes quand l'utilisateur est connecté
   useEffect(() => {
     if (!user?.id) return;
@@ -245,6 +243,7 @@ const AuthProvider = ({ children }) => {
       isAuthenticated: !!user,
       login,
       logout,
+      renewToken,
       updateUserBalance,
       refreshBalance,
       loading,

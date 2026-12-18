@@ -6,6 +6,7 @@ import {
   PlusCircle, ChevronLeft, ChevronRight, RefreshCw, X, Check
 } from 'lucide-react';
 import forumService from '../../services/forumService';
+import ForumToggle from '../../components/admin/ForumToggle';
 
 const formatDate = (d) => d
   ? new Date(d).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })
@@ -123,15 +124,15 @@ const AdminForumPage = () => {
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-gray-800 dark:text-white">Modération du Forum</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400">{pagination.total} discussion{pagination.total !== 1 ? 's' : ''}</p>
+          <h1 className="text-2xl font-bold text-white">Modération du Forum</h1>
+          <p className="text-sm text-gray-400">{pagination.total} discussion{pagination.total !== 1 ? 's' : ''}</p>
         </div>
         <div className="flex gap-2 flex-wrap">
           <button onClick={() => setShowDeleted(v => !v)}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border transition-colors ${
               showDeleted
                 ? 'border-red-300 bg-red-50 text-red-700 dark:border-red-700 dark:bg-red-900/20 dark:text-red-400'
-                : 'border-gray-300 dark:border-white/20 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-white/10'
+                : 'border-white/20 text-gray-300 hover:bg-white/10'
             }`}>
             <Trash2 className="w-4 h-4" /> {showDeleted ? 'Supprimés' : 'Afficher supprimés'}
           </button>
@@ -141,6 +142,9 @@ const AdminForumPage = () => {
           </button>
         </div>
       </div>
+
+      {/* Interrupteur d'affichage du forum public */}
+      <ForumToggle />
 
       {/* Tableau */}
       <div className="bg-white dark:bg-white/5 border border-gray-200 dark:border-white/10 rounded-xl overflow-hidden">
@@ -228,7 +232,7 @@ const AdminForumPage = () => {
             className="inline-flex items-center gap-1 px-3 py-2 text-sm border border-gray-300 dark:border-white/20 rounded-lg hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-40 transition-colors">
             <ChevronLeft className="w-4 h-4" /> Précédent
           </button>
-          <span className="text-sm text-gray-500 dark:text-gray-400">Page {page} / {pagination.pages}</span>
+          <span className="text-sm text-gray-400">Page {page} / {pagination.pages}</span>
           <button onClick={() => load(page + 1, showDeleted)} disabled={page >= pagination.pages}
             className="inline-flex items-center gap-1 px-3 py-2 text-sm border border-gray-300 dark:border-white/20 rounded-lg hover:bg-gray-50 dark:hover:bg-white/10 disabled:opacity-40 transition-colors">
             Suivant <ChevronRight className="w-4 h-4" />

@@ -113,12 +113,12 @@ const ProviderServiceMapping = () => {
     }
   };
 
-  if (loading) return <div className="p-12 text-center text-gray-500">Chargement...</div>;
+  if (loading) return <div className="p-12 text-center text-gray-400">Chargement...</div>;
 
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-white">Association Service ↔ Fournisseur</h1>
+        <h1 className="text-2xl sm:text-3xl font-bold text-white">Association Service ↔ Fournisseur</h1>
       </div>
 
       <div className="flex items-start gap-2 p-4 rounded-lg bg-blue-50 dark:bg-blue-500/10 border border-blue-100 dark:border-blue-500/20 text-sm text-blue-800 dark:text-blue-300">

@@ -12,6 +12,10 @@ import { useCurrency } from '../../hooks/useCurrency';
 import orderService from '../../services/orderService';
 import { useAuth } from '../../hooks/useAuth';
 import PCBProgressBar from '../../components/PCBProgressBar';
+import { ORDER_STATUSES, isRefunded, orderStatus, statusOf } from '../../utils/orderStatus';
+
+// Ancienne adresse d'un onglet → catégorie enregistrée par le serveur.
+const RENAMED = { serveur: 'server', remote: 'rental' };
 
 const OrderHistoryPage = () => {
   const { user }  = useAuth();
@@ -25,7 +29,8 @@ const OrderHistoryPage = () => {
   const [error, setError]                       = useState('');
   const [searchTerm, setSearchTerm]             = useState('');
   const [filterStatus, setFilterStatus]         = useState('Tous');
-  const [filterCategory, setFilterCategory]     = useState('Tous');
+  const askedCategory  = new URLSearchParams(location.search).get('category')?.toLowerCase() || 'Tous';
+  const filterCategory = RENAMED[askedCategory] || askedCategory;
   const [sortConfig, setSortConfig]             = useState({ key: 'createdAt', direction: 'desc' });
   const [showFilters, setShowFilters]           = useState(false);
   const [selectedOrder, setSelectedOrder]       = useState(null);
@@ -39,24 +44,10 @@ const OrderHistoryPage = () => {
   const categoryTabs = [
     { key: 'Tous',    label: 'Toutes' },
     { key: 'imei',    label: 'IMEI' },
-    { key: 'serveur', label: 'Serveur' },
-    { key: 'remote',  label: 'Remote' },
+    { key: 'server',  label: 'Serveur' },
+    { key: 'rental',  label: 'Location' },
     { key: 'credit',  label: 'Crédits' },
   ];
-
-  const normalizeStatus = (status) => {
-    if (!status) return 'En cours';
-    const s = status.toLowerCase().trim();
-    if (s === 'terminé'  || s === 'completed')  return 'Terminé';
-    if (s === 'annulé'   || s === 'cancelled' || s === 'remboursé') return 'Annulé';
-    return 'En cours';
-  };
-
-  const statusConfig = {
-    'En cours': { icon: Clock,       labelFr: 'En cours', badgeColor: 'bg-amber-500/10 text-amber-400',   borderColor: 'border-amber-500/20'  },
-    'Terminé':  { icon: CheckCircle, labelFr: 'Terminé',  badgeColor: 'bg-emerald-500/10 text-emerald-400', borderColor: 'border-emerald-500/20' },
-    'Annulé':   { icon: X,           labelFr: 'Annulé',   badgeColor: 'bg-red-500/10 text-red-400',       borderColor: 'border-red-500/20'    },
-  };
 
   const fetchOrders = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
@@ -65,7 +56,7 @@ const OrderHistoryPage = () => {
       const response   = await orderService.getHistory();
       const ordersData = response.data?.data || response.data || [];
       const arr        = Array.isArray(ordersData) ? ordersData : [];
-      const normalized = arr.map(o => ({ ...o, status: normalizeStatus(o.status) }));
+      const normalized = arr.map(o => ({ ...o, status: statusOf(o) }));
       setOrders(normalized);
       setLastUpdated(new Date());
 
@@ -75,23 +66,17 @@ const OrderHistoryPage = () => {
       const totalSpent = normalized.filter(o => o.status === 'Terminé').reduce((s, o) => s + (o.amount || 0), 0);
       setStats({ total, completed, pending, totalSpent });
 
-      if (!silent) {
-        const params = new URLSearchParams(location.search);
-        setFilterCategory(params.get('category') || 'Tous');
-      }
-
       const current = selectedOrderRef.current;
       if (silent && current) {
         const updated = normalized.find(o => o._id === current._id);
         if (updated) setSelectedOrder(updated);
       }
     } catch (err) {
-      console.error('❌ Erreur commandes:', err);
-      if (!silent) setError("Impossible de charger l'historique des commandes.");
+      if (!silent) setError(err.message);
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [location.search]);
+  }, []);
 
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
 
@@ -106,7 +91,6 @@ const OrderHistoryPage = () => {
   const handleSort  = (key) => setSortConfig(prev => ({ key, direction: prev.key === key && prev.direction === 'asc' ? 'desc' : 'asc' }));
 
   const handleCategoryChange = (catKey) => {
-    setFilterCategory(catKey);
     const params = new URLSearchParams(location.search);
     if (catKey === 'Tous') params.delete('category'); else params.set('category', catKey);
     navigate(`?${params.toString()}`, { replace: true });
@@ -230,7 +214,7 @@ const OrderHistoryPage = () => {
             <div className="pt-3 border-t border-white/10">
               <label className="block text-xs font-medium text-slate-400 mb-2 uppercase tracking-wider">Filtrer par statut</label>
               <div className="flex flex-wrap gap-2">
-                {['Tous', 'En cours', 'Terminé', 'Annulé'].map(status => (
+                {['Tous', ...ORDER_STATUSES].map(status => (
                   <button key={status} onClick={() => setFilterStatus(status)}
                     className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all duration-200 ${
                       filterStatus === status
@@ -301,7 +285,7 @@ const OrderHistoryPage = () => {
                 <tbody className="divide-y divide-white/5">
                   {filteredOrders.map((order) => {
                     const sName = order?.serviceDetails?.name || order?.service?.name || 'Service générique';
-                    const conf  = statusConfig[order.status] || statusConfig['En cours'];
+                    const conf  = orderStatus(order);
                     const SIcon = conf.icon;
                     return (
                       <tr key={order._id}
@@ -334,8 +318,8 @@ const OrderHistoryPage = () => {
                           )}
                         </td>
                         <td className="px-6 py-4">
-                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${conf.badgeColor} ${conf.borderColor}`}>
-                            <SIcon className="w-3 h-3" />{conf.labelFr}
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border ${conf.badge}`}>
+                            <SIcon className="w-3 h-3" />{conf.label}
                           </span>
                         </td>
                         <td className="px-6 py-4 text-right">
@@ -358,7 +342,7 @@ const OrderHistoryPage = () => {
             <div className="sm:hidden divide-y divide-white/5">
               {filteredOrders.map((order) => {
                 const sName = order?.serviceDetails?.name || order?.service?.name || 'Service générique';
-                const conf  = statusConfig[order.status] || statusConfig['En cours'];
+                const conf  = orderStatus(order);
                 const SIcon = conf.icon;
                 return (
                   <div key={order._id} className="p-4 hover:bg-white/5 transition-colors cursor-pointer" onClick={() => openOrderDetails(order)}>
@@ -367,8 +351,8 @@ const OrderHistoryPage = () => {
                         <p className="font-medium text-white text-sm truncate">{sName}</p>
                         <p className="text-xs text-slate-500 font-mono">#{order._id?.slice(-8)}</p>
                       </div>
-                      <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold flex-shrink-0 border ${conf.badgeColor} ${conf.borderColor}`}>
-                        <SIcon className="w-3 h-3" />{conf.labelFr}
+                      <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold flex-shrink-0 border ${conf.badge}`}>
+                        <SIcon className="w-3 h-3" />{conf.label}
                       </span>
                     </div>
                     <div className="flex items-center justify-between text-xs text-slate-500">
@@ -420,17 +404,17 @@ const OrderHistoryPage = () => {
                     <div>
                       <p className="text-xs text-slate-500 uppercase font-semibold mb-2 tracking-wider">Statut actuel</p>
                       {(() => {
-                        const conf  = statusConfig[selectedOrder.status] || statusConfig['En cours'];
+                        const conf  = orderStatus(selectedOrder);
                         const SIcon = conf.icon;
                         return (
-                          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${conf.badgeColor} ${conf.borderColor}`}>
-                            <SIcon className="w-3.5 h-3.5" />{conf.labelFr}
+                          <span className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border ${conf.badge}`}>
+                            <SIcon className="w-3.5 h-3.5" />{conf.label}
                           </span>
                         );
                       })()}
                     </div>
                     <div>
-                      <p className="text-xs text-slate-500 uppercase font-semibold mb-2 tracking-wider">Montant prélevé</p>
+                      <p className="text-xs text-slate-500 uppercase font-semibold mb-2 tracking-wider">{isRefunded(selectedOrder) ? 'Montant rendu' : 'Montant prélevé'}</p>
                       <p className="text-lg font-black text-emerald-400">{formatPrice(selectedOrder.amount)}</p>
                     </div>
                     <div>

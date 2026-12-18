@@ -1,12 +1,12 @@
 'use strict';
-// Adaptateur REST générique piloté par la configuration Provider.
-// Chaque point d'entrée (placement, statut) est configuré dans apiConfig.
-// Supporte HMAC SHA-256 sur les callbacks si trackingConfig.webhookSecret est défini.
+// Adaptateur REST générique, piloté par la configuration Provider (formulaire admin).
+// Chaque réglage du formulaire est appliqué ici ; un réglage impossible est refusé, jamais ignoré.
 
 const crypto = require('crypto');
 const { createHttpClient } = require('../core/http');
 const { ProviderError, ERROR_KIND } = require('../core/errors');
 const { PROVIDER_STATUS } = require('../core/states');
+const { normalizeKey } = require('../core/fields');
 const { redact } = require('../core/redact');
 const { DEFAULT_LIMITS } = require('../core/rateLimiter');
 const { decrypt: defaultDecrypt } = require('../../../utils/encryption');
@@ -18,23 +18,45 @@ const meta = Object.freeze({
   authStyle: 'bearer',
 });
 
+// Statut du site choisi par l'admin (« Mapping des statuts ») → statut fournisseur normalisé.
+const STATUS_OF_SITE_STATUS = Object.freeze({
+  'En attente': PROVIDER_STATUS.PENDING,
+  'En cours': PROVIDER_STATUS.PROCESSING,
+  'Terminé': PROVIDER_STATUS.SUCCESS,
+  'Échoué': PROVIDER_STATUS.REJECTED,
+  'Rejeté': PROVIDER_STATUS.REJECTED,
+  'Annulé': PROVIDER_STATUS.REJECTED,
+  'Remboursé': PROVIDER_STATUS.REJECTED,
+});
+
+// Champ du site à choisir dans « Mapping des champs » pour renommer le code produit et la référence.
+const PRODUCT_CODE_KEY = normalizeKey('service_code');
+const REFERENCE_KEY = normalizeKey('reference_id');
+const ERROR_STATUSES = ['error', 'failed', 'rejected'];
+
+const trackingOf = (provider) => provider.trackingConfig || {};
+const orderIdFieldOf = (provider) => trackingOf(provider).orderIdField || 'order_id';
+
+function authHeaders(cfg, token) {
+  if (!token) return {};
+  if (cfg.authType === 'basic') return { Authorization: `Basic ${Buffer.from(token).toString('base64')}` };
+  if (cfg.authType === 'bearer') return { Authorization: `Bearer ${token}` };
+  return { [cfg.authHeader || 'Authorization']: token };
+}
+
 function createContext(provider, deps = {}) {
   const { decrypt = defaultDecrypt, logRequest, axiosInstance } = deps;
   const cfg = provider.apiConfig || {};
-  if (!cfg.baseUrl) throw new ProviderError(ERROR_KIND.CONFIG, 'baseUrl manquant pour l\'API REST générique');
+  if (!cfg.baseUrl) throw new ProviderError(ERROR_KIND.CONFIG, 'URL de base manquante');
+  if (cfg.requestFormat === 'xml') throw new ProviderError(ERROR_KIND.CONFIG, 'Le format XML n\'est pas pris en charge : choisissez JSON ou Form-data');
   let token = null;
   if (cfg.apiKey) {
     try { token = decrypt(cfg.apiKey); } catch { throw new ProviderError(ERROR_KIND.CONFIG, 'Impossible de déchiffrer la clé API'); }
   }
-  const authHeader = cfg.authHeader || 'Authorization';
-  const headers = {};
-  if (token) {
-    headers[authHeader] = cfg.authType === 'api_key' ? token : `Bearer ${token}`;
-  }
   const http = createHttpClient({
     providerId: String(provider._id),
     baseUrl: cfg.baseUrl,
-    headers,
+    headers: authHeaders(cfg, token),
     timeouts: { read: cfg.readTimeoutMs || 30000, placement: cfg.placementTimeoutMs || 60000 },
     logRequest,
     axiosInstance,
@@ -42,101 +64,124 @@ function createContext(provider, deps = {}) {
   return { provider, http };
 }
 
-function limits() {
-  return {
-    status: { max: DEFAULT_LIMITS.status.max, windowMs: DEFAULT_LIMITS.status.windowMs },
-    placement: { max: DEFAULT_LIMITS.placement.max, windowMs: DEFAULT_LIMITS.placement.windowMs },
-    account: { max: DEFAULT_LIMITS.account.max, windowMs: DEFAULT_LIMITS.account.windowMs },
-    catalog: { max: DEFAULT_LIMITS.catalog.max, windowMs: DEFAULT_LIMITS.catalog.windowMs },
-  };
-}
+const limits = () => DEFAULT_LIMITS;
 
-function capabilitiesOf(ctx) {
-  const cached = ctx.provider.capabilities;
-  if (cached && cached.orderStatus) return cached;
+/** Ce que la configuration permet : lecture du statut (adresse renseignée), callback (secret renseigné). */
+function capabilitiesOf({ provider }) {
+  const tracking = trackingOf(provider);
+  const mode = tracking.mode || 'polling';
+  const canRead = mode !== 'webhook' && Boolean((provider.apiConfig || {}).statusEndpoint);
+  const canReceive = mode !== 'polling' && Boolean(tracking.webhookSecret);
   return {
-    orderStatus: { available: false, version: null, path: null, lookups: [], bulk: false, maxItems: 1, maxBodyBytes: 65536, maxResponseBytes: 1048576, unavailableState: null },
-    feedback: { callback: !!(ctx.provider.trackingConfig && ctx.provider.trackingConfig.webhookSecret), polling: false },
+    orderStatus: {
+      available: canRead, version: null, path: canRead ? provider.apiConfig.statusEndpoint : null, lookups: ['order_uuid'],
+      bulk: false, maxItems: 1, maxBodyBytes: 65536, maxResponseBytes: 1048576, unavailableState: null,
+    },
+    // L'adresse de callback est à saisir chez le fournisseur : elle n'est pas transmise avec la commande.
+    feedback: { callback: false, configuredAtSupplier: canReceive, polling: canRead },
   };
 }
 
 async function getAccount(ctx) {
-  // REST générique : pas de /account standard. Retourne des capacités minimales.
+  // Aucune adresse de compte commune à toutes les API REST : rien n'a pu être vérifié.
   return {
+    checked: false,
     balance: null,
     currency: null,
     capabilities: capabilitiesOf(ctx),
-    warnings: ['getAccount non disponible pour ce type d\'intégration — test de connexion limité'],
+    warnings: ['La clé API ne peut pas être vérifiée à l\'avance pour ce type d\'intégration : passez une première commande de contrôle.'],
     raw: {},
   };
 }
 
-function resolveValue(body, field) {
-  if (!field) return null;
-  const parts = field.split('.');
-  let v = body;
-  for (const p of parts) { v = v && v[p]; }
-  return v !== undefined ? v : null;
+/** Valeur simple située à « a.b.c » dans la réponse, ou null. */
+function valueAt(body, path) {
+  let value = body;
+  for (const part of String(path || '').split('.')) {
+    value = value !== null && typeof value === 'object' && Object.hasOwn(value, part) ? value[part] : undefined;
+  }
+  return value === undefined || value === null || typeof value === 'object' ? null : value;
 }
 
-function mapStatusGeneric(raw, statusMapping) {
-  if (!raw) return PROVIDER_STATUS.UNRECOGNIZED;
-  const str = String(raw);
-  if (!statusMapping || typeof statusMapping !== 'object') return PROVIDER_STATUS.UNRECOGNIZED;
-  const mapped = statusMapping[str] || statusMapping[str.toLowerCase()];
-  if (!mapped) return PROVIDER_STATUS.UNRECOGNIZED;
-  const known = Object.values(PROVIDER_STATUS);
-  return known.includes(mapped) ? mapped : PROVIDER_STATUS.UNRECOGNIZED;
+const textAt = (body, path) => { const value = valueAt(body, path); return value === null ? null : String(value); };
+const numberAt = (body, path) => { const value = Number(valueAt(body, path) ?? NaN); return Number.isFinite(value) ? value : null; };
+
+function statusFrom(provider, rawStatus) {
+  const wanted = String(rawStatus ?? '').trim().toLowerCase();
+  const rule = (provider.statusMapping || []).find((m) => String(m.providerStatus || '').trim().toLowerCase() === wanted);
+  return (rule && STATUS_OF_SITE_STATUS[rule.siteStatus]) || PROVIDER_STATUS.UNRECOGNIZED;
+}
+
+function assertObject(data) {
+  if (data === null || typeof data !== 'object') throw new ProviderError(ERROR_KIND.BAD_RESPONSE, 'Réponse illisible du fournisseur');
+  return data;
 }
 
 async function placeOrder(ctx, req) {
   const { orderId, referenceId, productCode, fields, quantityField, quantity } = req;
   const cfg = ctx.provider.apiConfig || {};
-  const endpoint = cfg.orderEndpoint;
-  if (!endpoint) throw new ProviderError(ERROR_KIND.CONFIG, 'orderEndpoint manquant dans la configuration');
+  if (!cfg.orderEndpoint) throw new ProviderError(ERROR_KIND.CONFIG, 'Adresse de création de commande manquante');
 
-  const fieldMapping = ctx.provider.fieldMapping || [];
-  const body = { ...fields, [fieldMapping.referenceId || 'reference_id']: referenceId, [fieldMapping.productCode || 'product_id']: productCode };
-  if (quantityField) body[quantityField] = quantity;
+  const renamed = (key, fallback) => {
+    const rule = (ctx.provider.fieldMapping || []).find((m) => m && m.providerField && normalizeKey(m.siteField) === key);
+    return rule ? rule.providerField : fallback;
+  };
+  const values = {
+    ...fields,
+    [renamed(REFERENCE_KEY, 'reference_id')]: referenceId,
+    [renamed(PRODUCT_CODE_KEY, 'product_id')]: productCode,
+    ...(quantityField ? { [quantityField]: quantity } : {}),
+  };
 
-  const method = (cfg.httpMethod || 'POST').toUpperCase();
-  const resp = await ctx.http.request({ method, path: endpoint, body, purpose: 'placement', bucket: 'placement', orderId, referenceId });
-  const data = resp.data;
+  const request = { method: cfg.httpMethod === 'GET' ? 'GET' : 'POST', path: cfg.orderEndpoint, purpose: 'placement', bucket: 'placement', orderId, referenceId };
+  if (request.method === 'GET') {
+    request.query = values;
+  } else if (cfg.requestFormat === 'form-data') {
+    request.body = new URLSearchParams(Object.entries(values).map(([key, value]) => [key, String(value)])).toString();
+    request.headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
+  } else {
+    request.body = values;
+  }
 
-  const orderIdField = (ctx.provider.trackingConfig && ctx.provider.trackingConfig.orderIdField) || 'order_id';
-  const uuid = resolveValue(data, orderIdField);
+  const data = assertObject((await ctx.http.request(request)).data);
+  // Une réponse HTTP 200 peut contenir un refus.
+  if (data.error || data.success === false || ERROR_STATUSES.includes(String(data.status ?? '').toLowerCase())) {
+    const message = [data.error && data.error.message, data.error, data.message].find((text) => typeof text === 'string' && text.trim());
+    throw new ProviderError(ERROR_KIND.PROVIDER_REJECTED, String(message || 'Commande refusée par le fournisseur').slice(0, 300));
+  }
 
   return {
-    providerOrderUuid: uuid ? String(uuid) : null,
+    providerOrderUuid: textAt(data, orderIdFieldOf(ctx.provider)),
     providerOrderId: null,
-    amount: resolveValue(data, 'amount') != null ? Number(resolveValue(data, 'amount')) : null,
-    currency: resolveValue(data, 'currency') || null,
-    echoedReference: resolveValue(data, fieldMapping.referenceId || 'reference_id') || null,
+    amount: numberAt(data, 'amount'),
+    currency: textAt(data, 'currency'),
+    echoedReference: textAt(data, renamed(REFERENCE_KEY, 'reference_id')),
     raw: redact(data),
   };
 }
 
 async function getOrderStatus(ctx, ref) {
+  const { provider } = ctx;
   const uuid = ref.providerOrderUuid;
-  const cfg = ctx.provider.apiConfig || {};
-  const tracking = ctx.provider.trackingConfig || {};
-  const statusEndpoint = cfg.statusEndpoint;
-  if (!statusEndpoint) return { found: false, status: PROVIDER_STATUS.UNAVAILABLE, rawStatus: null, replay: null, providerOrderUuid: uuid, quantity: null, completedAt: null, raw: {} };
+  const endpoint = (provider.apiConfig || {}).statusEndpoint;
+  if (!uuid || !capabilitiesOf(ctx).orderStatus.available) {
+    return { found: false, status: PROVIDER_STATUS.UNAVAILABLE, rawStatus: null, replay: null, providerOrderUuid: uuid || null, quantity: null, completedAt: null, raw: {} };
+  }
+  const inPath = endpoint.includes('{order_id}');
+  const data = assertObject((await ctx.http.request({
+    method: 'GET',
+    path: inPath ? endpoint.replaceAll('{order_id}', encodeURIComponent(uuid)) : endpoint,
+    ...(inPath ? {} : { query: { [orderIdFieldOf(provider)]: uuid } }),
+    purpose: 'read',
+    bucket: 'status',
+  })).data);
 
-  const orderIdField = tracking.orderIdField || 'order_id';
-  const resp = await ctx.http.request({ method: 'GET', path: statusEndpoint, query: { [orderIdField]: uuid }, purpose: 'read', bucket: 'status' });
-  const data = resp.data;
-
-  const statusField = tracking.statusField || 'status';
-  const rawStatus = resolveValue(data, statusField);
-  const resultField = tracking.resultField || 'result';
-  const statusMapping = ctx.provider.statusMapping || {};
-
+  const rawStatus = textAt(data, trackingOf(provider).statusField || 'status');
   return {
-    found: rawStatus != null,
-    status: mapStatusGeneric(rawStatus, statusMapping),
-    rawStatus: rawStatus != null ? String(rawStatus) : null,
-    replay: resolveValue(data, resultField) != null ? String(resolveValue(data, resultField)) : null,
+    found: rawStatus !== null,
+    status: rawStatus === null ? PROVIDER_STATUS.UNAVAILABLE : statusFrom(provider, rawStatus),
+    rawStatus,
+    replay: textAt(data, trackingOf(provider).resultField || 'unlock_code'),
     providerOrderUuid: uuid,
     quantity: null,
     completedAt: null,
@@ -144,33 +189,34 @@ async function getOrderStatus(ctx, ref) {
   };
 }
 
-function parseFeedback(ctx, { body, headers, rawBody }) {
-  const tracking = ctx.provider.trackingConfig || {};
-  if (tracking.webhookSecret) {
-    let secret;
-    try { secret = require('../../../utils/encryption').decrypt(tracking.webhookSecret); } catch { throw new ProviderError(ERROR_KIND.AUTH, 'Impossible de déchiffrer le secret webhook'); }
-    const sigHeader = headers && (headers['x-signature'] || headers['x-webhook-signature'] || headers['x-hub-signature-256']);
-    if (!sigHeader) throw new ProviderError(ERROR_KIND.AUTH, 'Signature webhook manquante (générique)');
-    const raw = rawBody instanceof Buffer ? rawBody : Buffer.from(String(rawBody || ''));
-    const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(raw).digest('hex');
-    if (!crypto.timingSafeEqual(Buffer.from(sigHeader), Buffer.from(expected))) {
-      throw new ProviderError(ERROR_KIND.AUTH, 'Signature webhook invalide (générique)');
-    }
+/** Secret webhook : chiffré en base ; les plus anciens y sont encore en clair. */
+function webhookSecretOf(provider) {
+  const stored = trackingOf(provider).webhookSecret;
+  if (!stored) throw new ProviderError(ERROR_KIND.AUTH, 'Aucun secret webhook configuré : callback refusé');
+  try { return defaultDecrypt(stored); } catch { return stored; }
+}
+
+function assertSignature(provider, { headers = {}, rawBody }) {
+  const received = [headers['x-webhook-signature'], headers['x-signature'], headers['x-hub-signature-256']].find((value) => typeof value === 'string');
+  if (!received) throw new ProviderError(ERROR_KIND.AUTH, 'Signature webhook manquante');
+  const expected = crypto.createHmac('sha256', webhookSecretOf(provider)).update(rawBody || '').digest();
+  const given = Buffer.from(received.trim().replace(/^sha256=/i, ''), 'hex');
+  if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+    throw new ProviderError(ERROR_KIND.AUTH, 'Signature webhook invalide');
   }
+}
 
-  if (!body || typeof body !== 'object') throw new ProviderError(ERROR_KIND.VALIDATION, 'Corps de callback invalide');
-
-  const statusMapping = ctx.provider.statusMapping || {};
-  const tracking2 = ctx.provider.trackingConfig || {};
-  const rawStatus = body[(tracking2.statusField || 'status')] || null;
-  const hasSecret = !!(tracking.webhookSecret);
-
+function parseFeedback({ provider }, { body, headers, rawBody }) {
+  assertSignature(provider, { headers, rawBody });
+  if (body === null || typeof body !== 'object') throw new ProviderError(ERROR_KIND.VALIDATION, 'Corps de callback invalide');
+  const tracking = trackingOf(provider);
+  const rawStatus = textAt(body, tracking.statusField || 'status');
   return {
-    referenceId: body.reference_id || body.referenceId || null,
-    providerOrderUuid: body.order_id || body.orderId || null,
-    claimedStatus: rawStatus ? mapStatusGeneric(rawStatus, statusMapping) : null,
-    replayText: body.result || body.replay || null,
-    verified: hasSecret,
+    referenceId: textAt(body, 'reference_id') || textAt(body, 'referenceId'),
+    providerOrderUuid: textAt(body, orderIdFieldOf(provider)),
+    claimedStatus: rawStatus === null ? null : statusFrom(provider, rawStatus),
+    replayText: textAt(body, tracking.resultField || 'unlock_code'),
+    verified: true,
   };
 }
 

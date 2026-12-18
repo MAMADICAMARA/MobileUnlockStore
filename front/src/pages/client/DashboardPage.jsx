@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { useCurrency } from '../../hooks/useCurrency';
 import useAuth from '../../hooks/useAuth';
+import { orderStatus as describeStatus } from '../../utils/orderStatus';
 import orderService from '../../services/orderService';
 import licenseService from '../../services/licenseService';
 import supportService from '../../services/supportService';
@@ -12,11 +13,6 @@ import {
   ShoppingBagIcon,
   KeyIcon,
   LifebuoyIcon,
-  ArrowPathIcon,
-  CheckCircleIcon,
-  ClockIcon,
-  XCircleIcon,
-  BellAlertIcon,
   ChartBarIcon,
   SparklesIcon,
   ArrowTrendingUpIcon,
@@ -33,7 +29,7 @@ const DashboardPage = () => {
   const [licenses, setLicenses]             = useState([]);
   const [tickets, setTickets]               = useState([]);
   const [loading, setLoading]               = useState(true);
-  const [error, setError]                   = useState('');
+  const [missing, setMissing]               = useState([]); // parties qui n'ont pas pu être chargées
   const [selectedPeriod, setSelectedPeriod] = useState('month');
 
   const parseDate = (value) => {
@@ -87,7 +83,8 @@ const DashboardPage = () => {
   };
 
   const periodOrderCount    = getOrdersForPeriod().length;
-  const activeLicenses      = licenses.length;
+  const isExpired           = (l) => { const end = parseDate(l.expiryDate); return Boolean(end) && end < new Date(); };
+  const activeLicenses      = licenses.filter((l) => !isExpired(l)).length;
   const expiringSoonCount   = licenses.filter((l) => isWithinNextDays(l.expiryDate, 30)).length;
   const openTicketsCount    = tickets.filter((t) => t.status !== 'Fermé').length;
   const resolvedThisMonthCount = tickets.filter((t) => {
@@ -99,64 +96,33 @@ const DashboardPage = () => {
   const latestActivityDate = getLatestActivityDate();
   const lastOrderDate      = recentOrders[0]?.createdAt || null;
 
+  // Chaque partie est indépendante : un appel refusé n'efface ni les autres, ni ce qui est déjà affiché.
+  const userId = user?.id;
   const fetchData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    const normalizeData = (response) => {
-      if (!response) return [];
-      if (Array.isArray(response)) return response;
-      if (response?.data && Array.isArray(response.data)) return response.data;
-      if (Array.isArray(response.data?.data)) return response.data.data;
-      return [];
-    };
-    try {
-      const [ordersRes, licensesRes, ticketsRes] = await Promise.all([
-        orderService.getOrders(),
-        licenseService.getLicenses(),
-        supportService.getTickets(),
-      ]);
-      setOrders(normalizeData(ordersRes));
-      setLicenses(normalizeData(licensesRes));
-      setTickets(normalizeData(ticketsRes));
-    } catch (err) {
-      console.error('Erreur Dashboard:', err);
-      setError('Impossible de charger le résumé du tableau de bord.');
-    } finally {
-      setLoading(false);
-    }
+    const listOf = ({ data }) => (Array.isArray(data) ? data : data?.data || []);
+    const parts = [
+      ['vos commandes', orderService.getOrders, setOrders],
+      ['vos licences', licenseService.getLicenses, setLicenses],
+      ['vos tickets', supportService.getTickets, setTickets],
+    ];
+    const results = await Promise.allSettled(parts.map(([, load]) => load()));
+    const failed = [];
+    results.forEach((result, i) => {
+      const [label, , show] = parts[i];
+      if (result.status === 'fulfilled') show(listOf(result.value)); else failed.push(label);
+    });
+    setMissing(failed);
+    setLoading(false);
   }, []);
 
-  // F6 — chargement initial + polling 30s
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return undefined;
     fetchData();
     const id = setInterval(fetchData, 30_000);
     return () => clearInterval(id);
-  }, [user, fetchData]);
+  }, [userId, fetchData]);
 
   useEffect(() => { refreshBalance(); }, [refreshBalance]);
-
-  const getStatusIcon = (status) => {
-    switch (status) {
-      case 'Terminé':   case 'completed':  return <CheckCircleIcon className="h-4 w-4 text-emerald-400" />;
-      case 'En cours':  case 'processing': return <ArrowPathIcon   className="h-4 w-4 text-amber-400"   />;
-      case 'en cours':  case 'pending':    return <ClockIcon        className="h-4 w-4 text-cyan-400"    />;
-      case 'Annulé':    case 'cancelled':  return <XCircleIcon      className="h-4 w-4 text-red-400"     />;
-      default:                             return <BellAlertIcon    className="h-4 w-4 text-slate-400"   />;
-    }
-  };
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'Terminé':   case 'completed':  return 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-      case 'En cours':  case 'processing': return 'bg-amber-500/10  text-amber-400  border-amber-500/20';
-      case 'en cours':  case 'pending':    return 'bg-cyan-500/10   text-cyan-400   border-cyan-500/20';
-      case 'Annulé':    case 'cancelled':  return 'bg-red-500/10    text-red-400    border-red-500/20';
-      default:                             return 'bg-slate-500/10  text-slate-400  border-slate-500/20';
-    }
-  };
-
-  // formatPrice + formatBalance fournis par useCurrency (FG si Guinée, USD sinon)
 
   const handleNavigate = (path) => navigate(path);
 
@@ -191,31 +157,14 @@ const DashboardPage = () => {
     </div>
   );
 
-  if (error) return (
-    <div className="min-h-screen bg-slate-950 flex items-center justify-center p-4">
-      <div className="bg-white/5 backdrop-blur-xl rounded-3xl max-w-lg w-full p-8 border border-red-500/20">
-        <div className="flex items-center gap-4 mb-6">
-          <div className="bg-red-500/10 rounded-2xl p-4">
-            <XCircleIcon className="h-8 w-8 text-red-400" />
-          </div>
-          <div>
-            <h2 className="text-xl font-bold text-white">Erreur de chargement</h2>
-            <p className="text-slate-400 text-sm">Impossible de récupérer vos données</p>
-          </div>
-        </div>
-        <p className="text-slate-300 mb-6 bg-red-500/10 p-4 rounded-xl border border-red-500/20">{error}</p>
-        <button onClick={() => window.location.reload()}
-          className="w-full bg-gradient-to-r from-cyan-500 to-violet-600 text-white py-3 px-4 rounded-xl font-semibold hover:opacity-90 transition-opacity flex items-center justify-center gap-2">
-          <ArrowPathIcon className="h-5 w-5" /> Réessayer
-        </button>
-      </div>
-    </div>
-  );
-
-  // ── Render principal ─────────────────────────────────────────────────────
-
   return (
     <div className="min-h-screen bg-slate-950 p-4 sm:p-6 lg:p-8">
+      {missing.length > 0 && (
+        <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-sm text-amber-200">
+          <span>Impossible de mettre à jour {missing.join(', ')}. Nouvel essai automatique dans quelques secondes.</span>
+          <button type="button" onClick={fetchData} className="rounded-lg border border-amber-400/30 px-3 py-1.5 hover:bg-amber-500/10">Réessayer</button>
+        </div>
+      )}
 
       {/* Header bienvenue */}
       <div className="mb-8">
@@ -278,7 +227,7 @@ const DashboardPage = () => {
                 className="bg-white/5 border border-white/10 backdrop-blur-sm px-5 py-2.5 rounded-xl font-semibold text-white hover:bg-white/10 transition-all flex items-center gap-2 text-sm">
                 <WalletIcon className="h-4 w-4" /> {t('dashboard.recharge')}
               </button>
-              <button onClick={() => handleNavigate('/client/balance-history')}
+              <button onClick={() => handleNavigate('/client/payments-history')}
                 className="bg-gradient-to-r from-cyan-500 to-violet-600 px-5 py-2.5 rounded-xl font-semibold text-white hover:opacity-90 transition-opacity flex items-center gap-2 text-sm">
                 <ArrowTrendingUpIcon className="h-4 w-4" /> Historique
               </button>
@@ -330,7 +279,8 @@ const DashboardPage = () => {
                 {recentOrders.map((order, index) => {
                   const serviceName = order.serviceName || order.service?.name || order.serviceDetails?.name || 'Service';
                   const orderId     = order._id || order.id || 'N/A';
-                  const orderStatus = order.status || 'en cours';
+                  const status      = describeStatus(order);
+                  const StatusIcon  = status.icon;
                   const orderPrice  = order.price || order.amount || order.serviceDetails?.price || 0;
 
                   return (
@@ -350,8 +300,8 @@ const DashboardPage = () => {
                         </div>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border flex items-center gap-1 ${getStatusColor(orderStatus)}`}>
-                          {getStatusIcon(orderStatus)} {orderStatus}
+                        <span className={`px-2.5 py-1 rounded-full text-xs font-semibold border flex items-center gap-1 ${status.badge}`}>
+                          <StatusIcon className="h-4 w-4" /> {status.label}
                         </span>
                         <span className="font-bold text-white text-sm whitespace-nowrap">{formatPrice(orderPrice)}</span>
                       </div>
@@ -436,7 +386,7 @@ const DashboardPage = () => {
                   <span className="text-sm font-bold text-emerald-300">{resolvedThisMonthCount}</span>
                 </div>
               </div>
-              <button onClick={() => handleNavigate('/client/tickets/new')}
+              <button onClick={() => handleNavigate('/client/support')}
                 className="w-full bg-gradient-to-r from-amber-500 to-orange-500 text-white py-2.5 rounded-xl text-sm font-medium hover:opacity-90 transition-opacity">
                 Contacter le support
               </button>
@@ -454,7 +404,7 @@ const DashboardPage = () => {
             <p className="text-slate-400 text-sm mb-4">
               Votre compte est protégé par une authentification à deux facteurs.
             </p>
-            <button onClick={() => handleNavigate('/client/security')}
+            <button onClick={() => handleNavigate('/client/profile?tab=security')}
               className="bg-white/10 border border-white/10 px-4 py-2 rounded-xl text-sm font-medium text-white hover:bg-white/20 transition-all">
               Vérifier la sécurité
             </button>

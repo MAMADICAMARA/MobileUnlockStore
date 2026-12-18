@@ -5,6 +5,8 @@ import {
   Search, AlertTriangle, Wrench, Bot, BotOff, Key, Copy, FileText,
 } from 'lucide-react';
 import adminService from '../../services/adminService';
+import { ORDER_STATUSES } from '../../utils/orderStatus';
+import { providerActions } from '../../utils/providerActions';
 
 const formatDate = (d) => d ? new Date(d).toLocaleString('fr-FR') : '—';
 const formatCurrency = (amount) => new Intl.NumberFormat('fr-FR').format(amount || 0) + ' FG';
@@ -199,7 +201,7 @@ const ProviderDashboard = () => {
 
       {/* En-tête avec indicateur live */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-white">
+        <h1 className="text-2xl sm:text-3xl font-bold text-white">
           Tableau de bord fournisseurs
         </h1>
         <div className="flex items-center gap-2 text-xs">
@@ -281,7 +283,7 @@ const ProviderDashboard = () => {
         <select value={filters.status} onChange={e => setFilters(f => ({ ...f, status: e.target.value }))}
           className="px-3 py-2 border border-gray-300 dark:border-white/10 dark:bg-slate-800 dark:text-white rounded-lg text-sm">
           <option value="">Tous les statuts</option>
-          {['En cours', 'Terminé', 'Échoué', 'Rejeté', 'Remboursé'].map(s => <option key={s} value={s}>{s}</option>)}
+          {ORDER_STATUSES.map(s => <option key={s} value={s}>{s}</option>)}
         </select>
       </div>
 
@@ -307,11 +309,7 @@ const ProviderDashboard = () => {
                   const eng  = ENGINE_STATE_META[order.providerState] || null;
                   const ps   = order.providerState;
                   const isActive    = ACTIVE_STATUSES.has(order.status) || ACTIVE_STATUSES.has(ps);
-                  const canCheck     = ['submitted', 'processing', 'unavailable', 'retry_wait', 'unknown'].includes(ps);
-                  const canReconcile = ps === 'unknown';
-                  const canResolve   = ['unknown', 'manual', 'not_placed'].includes(ps);
-                  const canRetry     = ['not_placed', 'rejected', 'manual'].includes(ps);
-                  const canRefund    = ['Échoué', 'Rejeté'].includes(order.status) || ['rejected', 'not_placed'].includes(ps);
+                  const can = providerActions(order);
                   return (
                     <tr key={order._id} className="hover:bg-gray-50 dark:hover:bg-white/5 transition">
                       <td className="px-4 py-3">
@@ -339,35 +337,35 @@ const ProviderDashboard = () => {
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition">
                             <Eye className="w-3.5 h-3.5" />
                           </button>
-                          {canCheck && (
+                          {can.check && (
                             <button onClick={() => handleCheck(order)} disabled={actionLoading}
                               title="Vérifier maintenant"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-cyan-600 bg-cyan-50 rounded-lg hover:bg-cyan-100 transition disabled:opacity-50">
                               <Search className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canReconcile && (
+                          {can.reconcile && (
                             <button onClick={() => handleReconcile(order)} disabled={actionLoading}
                               title="Réconcilier"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-orange-600 bg-orange-50 rounded-lg hover:bg-orange-100 transition disabled:opacity-50">
                               <AlertTriangle className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canResolve && (
+                          {can.resolve && (
                             <button onClick={() => setResolveModal({ orderId: order._id, label: `#${order._id.slice(-8)}`, decision: 'confirm_not_placed', note: '', providerUuid: '', loading: false })}
                               title="Résoudre manuellement"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-amber-700 bg-amber-50 rounded-lg hover:bg-amber-100 transition">
                               <Wrench className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canRetry && (
+                          {can.retry && (
                             <button onClick={() => handleRetry(order)} disabled={actionLoading}
                               title="Renvoyer"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-amber-600 bg-amber-50 rounded-lg hover:bg-amber-100 transition disabled:opacity-50">
                               <RotateCcw className="w-3.5 h-3.5" />
                             </button>
                           )}
-                          {canRefund && (
+                          {can.refund && (
                             <button onClick={() => handleRefund(order)} disabled={actionLoading}
                               title="Rembourser"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-purple-600 bg-purple-50 rounded-lg hover:bg-purple-100 transition disabled:opacity-50">
@@ -499,31 +497,31 @@ const ProviderDashboard = () => {
 
               {/* ── Actions ── */}
               <div className="flex flex-wrap gap-2 pt-4 border-t border-gray-200 dark:border-white/10">
-                {['submitted', 'processing', 'unavailable', 'retry_wait', 'unknown'].includes(selected.providerState) && (
+                {providerActions(selected).check && (
                   <button onClick={() => handleCheck(selected)} disabled={actionLoading}
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-cyan-100 text-cyan-700 rounded-lg hover:bg-cyan-200 transition text-sm font-medium disabled:opacity-50">
                     <Search className="w-4 h-4" /> Vérifier
                   </button>
                 )}
-                {selected.providerState === 'unknown' && (
+                {providerActions(selected).reconcile && (
                   <button onClick={() => handleReconcile(selected)} disabled={actionLoading}
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-orange-100 text-orange-700 rounded-lg hover:bg-orange-200 transition text-sm font-medium disabled:opacity-50">
                     <AlertTriangle className="w-4 h-4" /> Réconcilier
                   </button>
                 )}
-                {['unknown', 'manual', 'not_placed'].includes(selected.providerState) && (
+                {providerActions(selected).resolve && (
                   <button onClick={() => { setSelected(null); setResolveModal({ orderId: selected._id, label: `#${selected._id.slice(-8)}`, decision: 'confirm_not_placed', note: '', providerUuid: '', loading: false }); }}
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition text-sm font-medium">
                     <Wrench className="w-4 h-4" /> Résoudre
                   </button>
                 )}
-                {['not_placed', 'rejected', 'manual'].includes(selected.providerState) && (
+                {providerActions(selected).retry && (
                   <button onClick={() => handleRetry(selected)} disabled={actionLoading}
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-amber-100 text-amber-700 rounded-lg hover:bg-amber-200 transition text-sm font-medium disabled:opacity-50">
                     <RotateCcw className="w-4 h-4" /> Renvoyer
                   </button>
                 )}
-                {(['Échoué', 'Rejeté'].includes(selected.status) || ['rejected', 'not_placed'].includes(selected.providerState)) && (
+                {providerActions(selected).refund && (
                   <button onClick={() => handleRefund(selected)} disabled={actionLoading}
                     className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2 bg-purple-100 text-purple-700 rounded-lg hover:bg-purple-200 transition text-sm font-medium disabled:opacity-50">
                     <Wallet2 className="w-4 h-4" /> Rembourser

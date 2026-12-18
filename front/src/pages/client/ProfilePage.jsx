@@ -19,7 +19,7 @@ const fmtDate = (d) => d
 
 // ─── Page Profil ──────────────────────────────────────────────────────────────
 const ProfilePage = () => {
-  const { user, login, token } = useAuth();
+  const { user, login, renewToken, token } = useAuth();
   const [searchParams] = useSearchParams();
   const { t, i18n } = useTranslation();
   const { formatBalance } = useCurrency();
@@ -111,11 +111,12 @@ const ProfilePage = () => {
     }
     setLoading(true);
     try {
-      await api.put('/api/auth/change-password', {
+      const { data } = await api.put('/api/auth/change-password', {
         currentPassword: passwordData.currentPassword,
         newPassword:     passwordData.newPassword,
       });
-      showMsg('success', 'Mot de passe changé avec succès.');
+      renewToken(data.token);
+      showMsg('success', 'Mot de passe changé. Vos autres appareils ont été déconnectés.');
       setPasswordData({ currentPassword: '', newPassword: '', confirmPassword: '' });
     } catch (err) {
       showMsg('error', err?.response?.data?.message || 'Erreur lors du changement de mot de passe.');
@@ -130,7 +131,7 @@ const ProfilePage = () => {
   ];
 
   return (
-    <div className="w-full max-w-2xl mx-auto pb-8 space-y-5">
+    <div className="w-full max-w-2xl mx-auto p-4 sm:p-6 space-y-5">
 
       {/* ── Avatar + infos rapides ── */}
       <div className="bg-gradient-to-br from-blue-500 to-purple-600 rounded-2xl p-5 sm:p-6 text-white shadow-lg">

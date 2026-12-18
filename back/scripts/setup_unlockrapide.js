@@ -4,7 +4,7 @@
 //
 // UTILISATION (PowerShell) :
 //   $env:UNLOCKRAPIDE_TOKEN = "ton-token-bearer-ici"
-//   node scripts/setup_unlockrapide.js
+//   node scripts/setup_unlockrapide.js --confirmer
 //   Remove-Item Env:\UNLOCKRAPIDE_TOKEN
 //
 // Le token n'est jamais écrit dans un fichier — il part directement en mémoire,
@@ -19,6 +19,7 @@
 
 require('dotenv').config();
 const mongoose = require('mongoose');
+const { confirmedUri } = require('./guard');
 const { encrypt } = require('../utils/encryption');
 const Provider  = require('../models/Provider');
 
@@ -32,7 +33,7 @@ if (!TOKEN || TOKEN.trim().length < 10) {
 }
 
 async function main() {
-  await mongoose.connect(process.env.MONGO_URI || process.env.MONGODB_URI);
+  await mongoose.connect(confirmedUri());
   console.log('✅  Connecté à MongoDB');
 
   // ── Chiffrement du token ───────────────────────────────────────────────────
@@ -105,7 +106,7 @@ async function main() {
 
   // ── Prochaine étape ────────────────────────────────────────────────────────
   console.log('\n📋  Prochaines étapes :');
-  console.log('  1. Lance : node scripts/check_provider_connection.js');
+  console.log('  1. Lance : node scripts/check_provider_connection.js --confirmer');
   console.log('     → Vérifie que le token fonctionne (getAccount sans commande réelle)');
   console.log('  2. Si OK, synchronise le catalogue : via l\'interface admin');
   console.log('     Fournisseurs → UnlockRapide Pro → Synchroniser le catalogue');

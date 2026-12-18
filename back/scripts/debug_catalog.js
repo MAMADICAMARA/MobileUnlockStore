@@ -36,19 +36,6 @@ async function main() {
       const retSamples = await ProviderCatalogItem.find({ providerId: pid, removedAt: { $ne: null } }, 'externalId').limit(5).lean();
       console.log(`    ex. actifs    : ${actSamples.map(i => i.externalId).join(', ')}`);
       console.log(`    ex. retirés   : ${retSamples.map(i => i.externalId).join(', ')}`);
-
-      // Test : est-ce qu'un findByIdAndUpdate fonctionne sur un item retiré ?
-      const retiredItem = await ProviderCatalogItem.findOne({ providerId: pid, removedAt: { $ne: null } }).lean();
-      if (retiredItem) {
-        await ProviderCatalogItem.findByIdAndUpdate(retiredItem._id, { $set: { removedAt: null } });
-        const after = await ProviderCatalogItem.findById(retiredItem._id, 'removedAt').lean();
-        console.log(`\n    TEST update removedAt → null sur [${retiredItem._id}]`);
-        console.log(`    avant : ${retiredItem.removedAt}`);
-        console.log(`    après : ${after.removedAt}  ← null = succès, date = bug`);
-        // Revert
-        await ProviderCatalogItem.findByIdAndUpdate(retiredItem._id, { $set: { removedAt: retiredItem.removedAt, available: false } });
-        console.log(`    (reverted)`);
-      }
     }
   }
 

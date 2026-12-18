@@ -8,6 +8,7 @@ import ServiceCard from '../components/ServiceCard';
 import ServiceModal from '../components/ServiceModal';
 import serviceService from '../services/serviceService';
 import { useAuth } from '../hooks/useAuth';
+import { sortByPrice } from '../utils/sortByPrice';
 
 /**
  * Page affichant tous les services d'une catégorie spécifique.
@@ -125,7 +126,7 @@ const ServiceCategoryPage = () => {
           (s.category || s.type) === category
         );
 
-        setServices(servicesData);
+        setServices(sortByPrice(servicesData));
 
         if (servicesData.length === 0) {
           setError(`Aucun service disponible dans la catégorie "${category}".`);

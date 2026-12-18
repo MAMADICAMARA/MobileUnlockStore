@@ -13,6 +13,7 @@
     "addFunds": "Recharger",
     "addFundsLong": "Ajouter du solde",
     "myWorks": "Mes Travaux",
+    "forum": "Forum",
     "serviceImei": "Services IMEI",
     "serviceServer": "Services Serveur",
     "serviceRental": "Location & Remote",
@@ -79,6 +80,11 @@
     "emailOtpCode": "Code reçu par email",
     "verificationCode": "Code de vérification",
     "verifyCode": "Vérifier le code",
+    "resendCode": "Renvoyer un code",
+    "resendCodeIn": "Renvoyer un code ({{s}} s)",
+    "codeResent": "Nouveau code envoyé. Vérifiez votre boîte mail.",
+    "codeStillValid": "Le dernier code envoyé est encore valable.",
+    "confirmByEmail": "Confirmer par email",
     "verifying": "Vérification...",
     "signingIn": "Connexion...",
     "backToLogin": "← Retour à la connexion",
@@ -165,7 +171,8 @@
       "oldest": "Plus ancien",
       "amountDesc": "Montant ↓",
       "amountAsc": "Montant ↑"
-    }
+    },
+    "totalSpent": "Total dépensé"
   },
   "payments": {
     "title": "Historique des paiements",
@@ -194,7 +201,6 @@
     "clearSearch": "Réinitialiser",
     "transactions": "transaction(s)",
     "loading": "Chargement des transactions…",
-    "errorLoad": "Impossible de charger l'historique des paiements.",
     "retry": "Réessayer",
     "refresh": "Actualiser",
     "noResults": "Aucune transaction trouvée",
@@ -214,7 +220,8 @@
       "completed": "Validé",
       "failed": "Échoué",
       "pending": "En attente",
-      "cancelled": "Annulé"
+      "cancelled": "Annulé",
+      "review": "À vérifier"
     },
     "stats": {
       "total": "Transactions",
@@ -222,7 +229,9 @@
       "successCount": "Validés",
       "failedCount": "Échoués",
       "pendingCount": "En attente"
-    }
+    },
+    "reviewHint": "Paiement reçu, en cours de vérification par notre équipe. Ne payez pas une seconde fois.",
+    "resume": "Reprendre le paiement"
   },
   "licenses": {
     "title": "Mes Licences",
@@ -246,12 +255,17 @@
     "submit": "Envoyer",
     "submitting": "Envoi en cours...",
     "success": "Votre ticket a été envoyé avec succès !",
-    "error": "Erreur lors de l'envoi du ticket.",
     "status": {
       "Ouvert": "Ouvert",
       "Répondu": "Répondu",
       "Fermé": "Fermé"
-    }
+    },
+    "team": "Support",
+    "you": "Vous",
+    "client": "Client",
+    "reply": "Votre réponse",
+    "closedHint": "Cette demande est fermée : un nouveau message la rouvrira.",
+    "updated": "Dernière mise à jour : {{date}}"
   },
   "addFunds": {
     "title": "Recharger mon compte",
@@ -360,7 +374,6 @@
     "mobileSeeServices": "Voir les services",
     "statsUnlocks": "Déblocages réalisés",
     "statsSuccessRate": "Taux de réussite",
-    "statsSupport": "Support disponible",
     "statsServices": "Services disponibles",
     "categoriesBadge": "Nos services",
     "categoriesTitle": "Tout ce dont vous avez besoin",
@@ -418,5 +431,28 @@
     "watchOnYoutube": "Regarder sur YouTube",
     "empty": "Aucun tutoriel pour le moment. Revenez bientôt !",
     "error": "Impossible de charger les tutoriels."
+  },
+  "notFound": {
+    "title": "Page introuvable",
+    "text": "Cette adresse n'existe pas ou n'existe plus.",
+    "home": "Retour à l'accueil",
+    "services": "Voir les services"
+  },
+  "reset": {
+    "title": "Mot de passe oublié",
+    "newTitle": "Nouveau mot de passe",
+    "linkMissing": "Ce lien est incomplet. Demandez-en un nouveau.",
+    "changed": "Votre mot de passe est changé. Vous pouvez vous connecter.",
+    "sent": "Si un compte existe avec cette adresse, un lien vient de lui être envoyé. Pensez à regarder dans les indésirables.",
+    "explain": "Indiquez l'adresse de votre compte : nous vous enverrons un lien pour choisir un nouveau mot de passe.",
+    "email": "Adresse email",
+    "newPassword": "Nouveau mot de passe",
+    "confirm": "Confirmer le mot de passe",
+    "mismatch": "Les deux mots de passe sont différents.",
+    "wait": "Un instant…",
+    "save": "Enregistrer le mot de passe",
+    "send": "Recevoir le lien",
+    "again": "Demander un nouveau lien",
+    "back": "Retour à la connexion"
   }
 }

@@ -53,7 +53,7 @@ const AdminDashboardPage = () => {
   if (loading) return (
     <div className="w-full py-20 flex flex-col items-center justify-center gap-4">
       <div className="w-12 h-12 border-4 border-slate-200 dark:border-slate-700 border-t-indigo-500 rounded-full animate-spin" />
-      <p className="text-slate-500 dark:text-slate-400 text-sm">Chargement du tableau de bord…</p>
+      <p className="text-slate-400 text-sm">Chargement du tableau de bord…</p>
     </div>
   );
 
@@ -84,7 +84,7 @@ const AdminDashboardPage = () => {
             <p className="text-xs font-semibold text-indigo-500 uppercase tracking-widest mb-1">
               Administration
             </p>
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white leading-tight">
+            <h1 className="text-2xl sm:text-3xl font-bold text-white leading-tight">
               Tableau de bord
             </h1>
           </div>

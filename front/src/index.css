@@ -22,6 +22,28 @@ select {
   font-size: 16px !important;
 }
 
+/* Texte et fond d'un champ vont toujours ensemble : sans couleur déclarée, il hériterait du texte presque blanc
+   de :root sur le fond blanc du navigateur. Les classes text-… et bg-… d'une page restent prioritaires. */
+@layer base {
+  input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])),
+  select,
+  option,
+  optgroup,
+  textarea {
+    color: #111827;
+    background-color: #fff;
+  }
+
+  :where(.dark) input:where(:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file'])),
+  :where(.dark) select,
+  :where(.dark) option,
+  :where(.dark) optgroup,
+  :where(.dark) textarea {
+    color: #f8fafc;
+    background-color: #1e293b;
+  }
+}
+
 /* Désactive le flash tactile non souhaité */
 * {
   -webkit-tap-highlight-color: transparent;

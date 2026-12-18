@@ -78,7 +78,7 @@ export default function NotificationsPage({ isAdmin = false }) {
       {/* Header */}
       <div className="flex items-center gap-3 mb-6">
         <BellIcon className="h-7 w-7 text-blue-600" />
-        <h1 className="text-2xl font-bold text-gray-900 dark:text-white">Notifications</h1>
+        <h1 className="text-2xl font-bold text-white">Notifications</h1>
         {total > 0 && (
           <span className="ml-auto text-sm text-gray-400">{total} au total</span>
         )}

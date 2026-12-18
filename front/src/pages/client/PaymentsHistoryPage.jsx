@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import paymentService from '../../services/paymentService';
+import { formatMoney } from '../../utils/money';
 
 const PER_PAGE = 10;
 
@@ -33,25 +34,6 @@ const formatDate = (dateString) => {
     hour: '2-digit',
     minute: '2-digit',
   }).format(date);
-};
-
-/**
- * Affiche un montant DANS SA PROPRE devise (telle que stockée sur la
- * transaction). Les providers non-GNF (ex. GsmPayme en USD) stockent les
- * montants directement dans leur devise — on ne convertit donc rien ici, pour
- * refléter fidèlement ce qui a réellement été payé.
- */
-const fmtMoney = (amount, currency) => {
-  const n = Number(amount);
-  if (!Number.isFinite(n)) return '—';
-  const cur = (currency || 'GNF').toUpperCase();
-  if (cur === 'GNF' || cur === 'FG') {
-    return `${Math.round(n).toLocaleString('fr-FR')} FG`;
-  }
-  if (cur === 'USD') {
-    return `$${n.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }
-  return `${n.toLocaleString('fr-FR')} ${cur}`;
 };
 
 // Mappe le statut backend -> présentation (libellé i18n + style + icône)
@@ -77,6 +59,13 @@ const STATUS_META = {
     border: 'border-red-200 dark:border-red-800',
     icon: XCircle,
   },
+  review: {
+    key: 'review',
+    bg: 'bg-gradient-to-r from-amber-500/10 to-orange-500/10',
+    text: 'text-amber-700 dark:text-amber-300',
+    border: 'border-amber-300 dark:border-amber-700',
+    icon: Clock,
+  },
   cancelled: {
     key: 'cancelled',
     bg: 'bg-gradient-to-r from-gray-500/10 to-slate-500/10',
@@ -85,6 +74,9 @@ const STATUS_META = {
     icon: Ban,
   },
 };
+
+// Payé, mais l'équipe doit vérifier avant de créditer : ni « en attente », ni « échoué ».
+const displayStatus = (p) => (p.underReview ? 'review' : p.status);
 
 const StatusBadge = ({ status }) => {
   const { t } = useTranslation();
@@ -128,8 +120,7 @@ const PaymentsHistoryPage = () => {
       const list = Array.isArray(res?.data?.data) ? res.data.data : [];
       setPayments(list);
     } catch (err) {
-      console.error('Erreur lors du chargement des paiements:', err);
-      setError(t('payments.errorLoad'));
+      setError(err.message);
       setPayments([]);
     } finally {
       setLoading(false);
@@ -138,25 +129,15 @@ const PaymentsHistoryPage = () => {
 
   useEffect(() => {
     fetchPayments();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Statistiques
   const stats = useMemo(() => {
     const total = payments.length;
     const completed = payments.filter((p) => p.status === 'completed').length;
     const pending = payments.filter((p) => p.status === 'pending').length;
-    // Montant crédité par devise (on ne additionne jamais des devises différentes)
-    const byCur = {};
-    for (const p of payments) {
-      if (p.status !== 'completed') continue;
-      const cur = (p.currency || 'GNF').toUpperCase();
-      byCur[cur] = (byCur[cur] || 0) + (Number(p.amountCredited) || 0);
-    }
-    const creditedLabel = Object.keys(byCur).length
-      ? Object.entries(byCur).map(([cur, amt]) => fmtMoney(amt, cur)).join(' · ')
-      : fmtMoney(0, 'GNF');
-    return { total, completed, pending, creditedLabel };
+    // amountCredited est toujours en FG, même pour un paiement en USDT ou en USD.
+    const credited = payments.reduce((sum, p) => sum + (p.credited ? Number(p.amountCredited) || 0 : 0), 0);
+    return { total, completed, pending, creditedLabel: formatMoney(credited, 'GNF') };
   }, [payments]);
 
   // Filtrage
@@ -169,7 +150,6 @@ const PaymentsHistoryPage = () => {
         const provider = p.providerId?.name || '';
         const hay = [
           p.internalRef,
-          p.providerRef,
           provider,
           String(p.amountCharged ?? ''),
           String(p.amount ?? ''),
@@ -212,7 +192,7 @@ const PaymentsHistoryPage = () => {
   const rangeEnd = Math.min(safePage * PER_PAGE, filtered.length);
 
   return (
-    <div className="space-y-6">
+    <div className="mx-auto w-full max-w-7xl space-y-6 p-4 sm:p-6">
       {/* En-tête */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
@@ -362,7 +342,7 @@ const PaymentsHistoryPage = () => {
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-right">
                           <span className="text-base font-bold text-gray-900 dark:text-white">
-                            {fmtMoney(p.amountCharged ?? p.amount, p.currency)}
+                            {formatMoney(p.amountCharged ?? p.amount, p.currency)}
                           </span>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
@@ -371,7 +351,7 @@ const PaymentsHistoryPage = () => {
                           </span>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap">
-                          <StatusBadge status={p.status} />
+                          <StatusBadge status={displayStatus(p)} />
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-center">
                           <button
@@ -460,10 +440,10 @@ const PaymentsHistoryPage = () => {
                 <div className="text-center">
                   <p className="text-sm text-gray-500 dark:text-gray-400 mb-2">{t('payments.amountCharged')}</p>
                   <p className="text-4xl font-bold text-gray-900 dark:text-white">
-                    {fmtMoney(selected.amountCharged ?? selected.amount, selected.currency)}
+                    {formatMoney(selected.amountCharged ?? selected.amount, selected.currency)}
                   </p>
                   <div className="mt-3 flex justify-center">
-                    <StatusBadge status={selected.status} />
+                    <StatusBadge status={displayStatus(selected)} />
                   </div>
                 </div>
 
@@ -471,10 +451,13 @@ const PaymentsHistoryPage = () => {
                   <Row label={t('payments.dateLabel')} value={formatDate(selected.createdAt)} />
                   <Row label={t('payments.provider')} value={selected.providerId?.name || '—'} />
                   <Row label={t('payments.reference')} mono value={selected.internalRef || `#${String(selected._id).slice(-8)}`} />
-                  {selected.providerRef && <Row label="Ref. fournisseur" mono value={selected.providerRef} />}
-                  <Row label={t('payments.amountRequested')} value={fmtMoney(selected.amountRequested ?? selected.amount, selected.currency)} />
-                  <Row label={t('payments.fees')} value={fmtMoney(selected.fees?.amount ?? 0, selected.currency)} />
-                  <Row label={t('payments.amountCredited')} value={fmtMoney(selected.amountCredited, selected.currency)} />
+                  <Row label={t('payments.amountRequested')} value={formatMoney(selected.amountRequested ?? selected.amount, selected.currency)} />
+                  <Row label={t('payments.fees')} value={formatMoney(selected.fees?.amount ?? 0, selected.currency)} />
+                  <Row label={t('payments.amountCredited')} value={selected.credited ? formatMoney(selected.amountCredited, 'GNF') : '—'} />
+                  {selected.underReview && <p className="pt-2 text-sm text-amber-700 dark:text-amber-300">{t('payments.reviewHint')}</p>}
+                  {selected.paymentUrl && (
+                    <a href={selected.paymentUrl} rel="noopener noreferrer" className="block rounded-lg bg-blue-600 px-4 py-2 text-center text-sm font-semibold text-white hover:bg-blue-700">{t('payments.resume')}</a>
+                  )}
                 </div>
 
                 <button
