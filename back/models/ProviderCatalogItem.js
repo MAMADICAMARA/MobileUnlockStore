@@ -21,6 +21,31 @@ const CatalogFieldSchema = new mongoose.Schema({
   description:  { type: String, default: '' },
 }, { _id: false });
 
+// Dernier prix de vente calculé par le serveur (services/finance/pricing.js). L'admin choisit le
+// bénéfice ; tout le reste est calculé. null = produit jamais tarifé avec cette règle.
+const PricingSchema = new mongoose.Schema({
+  benefitMode:        { type: String, enum: ['fixed', 'percent', null], default: null }, // null : produit bloqué jamais tarifé
+  benefitValue:       { type: Number, default: null },   // GNF (fixed) ou points de base (percent : 1000 = 10 %)
+  sourcePrice:        { type: Number, default: null },
+  sourceCurrency:     { type: String, default: null },
+  rateGnf:            { type: Number, default: null },   // null si le prix source est en GNF
+  rateId:             { type: mongoose.Schema.Types.ObjectId, ref: 'ExchangeRate', default: null },
+  convertedGnf:       { type: Number, default: null },
+  markupBps:          { type: Number, default: null },
+  markupGnf:          { type: Number, default: null },
+  markedCostGnf:      { type: Number, default: null },
+  benefitGnf:         { type: Number, default: null },
+  sellingPriceGnf:    { type: Number, default: null },
+  estimatedProfitGnf: { type: Number, default: null },
+  priceStepGnf:       { type: Number, default: null },
+  settingsVersion:    { type: Number, default: null },   // version des paramètres financiers utilisée (ADR-002)
+  origin:             { type: String, enum: ['admin', 'sync', 'rate', 'reprice', 'settings'], default: 'admin' },
+  computedAt:         { type: Date, default: null },
+  computedBy:         { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+  blockedReason:      { type: String, default: null },   // produit dépublié par sécurité (voir services/finance/repricing.js)
+  blockedAt:          { type: Date, default: null },
+}, { _id: false });
+
 const ProviderCatalogItemSchema = new mongoose.Schema({
   providerId:   { type: mongoose.Schema.Types.ObjectId, ref: 'Provider', required: true, index: true },
   externalId:   { type: String, required: true },          // id numérique / SERVICEID
@@ -42,7 +67,8 @@ const ProviderCatalogItemSchema = new mongoose.Schema({
   info:         { type: String, default: null },
 
   // ─── Configuration admin ──────────────────────────────────────────────────
-  sellingPrice: { type: Number, default: null, min: 0 },   // prix de vente sur le site (FG), déduit du solde client
+  sellingPrice: { type: Number, default: null, min: 0 },   // prix de vente sur le site (FG), déduit du solde client — calculé par le serveur
+  pricing:      { type: PricingSchema, default: null },
   isPublished:  { type: Boolean, default: false },          // visible et commandable côté client
   publishedAt:  { type: Date, default: null },
 

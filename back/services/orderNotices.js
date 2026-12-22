@@ -49,7 +49,9 @@ async function noticeCreated(order) {
     const user = await User.findById(order.userId).select('email name language').lean();
     if (!user) return;
     const details = { orderId: order._id, serviceName: name, amount: order.amount, quantity: order.quantity, date: order.createdAt };
-    notifyAllAdmins({ title: '🛒 Nouvelle commande', message: `${user.name} a commandé ${label} — ${amount}.`, type: 'info' });
+    // Attendue (ne lève jamais) : la cloche admin est écrite avant la réponse, sinon elle arrive après coup,
+    // dans le désordre ; seuls les e-mails, lents, partent en arrière-plan.
+    await notifyAllAdmins({ title: '🛒 Nouvelle commande', message: `${user.name} a commandé ${label} — ${amount}.`, type: 'info' });
     sendOrderConfirmation(user, details).catch((err) => console.error('[EMAIL] Confirmation de commande non envoyée :', err.message));
     sendAdminNewOrder({ clientName: user.name, clientEmail: user.email, ...details }).catch((err) => console.error('[EMAIL] Alerte de commande non envoyée :', err.message));
   } catch (err) {

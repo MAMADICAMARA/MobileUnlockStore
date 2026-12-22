@@ -18,10 +18,9 @@ const CODE_TTL_MS = 15 * MINUTE;             // codes reçus par e-mail (inscrip
 const RESEND_MS = MINUTE;                    // un e-mail de code ou de lien au plus par minute et par adresse
 const RESET_TTL_MS = 30 * MINUTE;            // lien « mot de passe oublié »
 const ADMIN_INACTIVITY_MS = 8 * 60 * MINUTE; // au-delà, un admin reçoit un code
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCK_DURATION_MS = 15 * MINUTE;
+// Échecs, blocage et tolérance TOTP : communs à la connexion et aux actions sensibles (utils/totp.js).
+const { MAX_FAILED_ATTEMPTS, LOCK_DURATION_MS, TOTP_TOLERANCE_S } = require('../config/accountSecurity');
 const MAX_VERIFY_ATTEMPTS = 5;
-const TOTP_TOLERANCE_S = 30;                 // décalage d'horloge accepté entre le serveur et le téléphone
 const BCRYPT_ROUNDS = 12;
 
 const BAD_LOGIN = 'Email ou mot de passe incorrect.';

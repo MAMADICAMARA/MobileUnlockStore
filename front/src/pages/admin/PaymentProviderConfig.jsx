@@ -58,10 +58,11 @@ const PaymentProviderConfig = () => {
     });
   };
 
-  const addQuickAmount = () => update('quickAmounts', [...(provider.quickAmounts || []), 100000]);
+  // Aucun montant proposé par le code (ADR-002) : la nouvelle ligne est vide, l'admin saisit la valeur.
+  const addQuickAmount = () => update('quickAmounts', [...(provider.quickAmounts || []), '']);
   const setQuickAmount = (i, value) => {
     const next = [...provider.quickAmounts];
-    next[i] = Number(value) || 0;
+    next[i] = value === '' ? '' : Number(value);
     update('quickAmounts', next);
   };
   const removeQuickAmount = (i) => update('quickAmounts', provider.quickAmounts.filter((_, idx) => idx !== i));
@@ -94,7 +95,7 @@ const PaymentProviderConfig = () => {
     setSaving(true);
     setError('');
     try {
-      const payload = { ...provider };
+      const payload = { ...provider, quickAmounts: (provider.quickAmounts || []).filter((a) => a !== '') };
       // N'envoyer que les clés effectivement saisies — un champ vide = ne pas changer
       const filledKeys = Object.fromEntries(Object.entries(apiKeys).filter(([, v]) => v));
       if (Object.keys(filledKeys).length > 0) payload.apiKeys = filledKeys;
@@ -219,10 +220,10 @@ const PaymentProviderConfig = () => {
             <div className="space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <F label="Montant minimum autorisé">
-                  <input type="number" min={0} value={provider.limits.minAmount} onChange={e => update('limits.minAmount', Number(e.target.value))} className="input" />
+                  <input type="number" min={0} value={provider.limits.minAmount ?? ''} onChange={e => update('limits.minAmount', e.target.value === '' ? null : Number(e.target.value))} className="input" />
                 </F>
                 <F label="Montant maximum autorisé">
-                  <input type="number" min={0} value={provider.limits.maxAmount} onChange={e => update('limits.maxAmount', Number(e.target.value))} className="input" />
+                  <input type="number" min={0} value={provider.limits.maxAmount ?? ''} onChange={e => update('limits.maxAmount', e.target.value === '' ? null : Number(e.target.value))} className="input" />
                 </F>
               </div>
               <F label="Devise">
@@ -232,8 +233,8 @@ const PaymentProviderConfig = () => {
               </F>
               {provider.limits.currency !== 'GNF' && (
                 <F label={`Taux de conversion (1 ${provider.limits.currency} = X GNF)`}>
-                  <input type="number" min={0} value={provider.limits.exchangeRateToProviderCurrency}
-                    onChange={e => update('limits.exchangeRateToProviderCurrency', Number(e.target.value))} className="input" />
+                  <input type="number" min={0} value={provider.limits.exchangeRateToProviderCurrency ?? ''}
+                    onChange={e => update('limits.exchangeRateToProviderCurrency', e.target.value === '' ? null : Number(e.target.value))} className="input" />
                 </F>
               )}
               <F label="Montants rapides suggérés au client">

@@ -7,10 +7,11 @@ import { useAuth } from '../../hooks/useAuth';
 import paymentService from '../../services/paymentService';
 import { whatsappUrl } from '../../config/contact';
 
-const MIN_AMOUNT = 100000;
-
+// Aucun montant ni taux écrit ici (ADR-002) : minimum, maximum et taux viennent du moyen de paiement
+// enregistré en base. Un moyen de paiement incomplet n'est pas utilisable ; rien n'est deviné.
 const formatFG = (n) => new Intl.NumberFormat('fr-FR').format(n || 0);
 const isFG = (currency) => currency === 'FG' || currency === 'GNF';
+const positive = (n) => typeof n === 'number' && Number.isFinite(n) && n > 0;
 
 const AddFundsPage = () => {
   const { t } = useTranslation();
@@ -18,7 +19,7 @@ const AddFundsPage = () => {
   const accountRef = user?.id ? String(user.id).slice(-8) : '—';
   const [searchParams] = useSearchParams();
   const missingFromOrder = Number(searchParams.get('missing')) || 0;
-  const [amount, setAmount] = useState(missingFromOrder || MIN_AMOUNT);
+  const [amount, setAmount] = useState(missingFromOrder || '');
   const [selectedMethod, setSelectedMethod] = useState('admin');
   const [submitted, setSubmitted] = useState(false);
   const [paying, setPaying] = useState(false);
@@ -46,7 +47,13 @@ const AddFundsPage = () => {
 
   const selectedProvider = providers.find(p => p._id === selectedMethod);
 
-  const minAmount = selectedProvider?.limits?.minAmount || MIN_AMOUNT;
+  const limits = selectedProvider?.limits;
+  // Même règle que le serveur (utils/paymentHelpers.rateOf) : taux > 1, sinon taux absent.
+  const rateOfLimits = (l) => (!l || isFG(l.currency) ? 1 : (positive(l.exchangeRateToProviderCurrency) && l.exchangeRateToProviderCurrency > 1 ? l.exchangeRateToProviderCurrency : null));
+  const providerRate = selectedProvider ? rateOfLimits(limits) : 1;
+  // Demande à l'admin (WhatsApp) : pas de minimum en base, l'admin traite la demande lui-même.
+  const minAmount = selectedProvider && positive(limits?.minAmount) ? limits.minAmount : null;
+  const providerReady = !selectedProvider || (providerRate !== null && minAmount !== null && positive(limits?.maxAmount));
   // Décimales autorisées, aucun pas imposé (plus de restriction aux multiples arrondis).
   const amountStep = 'any';
   const providerCurrency = selectedProvider?.limits?.currency;
@@ -61,12 +68,14 @@ const AddFundsPage = () => {
     const nextCurrency = selectedProvider?.limits?.currency || 'FG';
 
     if (prev !== undefined && prevCurrency !== nextCurrency) {
-      // Le taux est toujours côté devise étrangère
+      // Le taux est toujours côté devise étrangère ; sans taux en base, le montant est effacé (jamais converti à 1).
       const rate = isFG(prevCurrency)
-        ? (selectedProvider?.limits?.exchangeRateToProviderCurrency || 1)  // FG→USD : taux du nouveau
-        : (prev.rate || 1);                                                   // USD→FG : taux de l'ancien
+        ? rateOfLimits(selectedProvider?.limits)  // FG→USD : taux du nouveau
+        : prev.rate;                              // USD→FG : taux de l'ancien
 
       setAmount(cur => {
+        if (isFG(nextCurrency) && isFG(prevCurrency)) return cur;                       // FG ↔ GNF : même monnaie
+        if (cur === '' || !positive(rate) || !isFG(nextCurrency) === !isFG(prevCurrency)) return ''; // USD ↔ USDT ou taux absent
         if (isFG(prevCurrency)) {
           // FG → devise étrangère : diviser  ex: 100000 / 10000 = 10
           return Math.round((cur / rate) * 100) / 100;
@@ -79,7 +88,7 @@ const AddFundsPage = () => {
 
     prevStateRef.current = {
       currency: nextCurrency,
-      rate: selectedProvider?.limits?.exchangeRateToProviderCurrency || 1,
+      rate: rateOfLimits(selectedProvider?.limits),
     };
   }, [selectedMethod]); // eslint-disable-line
 
@@ -99,13 +108,14 @@ const AddFundsPage = () => {
   ];
 
   const feePreview = useMemo(() => {
-    if (!effectiveFees?.enabled || !effectiveFees.displayToClient) return null;
+    const value = Number(amount);
+    if (!effectiveFees?.enabled || !effectiveFees.displayToClient || !positive(value)) return null;
     const fees = effectiveFees;
     let f = 0;
-    if (fees.type === 'percentage' || fees.type === 'both') f += amount * (fees.percentage / 100);
+    if (fees.type === 'percentage' || fees.type === 'both') f += value * (fees.percentage / 100);
     if (fees.type === 'fixed' || fees.type === 'both') f += fees.fixedAmount;
     f = amountCurrency === 'FG' ? Math.round(f) : Math.round(f * 100) / 100;
-    const total = fees.appliedTo === 'client' ? amount + f : amount;
+    const total = fees.appliedTo === 'client' ? value + f : value;
     return { fees: f, total };
   }, [effectiveFees, amount, amountCurrency]);
 
@@ -119,7 +129,10 @@ const AddFundsPage = () => {
     if (!Number.isFinite(parsed) || parsed <= 0) {
       setPayError(t('addFunds.errorInvalidAmount')); return;
     }
-    if (parsed < minAmount) {
+    if (!providerReady) {
+      setPayError(t('addFunds.errorProviderNotReady')); return;
+    }
+    if (minAmount !== null && parsed < minAmount) {
       setPayError(t('addFunds.errorMinAmount', { min: amountCurrency === 'FG' ? formatFG(minAmount) : minAmount, currency: amountCurrency })); return;
     }
     const maxAmount = selectedProvider?.limits?.maxAmount;
@@ -253,7 +266,7 @@ const AddFundsPage = () => {
                 <div className="flex items-center gap-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl px-4 py-2.5">
                   <input
                     type="number"
-                    min={minAmount}
+                    min={minAmount ?? undefined}
                     step={amountStep}
                     aria-label={t('addFunds.customAmount')}
                     value={amount}
@@ -263,12 +276,13 @@ const AddFundsPage = () => {
                   />
                   <span className="font-bold text-gray-700 dark:text-white text-sm">{amountCurrency}</span>
                 </div>
+                {!providerReady && <p role="alert" className="mt-1.5 text-xs text-red-600 dark:text-red-400">{t('addFunds.errorProviderNotReady')}</p>}
                 <p className="mt-1.5 text-xs text-gray-400 dark:text-gray-500">
-                  {t('addFunds.minAmount')} : {amountCurrency === 'FG' ? formatFG(minAmount) : minAmount} {amountCurrency}
-                  {amountCurrency !== 'FG' && (
+                  {minAmount !== null && <>{t('addFunds.minAmount')} : {amountCurrency === 'FG' ? formatFG(minAmount) : minAmount} {amountCurrency}</>}
+                  {amountCurrency !== 'FG' && providerRate !== null && (
                     <span className="ml-2 text-blue-500">
-                      ≈ {formatFG(Math.round(amount * (selectedProvider.limits.exchangeRateToProviderCurrency || 1)))} FG
-                      &nbsp;(1 {selectedProvider.limits.currency} = {formatFG(selectedProvider.limits.exchangeRateToProviderCurrency || 1)} FG)
+                      ≈ {formatFG(Math.round((Number(amount) || 0) * providerRate))} FG
+                      &nbsp;(1 {selectedProvider.limits.currency} = {formatFG(providerRate)} FG)
                     </span>
                   )}
                 </p>
@@ -361,7 +375,7 @@ const AddFundsPage = () => {
               {/* Bouton */}
               <button
                 type="submit"
-                disabled={paying}
+                disabled={paying || !providerReady}
                 className="w-full py-3 px-6 bg-gradient-to-r from-blue-500 to-purple-600 text-white rounded-xl hover:shadow-lg font-bold transition-all flex items-center justify-center gap-2 text-sm disabled:opacity-60"
               >
                 {paying ? <Loader2 className="w-5 h-5 animate-spin" /> : <Banknote className="w-5 h-5" />}

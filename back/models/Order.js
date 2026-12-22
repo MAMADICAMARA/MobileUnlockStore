@@ -1,6 +1,30 @@
 // back/models/Order.js
 const mongoose = require('mongoose');
 
+// Instantané financier figé à la création (services/orders.js). Jamais modifié ensuite : les changements
+// de prix, de taux ou de charges ne réécrivent pas l'historique. null = commande sans ces données.
+const frozen = (type) => ({ type, default: null, immutable: true });
+const FinancialSchema = new mongoose.Schema({
+  sourcePrice:        frozen(Number),
+  sourceCurrency:     frozen(String),
+  rateGnf:            frozen(Number),   // taux de la devise source ; null si GNF
+  rates:              { type: { USD: Number, USDT: Number }, default: null, immutable: true }, // pour convertir le coût réel
+  convertedGnf:       frozen(Number),
+  markupBps:          frozen(Number),
+  markupGnf:          frozen(Number),
+  markedCostGnf:      frozen(Number),   // unitaire
+  benefitMode:        frozen(String),
+  benefitValue:       frozen(Number),
+  sellingPriceGnf:    frozen(Number),   // unitaire, payé par le client
+  quantity:           frozen(Number),
+  markedCostTotalGnf: frozen(Number),
+  amountGnf:          frozen(Number),   // total débité
+  estimatedProfitGnf: frozen(Number),   // total
+  clientFeesGnf:      frozen(Number),   // frais payés à part par le client ; null tant que la règle n'est pas validée
+  settingsVersion:    frozen(Number),   // version des paramètres financiers appliquée (ADR-002)
+  recordedAt:         frozen(Date),
+}, { _id: false });
+
 const OrderSchema = new mongoose.Schema({
   userId: {
     type: mongoose.Schema.Types.ObjectId,
@@ -128,6 +152,19 @@ const OrderSchema = new mongoose.Schema({
   adminNotes: {
     type: String,
     default: '',
+  },
+
+  financial: { type: FinancialSchema, default: null, immutable: true },
+  // Coût réellement facturé par le fournisseur, converti au taux du jour de la commande (services/finance/actualCost.js).
+  financialActual: {
+    type: new mongoose.Schema({
+      amount:     { type: Number, default: null },  // montant du fournisseur
+      currency:   { type: String, default: null },
+      costGnf:    { type: Number, default: null },  // null si la devise ne se convertit pas
+      alert:      { type: String, enum: [null, 'over_marked_cost', 'loss', 'unknown_currency'], default: null },
+      recordedAt: { type: Date, default: null },
+    }, { _id: false }),
+    default: null,
   },
 
   // Remboursement (services/refunds.js) : refundKind dit pourquoi, refundPending = décidé mais pas encore versé.

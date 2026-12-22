@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import useAuth from '../../hooks/useAuth';
 import ErrorBoundary from '../ErrorBoundary';
 import NotificationBell from '../NotificationBell';
+import FinanceAlert from '../admin/FinanceAlert';
 import {
   Menu,
   X,
@@ -36,6 +37,8 @@ import {
   MessageSquare,
   CirclePlay,
   BarChart3,
+  Calculator,
+  SlidersHorizontal,
   ShieldCheck,
 } from 'lucide-react';
 
@@ -93,6 +96,8 @@ const AdminLayout = () => {
     { to: "/", icon: Home, label: "Accueil", color: "from-blue-400 to-cyan-400" },
     { to: "/admin/dashboard", icon: LayoutDashboard, label: "Tableau de bord", color: "from-purple-400 to-pink-400" },
     { to: "/admin/analytics", icon: BarChart3, label: "Statistiques", color: "from-cyan-400 to-violet-400" },
+    { to: "/admin/recapitulatif", icon: Calculator, label: "Récapitulatif", color: "from-emerald-400 to-cyan-400" },
+    { to: "/admin/parametres-financiers", icon: SlidersHorizontal, label: "Paramètres financiers", color: "from-amber-400 to-emerald-400" },
     { to: "/admin/recharge", icon: RefreshCw, label: "Recharger un client", color: "from-green-400 to-emerald-400" },
     { to: "/admin/services", icon: Server, label: "Services", color: "from-yellow-400 to-orange-400" },
     { to: "/admin/services/IMEI", icon: Smartphone, label: "Catégorie IMEI", color: "from-blue-400 to-cyan-400" },
@@ -334,6 +339,7 @@ const AdminLayout = () => {
             {/* Contenu avec fond glassmorphism */}
             <div className="relative mx-auto w-full max-w-6xl min-w-0">
               <div className="relative z-10 bg-white/5 backdrop-blur-sm rounded-2xl border border-white/10 p-4 sm:p-6 shadow-xl overflow-x-hidden">
+                {user?.role === 'admin' && <FinanceAlert />}
                 <ErrorBoundary resetKey={location.pathname}><Outlet /></ErrorBoundary>
               </div>
             </div>

@@ -14,6 +14,7 @@ const {
   ENGINE_STATE, LOCAL_STATUS, LOCAL_ACTIVE_STATUSES, TERMINAL_ENGINE_STATES, PLACEABLE_STATES, POLLABLE_STATES, localStatusForEngineState,
 } = require('../providers/core/states');
 const { redact } = require('../providers/core/redact');
+const { recordActualCost } = require('../finance/actualCost');
 
 const SENT_STATES = [...POLLABLE_STATES, ENGINE_STATE.UNKNOWN];
 const UNSENT_STATES = [...PLACEABLE_STATES, ENGINE_STATE.PLACING];
@@ -59,6 +60,7 @@ async function deliverOrder(orderId, { status, replay, amount, currency, provide
     details: raw ? redact(raw) : null,
     dedupeKey: `delivery-${orderId}`,
   });
+  if (amount != null) await recordActualCost(orderId); // montant final du fournisseur
   return { delivered: true, alreadyDelivered: false };
 }
 

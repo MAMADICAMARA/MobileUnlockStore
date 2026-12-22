@@ -22,6 +22,7 @@ const { markNotPlaced, transitionEngineState, recordEvent } = require('./settlem
 const { HOLD, holdFor, pauseProvider, remindWaiting, coolDown } = require('./health');
 const { TRACKED_FIELDS, short, contextOf, openAdapter, findAtProvider, applyStatus, markUnavailable, readFailed } = require('./tracking');
 const { alertOnce, day } = require('./alerts');
+const { recordActualCost } = require('../finance/actualCost');
 
 const MINUTE = 60_000;
 const DEFAULT_INTERVAL_MS = 10_000;
@@ -354,6 +355,7 @@ async function placementAccepted(order, workflow, result, now) {
     providerId: order.providerId, orderId: order._id, type: 'placement', outcome: ENGINE_STATE.SUBMITTED,
     stateBefore: ENGINE_STATE.PLACING, stateAfter: ENGINE_STATE.SUBMITTED, message: `Placé : uuid=${result.providerOrderUuid}`, details: result.raw,
   });
+  if (saved && result.amount != null) await recordActualCost(order._id); // coût réel connu dès l'acceptation
   if (!saved) {
     await alertOnce({
       providerId: order.providerId, orderId: order._id, key: `late-${order.providerReferenceId}`,

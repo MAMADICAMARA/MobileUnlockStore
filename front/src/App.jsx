@@ -65,6 +65,8 @@ import ForumGate from './components/ForumGate';
 import SectionGate from './components/SectionGate';
 import AdminActivityPage from './pages/admin/AdminActivityPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
+import AdminRecapPage from './pages/admin/AdminRecapPage';
+import AdminFinanceSettingsPage from './pages/admin/AdminFinanceSettingsPage';
 import AdminProfilePage from './pages/admin/AdminProfilePage';
 import AdminSystemLogsPage from './pages/admin/AdminSystemLogsPage';
 import PaymentProviderConfig from './pages/admin/PaymentProviderConfig';
@@ -249,6 +251,8 @@ function App() {
           <Route path="forum" element={<AdminForumPage />} />
           <Route path="notifications" element={<NotificationsPage isAdmin />} />
           <Route path="analytics" element={<AdminAnalyticsPage />} />
+          <Route path="recapitulatif" element={<AdminRecapPage />} />
+          <Route path="parametres-financiers" element={<AdminFinanceSettingsPage />} />
           <Route path="profile" element={<AdminProfilePage />} />
         </Route>
 

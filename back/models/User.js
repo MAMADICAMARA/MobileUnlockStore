@@ -78,6 +78,12 @@ const UserSchema = new mongoose.Schema({
     default: null,
     select: false,
   },
+  // Pas de temps du dernier code TOTP accepté pour une action sensible : un code ne sert qu'une fois (utils/totp.js).
+  lastTotpStep: {
+    type: Number,
+    default: null,
+    select: false,
+  },
 
   phone: {
     type: String,

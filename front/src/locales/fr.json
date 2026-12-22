@@ -300,6 +300,7 @@
     "missingBanner": "Il vous manque <strong>{{amount}} FG</strong> pour finaliser votre commande.",
     "termsNotice": "En continuant, vous acceptez nos conditions d'utilisation.",
     "errorInvalidAmount": "Montant invalide.",
+    "errorProviderNotReady": "Ce moyen de paiement n'est pas encore configuré (montant minimum, maximum ou taux de conversion manquant). Choisissez-en un autre ou contactez l'administrateur.",
     "errorMinAmount": "Montant minimum : {{min}} {{currency}}.",
     "errorMaxAmount": "Montant maximum : {{max}} {{currency}}.",
     "errorMaxDecimals": "Le montant ne peut pas avoir plus de 2 décimales.",
