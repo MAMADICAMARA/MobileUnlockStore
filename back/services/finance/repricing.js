@@ -4,10 +4,14 @@
 //
 // Règle stricte : le prix de vente suit le coût fournisseur dans les deux sens.
 // Quand le calcul n'est pas sûr, le produit est DÉPUBLIÉ (jamais vendu à un prix douteux) :
-//  - devise inconnue, prix source invalide, taux manquant ;
+//  - devise inconnue, prix source invalide ;
 //  - ancien produit (sans bénéfice défini) dont le prix actuel est sous le coût majoré ;
 //  - à la synchronisation, coût qui varie au-delà du seuil des paramètres financiers (erreur probable du fournisseur) ;
 //  - paramètres financiers absents.
+// Exception : un taux pas encore saisi n'est pas un défaut du produit mais une configuration incomplète (à la
+// mise en service, un taux ne peut être saisi qu'après les paramètres). Le produit est laissé tel quel et reste
+// invendable : le contrôle à l'achat refuse tout prix incalculable. La saisie du taux le recalcule ; un ancien
+// produit garde alors son prix s'il couvre le coût majoré.
 // Toutes les règles viennent d'UNE version des paramètres financiers, passée par l'appelant (ADR-002).
 //
 // Écritures concurrentes (synchronisation, admin, recalculs simultanés) : chaque écriture est conditionnelle
@@ -28,7 +32,7 @@ const { unchangedSince } = require('../../utils/cas');
 const BLOCK_MESSAGES = Object.freeze({
   UNKNOWN_CURRENCY: 'devise du fournisseur inconnue',
   INVALID_SOURCE_PRICE: 'prix fournisseur absent ou invalide',
-  NO_RATE: 'taux de conversion non saisi',
+  NO_RATE: 'taux de conversion non saisi', // anciens blocages seulement : un taux manquant ne dépublie plus
   NO_SETTINGS: 'paramètres financiers absents',
   OUT_OF_RANGE: 'montant hors limites',
   INVALID_BENEFIT: 'bénéfice hors des plafonds en vigueur',
@@ -96,6 +100,7 @@ function planReprice(item, { rates, settings, origin, by = null, now = new Date(
     cost = computeCost(input, rules);
   } catch (err) {
     if (origin === 'admin' || !err.code) throw err;
+    if (err.code === 'NO_RATE') return { outcome: null, reason: 'NO_RATE', set: null }; // en attente du taux (voir l'en-tête)
     return block(err.code);
   }
 

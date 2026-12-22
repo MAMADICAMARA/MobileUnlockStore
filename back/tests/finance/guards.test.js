@@ -284,6 +284,54 @@ describe('verrou de synchronisation', () => {
   });
 });
 
+describe('mise en service : un taux manquant ne dépublie jamais', () => {
+  test('chaque devise attend son taux, synchronisation comprise ; l’ancien prix est gardé à la saisie du taux', async () => {
+    const admin = await account('admin', withTwoFactor);
+    const from = await provider({ slug: `cat-setup-${Date.now()}` });
+    const usd = await product(from, { price: 10, currency: 'USD', sellingPrice: 120_000, pricing: null });
+    const usdt = await product(from, { price: 15.5, currency: 'USDT', sellingPrice: 180_000, pricing: null });
+    await Promise.all(['financesettings', 'exchangerates'].map((name) => mongoose.connection.collection(name).deleteMany({})));
+    const Item = M('ProviderCatalogItem');
+    const untouched = async (id) => {
+      const doc = await Item.findById(id).lean();
+      expect(doc.isPublished).toBe(true);
+      expect(doc.pricing ?? null).toBeNull();
+      return doc;
+    };
+
+    // Premiers paramètres, aucun taux : rien n'est tarifé ni dépublié (les ventes restent refusées à l'achat).
+    const first = await saveSettings(admin, { values: TEST_SETTINGS, expectedVersion: null });
+    expect([first.status, first.body.data.repricing]).toEqual([201, expect.objectContaining({ repriced: 0, blocked: 0 })]);
+    await untouched(usd._id);
+    await untouched(usdt._id);
+
+    // L'admin ne peut pas tarifer sans taux : refus explicite, rien n'est écrit.
+    const early = await patch(admin, usdt, { benefitMode: 'fixed', benefitValue: 1_000 });
+    expect([early.status, early.body.code]).toEqual([400, 'NO_RATE']);
+    await untouched(usdt._id);
+
+    // Synchronisation pendant la mise en service : nouveau prix fournisseur enregistré, produit ni tarifé ni dépublié.
+    fakeCatalog.items = [usd, usdt].map((p) => ({
+      externalId: p.externalId, name: p.name, price: p === usdt ? 16 : p.price, currency: p.currency, available: true,
+      quantity: { enabled: false, min: null, max: null }, fields: [{ name: 'username', label: 'Username', required: true }],
+    }));
+    expect((await runLockedSync(from._id)).aborted).toBeUndefined();
+    expect((await untouched(usdt._id)).price).toBe(16);
+
+    // Taux USD : le produit USD garde son prix (10 × 10 000 + 5 % = 105 000 ≤ 120 000) ; l'USDT attend toujours.
+    expect((await postRate(admin, { currency: 'USD', rateGnf: 10_000 })).status).toBe(201);
+    expect(await Item.findById(usd._id).lean()).toMatchObject({ isPublished: true, sellingPrice: 120_000, pricing: { benefitMode: 'fixed', benefitValue: 15_000 } });
+    await untouched(usdt._id);
+
+    // Taux USDT : calcul sur le prix synchronisé (16 × 10 000 + 5 % = 168 000 ≤ 180 000), ancien prix gardé.
+    expect((await postRate(admin, { currency: 'USDT', rateGnf: 10_000 })).status).toBe(201);
+    expect(await Item.findById(usdt._id).lean()).toMatchObject({
+      isPublished: true, sellingPrice: 180_000, pricing: { benefitMode: 'fixed', benefitValue: 12_000, markedCostGnf: 168_000 },
+    });
+    expect((await admin.notices()).filter((n) => /dépublié/.test(n.title))).toHaveLength(0);
+  });
+});
+
 describe('coût réel', () => {
   test('appels simultanés : une seule alerte ; gravité en baisse : aucune nouvelle alerte', async () => {
     const { admin, item } = await pricedProduct();

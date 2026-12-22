@@ -64,18 +64,28 @@ describe('installation neuve : aucune valeur par défaut, tout est refusé propr
     const first = await save(admin, { values: TEST_SETTINGS, expectedVersion: null });
     expect(first.status).toBe(201);
     expect(first.body.data.settings).toMatchObject({ version: 1, previousVersion: null });
-    // Sans taux USDT, le produit est dépublié au recalcul automatique (aucun taux deviné).
-    expect(first.body.data.repricing).toMatchObject({ blocked: 1 });
-    expect(await M('ProviderCatalogItem').findById(item._id).lean()).toMatchObject({ isPublished: false, pricing: { blockedReason: 'NO_RATE' } });
+    // Sans taux USDT (aucun taux deviné) : configuration incomplète, le produit n'est ni modifié ni dépublié,
+    // mais il ne se vend pas.
+    expect(first.body.data.repricing).toMatchObject({ repriced: 0, blocked: 0 });
+    const waiting = await M('ProviderCatalogItem').findById(item._id).lean();
+    expect(waiting).toMatchObject({ isPublished: true, sellingPrice: 180_000 });
+    expect(waiting.pricing ?? null).toBeNull();
+    const early = await buy(client, item);
+    expect([early.status, early.body.code]).toEqual([400, 'PRICE_UPDATING']);
 
     const rate = await api('POST', '/api/admin/finance/rates', { as: admin, body: { currency: 'USDT', rateGnf: 10_000, code: CODE } });
     expect(rate.status).toBe(201);
     expect(rate.body.data.previous).toBeNull(); // premier taux : pas de contrôle de variation
+    // Taux saisi : l'ancien prix couvre le coût majoré (15,5 × 10 000 + 5 % = 162 750), il est gardé.
+    expect(await M('ProviderCatalogItem').findById(item._id).lean()).toMatchObject({
+      isPublished: true, sellingPrice: 180_000,
+      pricing: { benefitMode: 'fixed', benefitValue: 17_250, markedCostGnf: 162_750, settingsVersion: 1, blockedReason: null },
+    });
 
     const status = await api('GET', '/api/admin/finance/status', { as: admin });
     expect(status.body.data.steps.filter((s) => !s.done).map((s) => s.key)).toEqual(['rateUSD']);
-    expect((await buy(client, item)).status).toBe(400); // dépublié tant que l'admin ne le vérifie et ne le republie pas
-    expect(await client.balance()).toBe(1_000_000);
+    expect((await buy(client, item)).status).toBe(201);
+    expect(await client.balance()).toBe(820_000);
   });
 });
 
