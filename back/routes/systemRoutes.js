@@ -8,6 +8,7 @@ const User = require('../models/User');
 const { logSystem } = require('../middleware/errors');
 const { readSession, isRevoked } = require('../utils/session');
 const { BadRequest, text } = require('../utils/input');
+const { currentRates } = require('../services/finance/rates');
 
 const router = express.Router();
 
@@ -35,6 +36,15 @@ router.get('/status', async (req, res) => {
     console.error('Lecture des réglages impossible :', err.message);
     res.json({ success: true, maintenanceMode: false, maintenanceMessage: '', isMaintenanceAllowed: false, forumEnabled: false, tutorialsEnabled: false });
   }
+});
+
+// Taux d'affichage des prix en dollars pour les visiteurs hors Guinée (ADR-002) : le taux USD saisi par
+// l'admin, rien d'autre. Aucun taux saisi → null, et l'interface affiche les montants réels en FG.
+// Public et en lecture seule : le taux se déduit déjà de n'importe quel prix affiché en dollars.
+router.get('/display-rate', async (req, res) => {
+  const { USD } = await currentRates();
+  res.set('Cache-Control', 'public, max-age=300');
+  res.json({ success: true, data: USD ? { currency: 'USD', rateGnf: USD.rateGnf, effectiveFrom: USD.effectiveFrom } : null });
 });
 
 const readSwitch = (value) => {

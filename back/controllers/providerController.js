@@ -25,6 +25,13 @@ const Service = require('../models/Service');
 const { encrypt } = require('../utils/encryption');
 const { describeError } = require('../middleware/errors');
 const { publishedProducts } = require('../services/catalogView');
+const { readBenefit, coversCost, FLOOR_MESSAGE } = require('../services/finance/pricing');
+const { currentRates } = require('../services/finance/rates');
+const { currentSettings, notConfigured } = require('../services/finance/settings');
+const { planReprice, recordChanges, changeOf, repriceOne, financialContext, stateOf } = require('../services/finance/repricing');
+const { runLockedSync } = require('../services/providerEngine/catalogScheduler');
+const { logAdmin } = require('../utils/activityLogger');
+const { unchangedSince } = require('../utils/cas');
 const { releaseHeldOrders } = require('../services/providerEngine/health');
 const logger = require('../utils/logger');
 const providerEngine = require('../services/providerEngine');
@@ -633,12 +640,21 @@ exports.testProviderConnection = async (req, res) => {
  */
 exports.syncProviderCatalog = async (req, res) => {
   try {
-    const result = await providerEngine.syncCatalog(req.params.id);
+    if (!isObjectId(req.params.id)) return fail(res, 400, 'INVALID_INPUT', 'ID fournisseur invalide');
+    const confirmMassChange = req.body && req.body.confirmMassChange === true;
+    const result = await runLockedSync(req.params.id, { confirmMassChange });
+    if (confirmMassChange) await logAdmin(req, 'CATALOG_MASS_PRICE_CHANGE_CONFIRMED', { providerId: req.params.id, ...result });
+    if (result && result.aborted) {
+      return fail(res, 409, 'MASS_PRICE_CHANGE',
+        `Synchronisation annulée par sécurité : ${result.reason} Les ventes de ce fournisseur sont suspendues. Vérifiez les prix chez le fournisseur, puis confirmez le changement.`,
+        { data: { changedCount: result.changedCount, publishedCount: result.publishedCount } });
+    }
     const r = result || {};
     const message = `Catalogue synchronisé : ${r.total ?? 0} produit(s) — ${r.added ?? 0} ajouté(s), `
       + `${r.updated ?? 0} mis à jour, ${r.removed ?? 0} retiré(s).`;
     return res.json({ success: true, data: result ?? null, message });
   } catch (err) {
+    if (err.name === 'SyncBusy' || err.name === 'SettingsRefused') return fail(res, err.httpStatus || 409, err.code, err.message);
     return sendError(res, err, 'Erreur lors de la synchronisation du catalogue');
   }
 };
@@ -710,21 +726,61 @@ exports.updateCatalogItem = async (req, res) => {
     const item = await ProviderCatalogItem.findOne({ _id: req.params.itemId, providerId: req.params.id });
     if (!item) return fail(res, 404, 'NOT_FOUND', 'Produit introuvable dans ce catalogue');
 
-    const { sellingPrice, isPublished, publishedCategory, publishedGroup, imageUrl, minQuantity, maxQuantity, guides, licenseDuration } = req.body;
+    const { sellingPrice, benefitMode, benefitValue, isPublished, publishedCategory, publishedGroup, imageUrl, minQuantity, maxQuantity, guides, licenseDuration } = req.body;
     const updates = {};
 
+    // Le prix de vente est calculé par le serveur (coût fournisseur + majoration + bénéfice) : il ne se saisit plus.
     if (sellingPrice !== undefined) {
-      const p = sellingPrice === null || typeof sellingPrice === 'object' ? NaN : Number(sellingPrice);
-      if (!Number.isFinite(p) || p < 0) return fail(res, 400, 'INVALID_INPUT', 'Prix de vente invalide (nombre positif ou nul requis)');
-      updates.sellingPrice = p;
+      return fail(res, 400, 'SELLING_PRICE_COMPUTED', 'Le prix de vente est calculé par le serveur : envoyez le bénéfice (benefitMode, benefitValue).');
+    }
+    if (isPublished !== undefined && typeof isPublished !== 'boolean') return fail(res, 400, 'INVALID_INPUT', 'isPublished doit être un booléen');
+
+    // Toute opération de prix exige les paramètres financiers (ADR-002) ; les autres modifications non.
+    const willBePublished = isPublished !== undefined ? isPublished : item.isPublished;
+    const touchesPrice = benefitMode !== undefined || benefitValue !== undefined
+      || (willBePublished && (!item.isPublished || (item.pricing && item.pricing.blockedReason)));
+    const settings = touchesPrice ? await currentSettings() : null;
+    if (touchesPrice && !settings) {
+      const refusal = notConfigured();
+      return fail(res, refusal.httpStatus, refusal.code, refusal.message);
+    }
+
+    let benefit = null;
+    if (benefitMode !== undefined || benefitValue !== undefined) {
+      try {
+        benefit = readBenefit(benefitMode, benefitValue, settings.values);
+      } catch (err) {
+        return fail(res, 400, err.code || 'INVALID_INPUT', err.message);
+      }
+    }
+
+    if (isPublished === true && item.removedAt) return fail(res, 400, 'INVALID_INPUT', 'Ce produit a été retiré du catalogue fournisseur et ne peut pas être publié');
+    if (isPublished === true && !item.available) return fail(res, 400, 'INVALID_INPUT', 'Ce produit est actuellement indisponible chez le fournisseur');
+
+    // Recalcul obligatoire : nouveau bénéfice, publication, ou republication d'un produit bloqué par sécurité.
+    const config = benefit || (item.pricing && item.pricing.benefitMode ? { benefitMode: item.pricing.benefitMode, benefitValue: item.pricing.benefitValue } : null);
+    const mustPrice = benefit || (willBePublished && (!item.isPublished || (item.pricing && item.pricing.blockedReason)));
+    let plan = null;
+    let usedState = null;
+    if (mustPrice) {
+      if (!config) return fail(res, 400, 'BENEFIT_REQUIRED', 'Définissez un bénéfice avant de publier ce produit');
+      const provider = await Provider.findById(item.providerId).select('capabilities.currency').lean();
+      const rates = await currentRates(); // lu APRÈS le produit (voir services/finance/repricing.js)
+      usedState = stateOf({ settings, rates });
+      try {
+        plan = planReprice(item.toObject(), {
+          rates, settings, origin: 'admin', by: req.user._id, benefit: config,
+          fallbackCurrency: (provider && provider.capabilities && provider.capabilities.currency) || null,
+        });
+      } catch (err) {
+        if (err.name === 'PricingError') return fail(res, 400, err.code, err.message);
+        throw err;
+      }
+      if (!coversCost(plan.set.sellingPrice, plan.pricing.markedCostGnf)) return fail(res, 400, 'BELOW_COST', FLOOR_MESSAGE); // défense en profondeur
+      Object.assign(updates, plan.set);
     }
 
     if (isPublished !== undefined) {
-      if (typeof isPublished !== 'boolean') return fail(res, 400, 'INVALID_INPUT', 'isPublished doit être un booléen');
-      if (isPublished && item.removedAt) return fail(res, 400, 'INVALID_INPUT', 'Ce produit a été retiré du catalogue fournisseur et ne peut pas être publié');
-      if (isPublished && !item.available) return fail(res, 400, 'INVALID_INPUT', 'Ce produit est actuellement indisponible chez le fournisseur');
-      const sp = updates.sellingPrice !== undefined ? updates.sellingPrice : item.sellingPrice;
-      if (isPublished && (sp === null || sp === undefined)) return fail(res, 400, 'INVALID_INPUT', 'Définissez un prix de vente avant de publier ce produit');
       updates.isPublished = isPublished;
       if (isPublished && !item.isPublished) updates.publishedAt = new Date();
       if (!isPublished) updates.publishedAt = null;
@@ -769,7 +825,22 @@ exports.updateCatalogItem = async (req, res) => {
 
     if (Object.keys(updates).length === 0) return fail(res, 400, 'INVALID_INPUT', 'Aucun champ à mettre à jour');
 
-    const updated = await ProviderCatalogItem.findByIdAndUpdate(item._id, { $set: updates }, { returnDocument: 'after' }).lean();
+    // Écriture conditionnelle : si le produit a changé entre-temps (synchronisation, recalcul), le calcul est périmé.
+    const updated = await ProviderCatalogItem.findOneAndUpdate(
+      unchangedSince(item, plan ? ['price', 'currency', 'updatedAt'] : ['price', 'currency']),
+      { $set: updates },
+      { returnDocument: 'after' },
+    ).lean();
+    if (!updated) return fail(res, 409, 'PRICE_CHANGED', 'Le produit vient d\'être modifié (prix du fournisseur ou recalcul). Rouvrez-le pour voir le nouveau calcul.');
+    if (plan) {
+      await recordChanges([changeOf(item.toObject(), plan, { origin: 'admin', by: req.user._id })], 'admin');
+      // Taux ou paramètres changés pendant le calcul : le produit est recalculé aussitôt sur l'état en vigueur
+      // (un produit jusque-là non tarifé échappe au recalcul général déclenché par ce changement).
+      if (usedState !== stateOf(await financialContext())) {
+        const { item: fresh } = await repriceOne(updated._id, { origin: 'reprice', by: req.user._id });
+        return res.json({ success: true, data: fresh || updated });
+      }
+    }
     return res.json({ success: true, data: updated });
   } catch (err) {
     return sendError(res, err, 'Erreur lors de la mise à jour du produit catalogue');

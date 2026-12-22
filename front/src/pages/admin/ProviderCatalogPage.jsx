@@ -1,41 +1,19 @@
 // src/pages/admin/ProviderCatalogPage.jsx
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, Link } from 'react-router-dom';
 import {
   ArrowLeft, RefreshCw, Search, Eye, EyeOff, Package, AlertTriangle,
   CheckCircle2, XCircle, Loader2, Save, X, Info, Tag, Clock, Hash,
   BookOpen, Plus, Trash2, Layers, Key, Upload,
 } from 'lucide-react';
 import adminService from '../../services/adminService';
-import { GN_RATE } from '../../hooks/useCurrency';
-import { formatMoney } from '../../utils/money';
+import PricingPanel from '../../components/admin/PricingPanel';
+import { initialBenefit, BLOCK_LABELS, formatMinutes } from '../../utils/pricing';
+import useFinanceStatus from '../../hooks/useFinanceStatus';
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 const PUBLISHED_CATEGORIES = ['IMEI', 'Server', 'Rental', 'Credit'];
-
-// Coût du fournisseur ramené en FG, la monnaie des prix de vente ; null si on ne sait pas le convertir.
-function costInFG(price, currency) {
-  if (price == null || !Number.isFinite(Number(price))) return null;
-  const code = String(currency || 'GNF').toUpperCase();
-  if (code === 'GNF' || code === 'FG') return Number(price);
-  return code === 'USD' || code === 'USDT' ? Number(price) * GN_RATE : null;
-}
-
-const Margin = ({ cost, currency, sellingPrice }) => {
-  if (cost == null || !(sellingPrice > 0)) return null;
-  const inFG = costInFG(cost, currency);
-  const shown = `Coût : ${formatMoney(cost, currency)}`;
-  if (inFG === null) return <p className="text-xs text-gray-400 mt-1">{shown} · marge non calculée (devise sans taux)</p>;
-  const loss = sellingPrice < inFG;
-  return (
-    <p className={`text-xs mt-1 ${loss ? 'font-semibold text-red-500' : 'text-gray-400'}`}>
-      {loss ? 'Vente à perte : ' : 'Marge : '}
-      {formatMoney(sellingPrice - inFG)}{inFG > 0 && ` (${(((sellingPrice / inFG) - 1) * 100).toFixed(0)} %)`} · {shown}
-      {inFG !== Number(cost) && ` ≈ ${formatMoney(inFG)}`}
-    </p>
-  );
-};
 
 function deriveCategory(serviceType) {
   const t = String(serviceType || '').toLowerCase();
@@ -47,7 +25,11 @@ function deriveCategory(serviceType) {
 
 // ─── Modal détail produit ────────────────────────────────────────────────────
 const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onClose }) => {
-  const [sellingPrice, setSellingPrice]           = useState(item.sellingPrice ?? '');
+  const savedBenefit = initialBenefit(item.pricing);
+  const [benefitMode, setBenefitMode]             = useState(savedBenefit.mode);
+  const [benefitValue, setBenefitValue]           = useState(savedBenefit.value);
+  const [pricingCheck, setPricingCheck]           = useState({ pricing: null, error: null });
+  const [confirmed, setConfirmed]                 = useState(null); // tarif renvoyé par le serveur après enregistrement
   const [isPublished, setIsPublished]             = useState(item.isPublished ?? false);
   const [publishedCategory, setPublishedCategory] = useState(item.publishedCategory || deriveCategory(item.serviceType));
   const [publishedGroup, setPublishedGroup]       = useState(item.publishedGroup || '');
@@ -76,8 +58,14 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
   const setGuideField = (i, field, val) => setGuides(g => g.map((x, idx) => idx === i ? { ...x, [field]: val } : x));
 
   const origHasDur = !!(item.licenseDuration?.years || item.licenseDuration?.months || item.licenseDuration?.days || item.licenseDuration?.hours);
+  const benefitChanged = benefitMode !== savedBenefit.mode || String(benefitValue) !== savedBenefit.value;
+  const hasBenefit = benefitValue !== '' || Boolean(item.pricing?.benefitMode);
+  // Enregistrer reste désactivé tant que le calcul serveur n'a pas validé le bénéfice saisi.
+  // Comme le serveur : le bénéfice est exigé pour PUBLIER ; un ancien produit déjà publié reste modifiable.
+  const publishing = isPublished && !item.isPublished;
+  const pricingInvalid = (benefitChanged && benefitValue !== '' && !pricingCheck.pricing) || (publishing && !hasBenefit);
   const isDirty =
-    String(sellingPrice) !== String(item.sellingPrice ?? '') ||
+    benefitChanged ||
     isPublished !== (item.isPublished ?? false) ||
     publishedCategory !== (item.publishedCategory || deriveCategory(item.serviceType)) ||
     publishedGroup !== (item.publishedGroup || '') ||
@@ -95,12 +83,8 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
 
   const handleSave = async () => {
     setError('');
-    const cost = costInFG(item.price, cur);
-    if (isPublished && cost !== null && Number(sellingPrice) > 0 && Number(sellingPrice) < cost
-      && !window.confirm(`Le prix de vente est inférieur au coût (${formatMoney(cost)}) : chaque commande sera vendue à perte.\n\nEnregistrer quand même ?`)) return;
-    const sp = sellingPrice === '' ? null : Number(sellingPrice);
-    if (sp !== null && (isNaN(sp) || sp < 0)) { setError('Prix invalide'); return; }
-    if (isPublished && (sp === null || sp === 0)) { setError('Définissez un prix de vente avant de publier'); return; }
+    if (publishing && !hasBenefit) { setError('Définissez un bénéfice avant de publier'); return; }
+    if (pricingInvalid) { setError(pricingCheck.error || 'Calcul du prix en attente.'); return; }
     if (isPublished && !publishedCategory) { setError('Sélectionnez une catégorie avant de publier'); return; }
     setSaving(true);
     try {
@@ -114,14 +98,15 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
           ? { years: Number(licDurYears) || 0, months: Number(licDurMonths) || 0, days: Number(licDurDays) || 0, hours: Number(licDurHours) || 0 }
           : { years: 0, months: 0, days: 0, hours: 0 },
       };
-      if (sp !== null) payload.sellingPrice = sp;
+      if (benefitChanged && benefitValue !== '') Object.assign(payload, { benefitMode, benefitValue });
       if (minQuantity !== '') payload.minQuantity = Number(minQuantity);
       if (maxQuantity !== '') payload.maxQuantity = Number(maxQuantity);
       if (minQuantity === '' && item.minQuantity != null) payload.minQuantity = null;
       if (maxQuantity === '' && item.maxQuantity != null) payload.maxQuantity = null;
-      await adminService.updateCatalogItem(providerId, item._id, payload);
+      const { data } = await adminService.updateCatalogItem(providerId, item._id, payload);
+      if (data.data?.pricing?.benefitMode) setConfirmed(data.data.pricing);
       setSaved(true);
-      setTimeout(() => { setSaved(false); onSaved(); }, 1000);
+      setTimeout(() => { setSaved(false); onSaved(); }, 1500);
     } catch (err) {
       setError(err.response?.data?.message || err.message || 'Erreur de sauvegarde');
     } finally {
@@ -353,22 +338,15 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
             )}
           </div>
 
-          {/* ── Prix de vente ── */}
-          <div>
-            <label className="block text-sm font-semibold text-gray-700 dark:text-gray-200 mb-1.5">
-              Prix de vente <span className="font-normal text-gray-400">(FG)</span>
-            </label>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={sellingPrice}
-              onChange={e => { setSellingPrice(e.target.value); setError(''); setSaved(false); }}
-              placeholder="Ex: 15000"
-              className="w-full px-3 py-2.5 rounded-xl border border-gray-200 dark:border-white/15 bg-white dark:bg-slate-700 text-gray-900 dark:text-white placeholder:text-gray-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
-            />
-            <Margin cost={item.price} currency={cur} sellingPrice={Number(sellingPrice)} />
-          </div>
+          {/* ── Tarification : bénéfice saisi, prix de vente calculé par le serveur ── */}
+          <PricingPanel
+            item={{ ...item, pricing: item.pricing && { ...item.pricing, blockedReason: item.pricing.blockedReason && (BLOCK_LABELS[item.pricing.blockedReason] || item.pricing.blockedReason) } }}
+            mode={benefitMode}
+            value={benefitValue}
+            onChange={(mode, value) => { setBenefitMode(mode); setBenefitValue(value); setConfirmed(null); setError(''); setSaved(false); }}
+            onPreview={(pricing, err) => setPricingCheck({ pricing, error: err })}
+            confirmed={confirmed}
+          />
 
           {/* ── Quantité min/max ── */}
           <div>
@@ -540,10 +518,10 @@ const ProductModal = ({ item, providerId, providerCurrency, groups, onSaved, onC
           </button>
           <button
             onClick={handleSave}
-            disabled={saving || (!isDirty && !saved)}
+            disabled={saving || (!isDirty && !saved) || pricingInvalid}
             className={`flex-1 py-2.5 rounded-xl text-sm font-semibold transition flex items-center justify-center gap-2 ${
               saved        ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 border border-green-200 dark:border-green-500/30' :
-              isDirty      ? 'bg-indigo-600 hover:bg-indigo-700 text-white' :
+              isDirty && !pricingInvalid ? 'bg-indigo-600 hover:bg-indigo-700 text-white' :
                              'bg-gray-100 dark:bg-white/5 text-gray-400 cursor-not-allowed'
             } disabled:opacity-60`}
           >
@@ -878,10 +856,10 @@ const GroupModal = ({ providerId, existingGroups, items, onSaved, onClose }) => 
 const ProviderCatalogPage = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const { status: financeStatus, settings: finance } = useFinanceStatus();
 
   const [provider, setProvider]       = useState(null);
   const [items, setItems]             = useState([]);
-  const [pagination, setPagination]   = useState(null);
   const [sync, setSync]               = useState(null);
   const [loading, setLoading]         = useState(true);
   const [syncing, setSyncing]         = useState(false);
@@ -910,7 +888,6 @@ const ProviderCatalogPage = () => {
         adminService.getCatalogGroups(id),
       ]);
       setItems(catRes.data?.data || []);
-      setPagination(catRes.data?.pagination || null);
       setSync(catRes.data?.sync || null);
       setProvider(provRes.data?.data || null);
       setCatalogGroups(grpRes.data?.data || []);
@@ -923,19 +900,34 @@ const ProviderCatalogPage = () => {
 
   useEffect(() => { loadCatalog(); }, [loadCatalog]);
 
-  const handleSync = async () => {
+  const reloadProvider = useCallback(async () => {
+    try { setProvider((await adminService.getProviderById(id)).data?.data || null); } catch { /* bandeau seulement */ }
+  }, [id]);
+
+  const handleSync = async (confirmMassChange = false) => {
+    if (confirmMassChange && !window.confirm('Appliquer les nouveaux prix du fournisseur à tous les produits concernés ? Les prix de vente seront recalculés et les ventes reprendront.')) return;
     setSyncing(true);
     setSyncResult(null);
     try {
-      const res = await adminService.syncProviderCatalog(id);
+      const res = await adminService.syncProviderCatalog(id, { confirmMassChange });
       setSyncResult({ success: true, message: res.data?.message || 'Synchronisation terminée' });
       await loadCatalog();
     } catch (err) {
-      setSyncResult({ success: false, message: err.response?.data?.message || err.message || 'Erreur de synchronisation' });
+      setSyncResult({
+        success: false,
+        massChange: err.code === 'MASS_PRICE_CHANGE' || err.response?.data?.code === 'MASS_PRICE_CHANGE',
+        message: err.response?.data?.message || err.message || 'Erreur de synchronisation',
+      });
     } finally {
       setSyncing(false);
+      reloadProvider();
     }
   };
+
+  const hold = provider?.catalogSync?.pricingHold;
+  const lastSync = provider?.catalogSync?.lastSuccessAt || provider?.catalogSync?.lastSyncAt;
+  // Péremption lue dans les paramètres financiers (même règle que le contrôle à l'achat côté serveur).
+  const stale = Boolean(finance) && (!lastSync || Date.now() - new Date(lastSync).getTime() > finance.staleAfterMinutes * 60_000);
 
   const categories = useMemo(() => {
     const cats = [...new Set(items.map(i => i.category).filter(Boolean))].sort();
@@ -1010,12 +1002,46 @@ const ProviderCatalogPage = () => {
             </span>
           )}
         </button>
-        <button onClick={handleSync} disabled={syncing}
+        <button onClick={() => handleSync(false)} disabled={syncing}
           className="inline-flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition text-sm font-medium disabled:opacity-60">
           {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
           Synchroniser
         </button>
       </div>
+
+      {/* Paramètres financiers absents : aucune vente, aucune synchronisation, aucun prix calculable */}
+      {financeStatus && !financeStatus.salesOpen && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 p-3 rounded-lg text-sm bg-red-50 dark:bg-red-900/20 text-red-800 dark:text-red-300 border border-red-200 dark:border-red-500/30">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-0">Paramètres financiers non configurés : ventes, synchronisation et tarification sont suspendues.</span>
+          <Link to="/admin/parametres-financiers" className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold">Configurer</Link>
+        </div>
+      )}
+
+      {/* Ventes suspendues : changement massif à vérifier, ou prix trop anciens */}
+      {(hold?.active || stale) && (
+        <div role="alert" className="flex flex-wrap items-center gap-2 p-3 rounded-lg text-sm bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30">
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span className="flex-1 min-w-0">
+            {hold?.active
+              ? <>Ventes suspendues depuis le {new Date(hold.since).toLocaleString('fr-FR')} : {hold.reason}</>
+              : lastSync
+                ? <>Ventes suspendues : aucune synchronisation réussie depuis le {new Date(lastSync).toLocaleString('fr-FR')} (plus de {formatMinutes(finance.staleAfterMinutes)}).</>
+                : <>Ventes suspendues : ce catalogue n'a jamais été synchronisé avec succès.</>}
+          </span>
+          {hold?.active && (
+            <button onClick={() => handleSync(true)} disabled={syncing}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-60">
+              Vérifié : appliquer les nouveaux prix
+            </button>
+          )}
+        </div>
+      )}
+      {finance && provider?.catalogSync?.nextAutoSyncAt && (
+        <p className="text-xs text-gray-400">
+          Synchronisation automatique toutes les {formatMinutes(finance.autoSyncIntervalMinutes)} · prochaine : {new Date(provider.catalogSync.nextAutoSyncAt).toLocaleString('fr-FR')}
+        </p>
+      )}
 
       {/* Résultat synchronisation */}
       {syncResult && (
@@ -1025,6 +1051,12 @@ const ProviderCatalogPage = () => {
         }`}>
           {syncResult.success ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <XCircle className="w-4 h-4 shrink-0" />}
           {syncResult.message}
+          {syncResult.massChange && (
+            <button onClick={() => handleSync(true)} disabled={syncing}
+              className="shrink-0 px-3 py-1.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-semibold disabled:opacity-60">
+              Confirmer le changement de prix
+            </button>
+          )}
           <button onClick={() => setSyncResult(null)} className="ml-auto text-gray-400 hover:text-gray-600 dark:hover:text-gray-200">×</button>
         </div>
       )}
@@ -1167,6 +1199,12 @@ const ProviderCatalogPage = () => {
                   )}
                   {item.isPublished && (
                     <span className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">Publié</span>
+                  )}
+                  {item.pricing?.blockedReason && (
+                    <span title={BLOCK_LABELS[item.pricing.blockedReason] || item.pricing.blockedReason}
+                      className="flex items-center gap-1 text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/30 px-2 py-0.5 rounded-full">
+                      <AlertTriangle className="w-3 h-3" />Prix bloqué
+                    </span>
                   )}
                   {item.sellingPrice > 0 && (
                     <span className="text-xs text-gray-500 dark:text-gray-400">

@@ -40,6 +40,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
   const [step, setStep]                     = useState(1);
   const [modalVisible, setModalVisible]     = useState(false);
   const [openGuides, setOpenGuides]         = useState({});
+  const [priceUpdate, setPriceUpdate]       = useState(null); // nouveau prix annoncé par le serveur, à confirmer
 
   const scrollRef      = useRef(null);
   const scrollTimerRef = useRef(null);
@@ -73,12 +74,16 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
 
   useEffect(() => { setTimeout(checkScroll, 80); }, [step, openGuides, checkScroll]);
 
+  // Fermeture : un prix corrigé par le serveur ne survit pas à la fenêtre qui l'a reçu.
+  useEffect(() => { if (!isOpen) setPriceUpdate(null); }, [isOpen]);
+
   useEffect(() => {
     if (!service) { setServiceDetails(null); return undefined; }
 
     setError('');
     setSuccess('');
     setStep(1);
+    setPriceUpdate(null); // un prix corrigé par le serveur ne vaut que pour le produit qui l'a reçu
 
     const show = (product) => {
       const form = orderForm(product);
@@ -125,7 +130,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
   const Icon  = theme.icon;
 
   const form       = orderForm(serviceDetails);
-  const unitPrice  = serviceDetails?.price ?? service.price ?? 0;
+  const unitPrice  = priceUpdate ?? serviceDetails?.price ?? service.price ?? 0;
   const billedQty  = form.quantity ? (Number.isInteger(quantity) ? Math.max(quantity, 1) : 1) : 1;
   const totalPrice = unitPrice * billedQty;
 
@@ -156,6 +161,7 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
         ...(service.source === 'catalog' ? { catalogItemId: service._id } : { serviceId: service._id }),
         userSubmittedData: formFields,
         quantity: form.quantity ? quantity : 1,
+        expectedUnitPrice: unitPrice, // prix vu par le client : s'il a changé, rien n'est débité
       };
       const { data: respBody } = await orderService.placeOrder({ ...request, idempotencyKey: requestKey.keyFor(request) });
       requestKey.settle();
@@ -175,6 +181,11 @@ const ServiceModal = ({ isOpen, onClose, service, userBalance }) => {
       setTimeout(onClose, 600);
     } catch (err) {
       requestKey.settle(err);
+      if (err.code === 'PRICE_CHANGED' && Number.isFinite(err.currentUnitPrice)) {
+        setPriceUpdate(err.currentUnitPrice); // le récapitulatif affiche le nouveau prix ; « Confirmer » commande à ce prix
+        setError(err.message);
+        return;
+      }
       // Sans réponse du serveur, on reste sur « Confirmer » : renvoyer la même commande ne la passe pas deux fois.
       setError(err.isNetworkError || err.httpStatus >= 500
         ? `${err.message}\nVotre commande a peut-être été enregistrée. Cliquez de nouveau sur « Confirmer la commande » : elle ne sera pas passée deux fois.`

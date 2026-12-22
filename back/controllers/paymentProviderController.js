@@ -67,11 +67,13 @@ const FEES = {
   appliedTo: (v) => choice(v, ['client', 'admin'], 'Frais à la charge de'),
   displayToClient: (v) => bool(v, 'Affichage des frais'),
 };
+// null = « non réglé » (aucune valeur par défaut) : enregistrable, mais le service ne peut pas s'activer (assertReady).
+const orUnset = (read) => (v) => (v === null ? null : read(v));
 const LIMITS = {
-  minAmount: (v) => amount(v, 'Montant minimum', { min: 0.01 }),
-  maxAmount: (v) => amount(v, 'Montant maximum', { min: 0.01, max: 1e9 }),
+  minAmount: orUnset((v) => amount(v, 'Montant minimum', { min: 0.01 })),
+  maxAmount: orUnset((v) => amount(v, 'Montant maximum', { min: 0.01, max: 1e9 })),
   currency: (v) => choice(v, CURRENCIES, 'Devise'),
-  exchangeRateToProviderCurrency: (v) => amount(v, 'Taux de conversion', { min: 0.000001 }),
+  exchangeRateToProviderCurrency: orUnset((v) => amount(v, 'Taux de conversion', { min: 0.000001 })),
 };
 const CONFIG = {
   returnUrl: (v) => url(v, 'URL de retour'),
@@ -91,10 +93,15 @@ const list = (value, label, read, max = 30) => {
   return value.map(read);
 };
 
+const positive = (n) => typeof n === 'number' && Number.isFinite(n) && n > 0;
+/** Montants minimum et maximum saisis (aucune valeur par défaut). */
+const limitsSet = (provider) => positive(provider.limits.minAmount) && positive(provider.limits.maxAmount);
+
 /** Un service ne s'ouvre aux clients que s'il peut encaisser et convertir correctement. */
 function assertReady(provider) {
   if (!provider.apiKeys?.key1) throw new BadRequest('Enregistrez d\'abord les clés API de ce service.');
   if (!rateOf(provider)) throw new BadRequest(`Réglez le taux de conversion : combien de GNF vaut 1 ${provider.limits.currency} ?`);
+  if (!limitsSet(provider)) throw new BadRequest('Réglez le montant minimum et le montant maximum de ce service.');
 }
 
 exports.getProviderById = async (req, res) => {
@@ -120,7 +127,7 @@ exports.updateProvider = async (req, res) => {
       if (value) provider.set(`apiKeys.${name}`, encrypt(value));
     }
   }
-  if (provider.limits.maxAmount < provider.limits.minAmount) throw new BadRequest('Le montant maximum est inférieur au minimum.');
+  if (limitsSet(provider) && provider.limits.maxAmount < provider.limits.minAmount) throw new BadRequest('Le montant maximum est inférieur au minimum.');
   if (body.isActive !== undefined) provider.isActive = bool(body.isActive, 'Statut');
   if (provider.isActive) assertReady(provider);
 

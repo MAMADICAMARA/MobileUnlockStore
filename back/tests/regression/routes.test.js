@@ -10,7 +10,7 @@ const PUBLIC = [
   'GET /',
   'POST /api/auth/register', 'POST /api/auth/verify-email', 'POST /api/auth/login', 'POST /api/auth/forgot-password', 'POST /api/auth/reset-password',
   'GET /api/services', 'GET /api/services/stats', 'GET /api/services/popular', 'GET /api/services/recent', 'GET /api/services/:id', 'GET /api/catalog/public',
-  'GET /api/system/status', 'GET /api/faq', 'GET /api/tutorials', 'POST /api/support/contact',
+  'GET /api/system/status', 'GET /api/system/display-rate', 'GET /api/faq', 'GET /api/tutorials', 'POST /api/support/contact',
   'GET /api/forum/categories', 'GET /api/forum/categories/:slug/threads', 'GET /api/forum/threads', 'GET /api/forum/threads/:id',
   'GET /api/payments/settings', 'POST /api/payments/webhook/:providerSlug', 'POST /api/provider-feedback/:slug', 'POST /api/webhook/:slug',
 ];

@@ -9,6 +9,7 @@ const db = require('./db');
 const { signSession } = require('../../utils/session');
 const { encrypt } = require('../../utils/encryption');
 const { outbox } = require('../../utils/mailer');
+const { configureFinance } = require('./finance');
 
 const M = (name) => require(`../../models/${name}`);
 const SIGNING_KEY = 'secret-webhook-de-test';
@@ -76,6 +77,8 @@ module.exports = function openShop() {
 
   beforeEach(async () => {
     await db.clearAll();
+    // Paramètres financiers et taux de TEST (l'application n'a aucune valeur par défaut, ADR-002).
+    await configureFinance();
     Object.assign(supplier, { order: 'ok', tracking: 'in-process', calls: [] });
     Object.assign(gsm, { state: 'pending', amount: undefined, calls: [], down: false });
     outbox.length = 0;
@@ -117,17 +120,39 @@ module.exports = function openShop() {
     n += 1;
     return M('Provider').create({
       name: 'Faux', slug: `faux${n}`, integrationType: 'dhru_fusion_pro', isActive: true, automationEnabled: true,
-      apiConfig: { baseUrl: `http://127.0.0.1:${server.address().port}`, apiKey: encrypt('jeton') }, ...extra,
-    });
-  };
-  const product = (from, extra = {}) => {
-    n += 1;
-    return M('ProviderCatalogItem').create({
-      providerId: from._id, externalId: String(1000 + n), name: `Article ${n}`, serviceType: 'server',
-      price: 5, sellingPrice: 11000, isPublished: true, available: true,
-      fields: [{ name: 'username', label: 'Username', required: true }, { name: 'Quantity', label: 'Quantity', type: 'number', required: false }],
+      apiConfig: { baseUrl: `http://127.0.0.1:${server.address().port}`, apiKey: encrypt('jeton') },
+      catalogSync: { lastSyncAt: new Date(), lastSuccessAt: new Date() }, // catalogue à jour (contrôle de fraîcheur strict)
       ...extra,
     });
+  };
+  /**
+   * Produit du catalogue. Par défaut : coût 10 000 GNF, bénéfice fixe 500 → prix de vente 11 000 GNF,
+   * tarifé avec les paramètres de test. sellingPrice: null → jamais tarifé ; un sellingPrice impossible
+   * à obtenir avec les règles (sous le coût, hors arrondi, devise inconnue) → ancien produit non tarifé.
+   */
+  const product = async (from, extra = {}) => {
+    n += 1;
+    const doc = {
+      providerId: from._id, externalId: String(1000 + n), name: `Article ${n}`, serviceType: 'server',
+      price: 10_000, currency: 'GNF', sellingPrice: 11_000, isPublished: true, available: true,
+      fields: [{ name: 'username', label: 'Username', required: true }, { name: 'Quantity', label: 'Quantity', type: 'number', required: false }],
+      ...extra,
+    };
+    if (doc.sellingPrice !== null && !('pricing' in extra)) {
+      const { currentSettings } = require('../../services/finance/settings');
+      const { currentRates } = require('../../services/finance/rates');
+      const { planReprice, costNow } = require('../../services/finance/repricing');
+      const [settings, rates] = [await currentSettings(), await currentRates()];
+      try {
+        const cost = costNow(doc, rates, settings);
+        const benefitValue = doc.sellingPrice - cost.markedCostGnf;
+        if (benefitValue >= 0) {
+          const plan = planReprice({ ...doc, isPublished: false }, { rates, settings, origin: 'admin', benefit: { benefitMode: 'fixed', benefitValue } });
+          if (plan.set.sellingPrice === doc.sellingPrice) Object.assign(doc, { pricing: plan.set.pricing });
+        }
+      } catch { /* ancien produit non tarifable : laissé tel quel */ }
+    }
+    return M('ProviderCatalogItem').create(doc);
   };
   const buy = (who, item, { data = { username: 'x' }, ...rest } = {}) => api('POST', '/api/orders', {
     as: who, body: { catalogItemId: String(item._id), userSubmittedData: data, ...rest },

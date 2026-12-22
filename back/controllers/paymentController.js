@@ -77,6 +77,12 @@ exports.initiatePayment = async (req, res) => {
     throw new BadRequest('Ce provider de paiement n\'est pas disponible.');
   }
   const { minAmount, maxAmount, currency } = provider.limits;
+  // Strict (ADR-002) : sans minimum et maximum saisis en base, aucun paiement (pas de valeur de secours).
+  const limitsSet = [minAmount, maxAmount].every((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  if (!limitsSet) {
+    console.error(`[PAIEMENT] ${provider.slug} : montant minimum ou maximum non réglé, paiement refusé`);
+    throw new BadRequest('Ce provider de paiement n\'est pas disponible.');
+  }
   if (amount < minAmount || amount > maxAmount) {
     throw new BadRequest(`Le montant doit être compris entre ${minAmount} et ${maxAmount} ${currency}.`);
   }

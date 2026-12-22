@@ -24,12 +24,14 @@ const PaymentProviderSchema = new mongoose.Schema({
   },
 
   limits: {
-    minAmount: { type: Number, default: 100000 },
-    maxAmount: { type: Number, default: 5000000 },
+    // Saisis par l'admin, aucune valeur par défaut (ADR-002) : sans eux, le service ne s'active pas.
+    minAmount: { type: Number, default: null },
+    maxAmount: { type: Number, default: null },
     currency:  { type: String, default: 'GNF' },
     // Taux de conversion GNF -> devise du provider, pour Stripe/Binance qui ne
     // gèrent pas le GNF. Ex: 1 USD = 8700 GNF -> exchangeRateToProviderCurrency = 8700.
-    exchangeRateToProviderCurrency: { type: Number, default: 1 },
+    // Aucun taux par défaut : null = non réglé (utils/paymentHelpers.rateOf refuse alors tout paiement).
+    exchangeRateToProviderCurrency: { type: Number, default: null },
   },
 
   config: {

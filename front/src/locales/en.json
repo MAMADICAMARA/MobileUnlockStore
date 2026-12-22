@@ -300,6 +300,7 @@
     "missingBanner": "You are missing <strong>{{amount}} FG</strong> to complete your order.",
     "termsNotice": "By continuing, you agree to our terms of use.",
     "errorInvalidAmount": "Invalid amount.",
+    "errorProviderNotReady": "This payment method is not configured yet (missing minimum, maximum or exchange rate). Choose another one or contact the administrator.",
     "errorMinAmount": "Minimum amount: {{min}} {{currency}}.",
     "errorMaxAmount": "Maximum amount: {{max}} {{currency}}.",
     "errorMaxDecimals": "Amount cannot have more than 2 decimal places.",

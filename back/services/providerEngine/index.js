@@ -66,8 +66,8 @@ function discoverProvider(providerId) {
  * @param {string} providerId
  * @returns {Promise<{total:number, added:number, updated:number, removed:number, unchanged:number, available:number, unavailable:number}>}
  */
-function syncCatalog(providerId) {
-  return require('./catalog').syncCatalog(providerId);
+function syncCatalog(providerId, options) {
+  return require('./catalog').syncCatalog(providerId, options);
 }
 
 /**

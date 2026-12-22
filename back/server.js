@@ -24,6 +24,7 @@ const connectDB = require('./config/db');
 const app = require('./app');
 const { logSystem } = require('./middleware/errors');
 const { startProviderWorker } = require('./services/providerEngine');
+const { startCatalogScheduler } = require('./services/providerEngine/catalogScheduler');
 const { startWalletRecovery } = require('./services/walletRecovery');
 const { startPaymentCatchUp } = require('./services/payment/catchUp');
 const { seedPaymentProviders } = require('./controllers/paymentProviderController');
@@ -37,6 +38,7 @@ async function start() {
 
     startWalletRecovery();
     startProviderWorker({ intervalMs: 10_000 });
+    startCatalogScheduler(); // prix des produits publiés tenus à jour à l'intervalle des paramètres financiers
     startPaymentCatchUp();
     seedPaymentProviders()
       .then(() => console.log('✅ Moyens de paiement initialisés'))

@@ -135,6 +135,18 @@ const ProviderSchema = new mongoose.Schema({
     availableCount:   { type: Number, default: 0 },
     unavailableCount: { type: Number, default: 0 },
     removedCount:     { type: Number, default: 0 },
+    // Synchronisation automatique (services/providerEngine/catalogScheduler.js)
+    lockedUntil:      { type: Date, default: null },     // une seule synchronisation à la fois, même après un redémarrage
+    nextAutoSyncAt:   { type: Date, default: null },
+    lastAttemptAt:    { type: Date, default: null },
+    // Ventes suspendues : changement de prix massif à vérifier (coupe-circuit global)
+    pricingHold: {
+      active: { type: Boolean, default: false },
+      reason: { type: String, default: null },
+      since:  { type: Date, default: null },
+      changedCount:   { type: Number, default: 0 },
+      publishedCount: { type: Number, default: 0 },
+    },
   },
 
   catalogGroups: { type: [{ _id: false, name: { type: String, required: true, trim: true }, imageUrl: { type: String, default: null } }], default: [] },

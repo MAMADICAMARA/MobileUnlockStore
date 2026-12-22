@@ -69,8 +69,8 @@ router.get('/:id', protect, async (req, res) => {
 
 // POST /api/orders — passer une commande
 router.post('/', protect, async (req, res) => {
-  const { serviceId, catalogItemId, userSubmittedData, quantity, idempotencyKey } = req.body;
-  const { order, duplicate, balance } = await createOrder({ userId: req.user._id, serviceId, catalogItemId, userSubmittedData, quantity, idempotencyKey });
+  const { serviceId, catalogItemId, userSubmittedData, quantity, idempotencyKey, expectedUnitPrice } = req.body;
+  const { order, duplicate, balance } = await createOrder({ userId: req.user._id, serviceId, catalogItemId, userSubmittedData, quantity, idempotencyKey, expectedUnitPrice });
   if (!duplicate) await noticeCreated(order);
   res.status(duplicate ? 200 : 201).json({
     success: true,
