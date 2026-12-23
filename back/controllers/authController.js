@@ -4,7 +4,7 @@
 
 const crypto = require('crypto');
 const bcrypt = require('bcrypt');
-const { generateSecret, generateURI, verify } = require('otplib');
+const otplib = require('otplib'); // verify appelé via le module, comme dans utils/totp.js : remplaçable dans les tests
 const QRCode = require('qrcode');
 const User = require('../models/User');
 const PendingRegistration = require('../models/PendingRegistration');
@@ -18,8 +18,9 @@ const CODE_TTL_MS = 15 * MINUTE;             // codes reçus par e-mail (inscrip
 const RESEND_MS = MINUTE;                    // un e-mail de code ou de lien au plus par minute et par adresse
 const RESET_TTL_MS = 30 * MINUTE;            // lien « mot de passe oublié »
 const ADMIN_INACTIVITY_MS = 8 * 60 * MINUTE; // au-delà, un admin reçoit un code
-// Échecs, blocage et tolérance TOTP : communs à la connexion et aux actions sensibles (utils/totp.js).
-const { MAX_FAILED_ATTEMPTS, LOCK_DURATION_MS, TOTP_TOLERANCE_S } = require('../config/accountSecurity');
+// Échecs avant blocage, durée du blocage et tolérance des codes de l'application : seuils en base, relus à chaque
+// connexion et communs aux actions sensibles (services/accountSecurity.js, utils/totp.js). Absents → connexion refusée.
+const { requireAccountSecurity } = require('../services/accountSecurity');
 const MAX_VERIFY_ATTEMPTS = 5;
 const BCRYPT_ROUNDS = 12;
 
@@ -57,10 +58,12 @@ function readCode(value) {
   return typeof code === 'string' && /^\d{6}$/.test(code.trim()) ? code.trim() : null;
 }
 
-async function isTotpValid(code, secret) {
+/** @param {number} toleranceSeconds tolérance d'horloge en vigueur (seuils de sécurité en base), jamais devinée */
+async function isTotpValid(code, secret, toleranceSeconds) {
+  if (!Number.isSafeInteger(toleranceSeconds)) throw new Error('Tolérance des codes de l\'application inconnue.');
   const token = readCode(code);
   if (!token || !secret) return false;
-  const { valid } = await verify({ token, secret, epochTolerance: TOTP_TOLERANCE_S });
+  const { valid } = await otplib.verify({ token, secret, epochTolerance: toleranceSeconds });
   return valid === true;
 }
 
@@ -181,20 +184,21 @@ const LOGIN_FIELDS = '+password +twoFactorSecret +failedLoginAttempts +lockUntil
 
 const lockedMessage = (user) => `Compte temporairement verrouillé après trop d'échecs. Réessayez dans ${Math.ceil((user.lockUntil - Date.now()) / MINUTE)} minute(s).`;
 const refuseLocked = (res, message) => res.status(423).json({ code: 'ACCOUNT_LOCKED', message });
+const lockedFor = (policy) => `Trop de codes incorrects. Compte bloqué pendant ${policy.lockMinutes} minute(s).`;
 
 /** $inc atomique : des essais envoyés en même temps comptent tous. @returns {number} essais restants (0 = bloqué) */
-async function countFailure(req, user, step) {
+async function countFailure(req, user, step, policy) {
   const counted = await User.findByIdAndUpdate(user._id, { $inc: { failedLoginAttempts: 1 } }, { returnDocument: 'after' }).select('+failedLoginAttempts').lean();
-  const attempts = counted?.failedLoginAttempts ?? MAX_FAILED_ATTEMPTS;
-  if (attempts >= MAX_FAILED_ATTEMPTS) {
+  const attempts = counted?.failedLoginAttempts ?? policy.maxFailedAttempts;
+  if (attempts >= policy.maxFailedAttempts) {
     // Le code e-mail en cours est annulé : après le blocage, il faudra en demander un nouveau.
-    await User.updateOne({ _id: user._id }, { $set: { lockUntil: new Date(Date.now() + LOCK_DURATION_MS), emailOtpCode: null, emailOtpExpires: null } });
+    await User.updateOne({ _id: user._id }, { $set: { lockUntil: new Date(Date.now() + policy.lockMs), emailOtpCode: null, emailOtpExpires: null } });
   }
   await log(req, user, 'LOGIN_FAILED', 'auth', 'failure', { attempts, step });
-  return Math.max(0, MAX_FAILED_ATTEMPTS - attempts);
+  return Math.max(0, policy.maxFailedAttempts - attempts);
 }
 
-/** Blocage terminé : cinq nouveaux essais, pas un seul. */
+/** Blocage terminé : un jeu complet de nouveaux essais, pas un seul. */
 async function releaseExpiredLock(user) {
   if (!user.lockUntil) return;
   await User.updateOne({ _id: user._id, lockUntil: { $lte: new Date() } }, { $set: { failedLoginAttempts: 0, lockUntil: null } });
@@ -203,9 +207,9 @@ async function releaseExpiredLock(user) {
 }
 
 /** Refus d'un second facteur faux : essais restants, ou blocage. */
-async function refuseCode(req, res, user, step, message) {
-  const left = await countFailure(req, user, step);
-  if (!left) return refuseLocked(res, 'Trop de codes incorrects. Compte bloqué pendant 15 minutes.');
+async function refuseCode(req, res, user, step, message, policy) {
+  const left = await countFailure(req, user, step, policy);
+  if (!left) return refuseLocked(res, lockedFor(policy));
   return res.status(401).json({ message: `${message} ${left} tentative(s) restante(s).`, attemptsLeft: left });
 }
 
@@ -246,6 +250,7 @@ const login = async (req, res) => {
   const email = readEmail(req.body.email);
   if (!email || !password) throw new BadRequest('Email et mot de passe requis.');
   if (typeof password !== 'string') throw new BadRequest('Mot de passe : texte attendu.');
+  const policy = await requireAccountSecurity(); // avant toute lecture du compte : sans seuils, aucune connexion
 
   const user = await User.findOne({ email }).select(LOGIN_FIELDS);
   if (user && user.lockUntil && user.lockUntil > Date.now()) return refuseLocked(res, lockedMessage(user));
@@ -253,7 +258,7 @@ const login = async (req, res) => {
 
   const matches = await bcrypt.compare(password, user ? user.password : NO_ACCOUNT_HASH);
   if (!user || !matches) {
-    if (user) await countFailure(req, user, 'password');
+    if (user) await countFailure(req, user, 'password', policy);
     // Inscription commencée mais jamais confirmée : dit seulement à qui connaît le mot de passe choisi,
     // et de la même façon qu'un compte existe déjà ou non avec cette adresse.
     const pending = await PendingRegistration.findOne({ email }).select('passwordHash').lean();
@@ -268,13 +273,13 @@ const login = async (req, res) => {
   const byEmail = Boolean(emailOtp) || sendEmailCode === true;
   if (user.twoFactorEnabled && !byEmail) {
     if (!twoFactorCode) return res.status(202).json({ twoFactorRequired: true });
-    if (!await isTotpValid(twoFactorCode, user.twoFactorSecret)) return refuseCode(req, res, user, 'totp', 'Code 2FA invalide ou expiré.');
+    if (!await isTotpValid(twoFactorCode, user.twoFactorSecret, policy.totpToleranceSeconds)) return refuseCode(req, res, user, 'totp', 'Code 2FA invalide ou expiré.', policy);
   } else if (user.twoFactorEnabled || needsEmailCode(user)) {
     if (user.twoFactorEnabled && user.appCodeOnly) throw new BadRequest(APP_CODE_ONLY, { status: 403, code: 'APP_CODE_ONLY' });
     if (!emailOtp) return issueEmailCode(res, user);
     if (!user.emailOtpCode || !user.emailOtpExpires) throw new BadRequest('Aucun code en attente. Cliquez sur « Renvoyer un code ».');
     if (user.emailOtpExpires.getTime() < Date.now()) throw new BadRequest('Code expiré. Cliquez sur « Renvoyer un code ».');
-    if (sha256(readCode(emailOtp)) !== user.emailOtpCode) return refuseCode(req, res, user, 'email_otp', 'Code incorrect.');
+    if (sha256(readCode(emailOtp)) !== user.emailOtpCode) return refuseCode(req, res, user, 'email_otp', 'Code incorrect.', policy);
   }
 
   // Sans effet si des essais simultanés viennent de bloquer le compte : le bon code deviné en rafale ne passe pas.
@@ -283,7 +288,7 @@ const login = async (req, res) => {
     { $set: { lastLoginAt: new Date(), failedLoginAttempts: 0, lockUntil: null, emailOtpCode: null, emailOtpExpires: null } },
     { returnDocument: 'after' },
   ).select('+sessionVersion');
-  if (!opened) return refuseLocked(res, 'Trop de codes incorrects. Compte bloqué pendant 15 minutes.');
+  if (!opened) return refuseLocked(res, lockedFor(policy));
 
   if (user.twoFactorEnabled && user.appCodeOnly) { // l'application vient de servir ; un mot de passe refait entre-temps garde son verrou
     await User.updateOne({ _id: user._id, password: user.password }, { $set: { appCodeOnly: false } });
@@ -385,8 +390,8 @@ const updateProfile = async (req, res) => {
 // ─── Double authentification ─────────────────────────────────────────────────
 const setup2FA = async (req, res) => {
   if (req.user.twoFactorEnabled) throw new BadRequest('2FA déjà activé sur ce compte.');
-  const secret = generateSecret();
-  const otpauth = generateURI({ issuer: process.env.APP_NAME || 'MobileUnlockStore', label: req.user.email, secret });
+  const secret = otplib.generateSecret();
+  const otpauth = otplib.generateURI({ issuer: process.env.APP_NAME || 'MobileUnlockStore', label: req.user.email, secret });
   // Filtre : ne remplace jamais le secret d'une double authentification déjà active.
   const { matchedCount } = await User.updateOne({ _id: req.user._id, twoFactorEnabled: { $ne: true } }, { $set: { twoFactorSecret: secret } });
   if (!matchedCount) throw new BadRequest('2FA déjà activé sur ce compte.');
@@ -397,7 +402,8 @@ const enable2FA = async (req, res) => {
   if (!req.body.code) throw new BadRequest('Code requis.');
   const user = await User.findById(req.user._id).select('+twoFactorSecret');
   if (!user.twoFactorSecret) throw new BadRequest("Lancez d'abord la configuration 2FA.");
-  if (!await isTotpValid(req.body.code, user.twoFactorSecret)) throw new BadRequest('Code invalide. Vérifiez votre application.');
+  const { totpToleranceSeconds } = await requireAccountSecurity();
+  if (!await isTotpValid(req.body.code, user.twoFactorSecret, totpToleranceSeconds)) throw new BadRequest('Code invalide. Vérifiez votre application.');
   await User.updateOne({ _id: user._id, twoFactorSecret: user.twoFactorSecret }, { $set: { twoFactorEnabled: true, appCodeOnly: false } });
   await log(req, user, 'ENABLE_2FA', 'account');
   res.json({ success: true, message: '2FA activé avec succès.' });
@@ -406,7 +412,8 @@ const enable2FA = async (req, res) => {
 const disable2FA = async (req, res) => {
   if (!req.body.code) throw new BadRequest('Code requis pour désactiver le 2FA.');
   const user = await User.findById(req.user._id).select('+twoFactorSecret');
-  if (!await isTotpValid(req.body.code, user.twoFactorSecret)) throw new BadRequest('Code invalide.');
+  const { totpToleranceSeconds } = await requireAccountSecurity();
+  if (!await isTotpValid(req.body.code, user.twoFactorSecret, totpToleranceSeconds)) throw new BadRequest('Code invalide.');
   await User.updateOne({ _id: user._id }, { $set: { twoFactorEnabled: false }, $unset: { twoFactorSecret: 1 } });
   await log(req, user, 'DISABLE_2FA', 'account');
   res.json({ success: true, message: '2FA désactivé.' });

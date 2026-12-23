@@ -17,6 +17,7 @@ jest.mock('../../utils/sendEmail', () => ({
 jest.mock('../../utils/activityLogger', () => ({ logActivity: jest.fn().mockResolvedValue(undefined) }));
 
 const db   = require('../helpers/db');
+const { configureSecurity } = require('../helpers/security');
 const User = require('../../models/User');
 const PendingRegistration = require('../../models/PendingRegistration');
 const { sendEmailVerification, sendAccountExists } = require('../../utils/sendEmail');
@@ -62,6 +63,7 @@ beforeAll(async () => {
 afterAll(() => db.disconnect());
 beforeEach(async () => {
   await db.clearAll();
+  await configureSecurity(); // seuils de TEST : l'application n'en a aucun par défaut
   sendEmailVerification.mockClear();
 });
 

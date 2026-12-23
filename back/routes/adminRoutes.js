@@ -15,5 +15,6 @@ router.use(require('./admin/licenses'));
 router.use(require('./admin/stats'));
 router.use(require('./admin/finance'));
 router.use(require('./admin/recap'));
+router.use(require('./admin/security'));
 
 module.exports = router;

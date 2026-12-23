@@ -2,6 +2,7 @@
 // Paramètres financiers (ADR-002). Une version complète par modification, JAMAIS modifiée ni supprimée :
 // la version en vigueur est la plus récente. Aucune valeur par défaut : tout est saisi par un admin.
 const mongoose = require('mongoose');
+const { writeOnce } = require('../utils/writeOnce');
 
 /** Clés obligatoires de chaque version, toutes en nombres entiers. */
 const SETTING_KEYS = Object.freeze([
@@ -25,10 +26,7 @@ const FinanceSettingsSchema = new mongoose.Schema({
 // Deux admins qui enregistrent en même temps ne peuvent pas créer la même version.
 FinanceSettingsSchema.index({ version: 1 }, { unique: true });
 
-const immutable = function refuse() { throw new Error('Une version des paramètres financiers ne se modifie pas : enregistrez-en une nouvelle.'); };
-for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace', 'deleteOne', 'deleteMany', 'findOneAndDelete']) {
-  FinanceSettingsSchema.pre(op, immutable);
-}
+writeOnce(FinanceSettingsSchema, 'Une version des paramètres financiers ne se modifie pas : enregistrez-en une nouvelle.');
 
 FinanceSettingsSchema.statics.SETTING_KEYS = SETTING_KEYS;
 

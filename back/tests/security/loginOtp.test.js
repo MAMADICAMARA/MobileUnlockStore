@@ -16,6 +16,7 @@ jest.mock('../../utils/sendEmail', () => ({
 jest.mock('../../utils/activityLogger', () => ({ logActivity: jest.fn().mockResolvedValue(undefined) }));
 
 const db   = require('../helpers/db');
+const { configureSecurity, TEST_SECURITY } = require('../helpers/security');
 const User = require('../../models/User');
 const { verify } = require('otplib');
 const { sendEmailOTP } = require('../../utils/sendEmail');
@@ -59,6 +60,7 @@ beforeAll(() => db.connect());
 afterAll(() => db.disconnect());
 beforeEach(async () => {
   await db.clearAll();
+  await configureSecurity(); // seuils de TEST : l'application n'en a aucun par défaut
   sendEmailOTP.mockClear();
 });
 
@@ -86,7 +88,7 @@ describe.each(['client', 'admin'])('code par email (%s)', (role) => {
 
     const s = await state(acc.email);
     expect(s.failedLoginAttempts).toBe(5);
-    expect(new Date(s.lockUntil).getTime()).toBeGreaterThan(Date.now() + 14 * 60 * 1000);
+    expect(new Date(s.lockUntil).getTime()).toBeGreaterThan(Date.now() + (TEST_SECURITY.lockMinutes - 1) * 60 * 1000);
     expect(s.emailOtpCode).toBeNull(); // le code est annulé : il faudra en redemander un
   });
 

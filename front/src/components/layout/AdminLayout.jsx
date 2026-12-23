@@ -40,6 +40,7 @@ import {
   Calculator,
   SlidersHorizontal,
   ShieldCheck,
+  Lock,
 } from 'lucide-react';
 
 // ─── Hook thème (dark/light) ──────────────────────────────────────────────────
@@ -98,6 +99,7 @@ const AdminLayout = () => {
     { to: "/admin/analytics", icon: BarChart3, label: "Statistiques", color: "from-cyan-400 to-violet-400" },
     { to: "/admin/recapitulatif", icon: Calculator, label: "Récapitulatif", color: "from-emerald-400 to-cyan-400" },
     { to: "/admin/parametres-financiers", icon: SlidersHorizontal, label: "Paramètres financiers", color: "from-amber-400 to-emerald-400" },
+    { to: "/admin/securite-comptes", icon: Lock, label: "Sécurité des comptes", color: "from-rose-400 to-red-400" },
     { to: "/admin/recharge", icon: RefreshCw, label: "Recharger un client", color: "from-green-400 to-emerald-400" },
     { to: "/admin/services", icon: Server, label: "Services", color: "from-yellow-400 to-orange-400" },
     { to: "/admin/services/IMEI", icon: Smartphone, label: "Catégorie IMEI", color: "from-blue-400 to-cyan-400" },

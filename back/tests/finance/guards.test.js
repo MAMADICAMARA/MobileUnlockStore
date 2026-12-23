@@ -25,10 +25,11 @@ const { runLockedSync } = require('../../services/providerEngine/catalogSchedule
 const { repriceAll } = require('../../services/finance/repricing');
 const { addRate } = require('../../services/finance/rates');
 const { recordActualCost } = require('../../services/finance/actualCost');
-const { MAX_FAILED_ATTEMPTS } = require('../../config/accountSecurity');
+const { TEST_SECURITY } = require('../helpers/security');
 const { unchangedSince } = require('../../utils/cas');
 
 const { api, M, account, provider, product, buy } = openShop();
+const MAX_FAILED_ATTEMPTS = TEST_SECURITY.maxFailedAttempts; // seuil de TEST enregistré par openShop()
 
 const withTwoFactor = { twoFactorEnabled: true, twoFactorSecret: 'SECRET' };
 const CODE = '123456';
@@ -380,15 +381,19 @@ describe('aucune valeur métier en dur (garde-fou statique, ADR-002)', () => {
     return /\.(js|jsx)$/.test(e.name) ? [full] : [];
   });
 
-  // Seules constantes numériques admises dans le code de la finance : unités, capacités, délais techniques.
-  // Une valeur métier (taux, majoration, frais, seuil, intervalle, montant) va dans les paramètres financiers.
+  // Seules constantes numériques admises dans le code de la finance et des seuils de sécurité : unités, capacités,
+  // délais techniques, normes citées. Une valeur métier (taux, majoration, frais, seuil, intervalle, montant) va en
+  // base : paramètres financiers ou seuils de sécurité des comptes.
   const TECHNICAL = new Set([
     'MICRO', 'BPS', 'FULL_BPS', 'MINUTE_MS', 'DAY_MS', // unités
     'MAX_SOURCE_MICRO', 'MAX_AMOUNT_MICRO', 'MAX_RANGE_DAYS', 'MAX_ORDERS_LISTED', // capacités et fautes de frappe
     'MAX_WRITE_ATTEMPTS', 'WAIT_FOR_SETTINGS_MS', 'MAX_INPUT_BYTES', 'WAIT_MS', 'WAIT_TRIES', // concurrence et attente
     'PREVIEW_DELAY_MS', 'REFRESH_MS', // affichage
+    'TOTP_STEP_SECONDS', 'NIST_MAX_FAILED_ATTEMPTS', // normes citées (RFC 6238, NIST SP 800-63B), pas des choix
   ]);
-  const FINANCE_FILES = [
+  const CHECKED_FILES = [
+    'back/services/accountSecurity.js', 'back/models/SecuritySettings.js', 'back/routes/admin/security.js', 'back/routes/admin/confirm.js',
+    'front/src/pages/admin/AdminSecuritySettingsPage.jsx',
     'back/services/finance', 'back/routes/admin/finance.js', 'back/routes/admin/recap.js', 'back/utils/totp.js',
     'back/services/providerEngine/catalog.js', 'back/services/providerEngine/catalogScheduler.js', 'back/services/orders.js',
     'front/src/pages/admin/finance', 'front/src/pages/admin/recap', 'front/src/pages/admin/AdminFinanceSettingsPage.jsx',
@@ -399,7 +404,7 @@ describe('aucune valeur métier en dur (garde-fou statique, ADR-002)', () => {
 
   test('aucune constante numérique hors de la liste technique', () => {
     const offenders = [];
-    for (const file of FINANCE_FILES) {
+    for (const file of CHECKED_FILES) {
       for (const [, name] of read(file).matchAll(/^\s*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*=\s*[-(]?\s*\d/gm)) {
         if (!TECHNICAL.has(name)) offenders.push(`${path.relative(ROOT, file)} : ${name}`);
       }
@@ -411,6 +416,8 @@ describe('aucune valeur métier en dur (garde-fou statique, ADR-002)', () => {
     const FORBIDDEN = [
       /\bGN_RATE\b/, /\bMIN_AMOUNT\b/, /\bMARKUP_BPS\b/, /\bPRICE_STEP_GNF\b/, /\bMAX_BENEFIT_(GNF|PERCENT_BPS)\b/,
       /\bDEFAULT_RATE\b/, /\bSEED_RATES?\b/, /exchangeRateToProviderCurrency\s*\|\|/,
+      // Seuils de sécurité des comptes : en base (services/accountSecurity.js), plus aucune constante.
+      /config\/accountSecurity/, /\bMAX_FAILED_ATTEMPTS\b/, /\bLOCK_DURATION_MS\b/, /\bTOTP_TOLERANCE_S\b/, /bloqué pendant 15 minutes/,
     ];
     const offenders = [];
     for (const file of [...listFiles(path.join(ROOT, 'back')), ...listFiles(path.join(ROOT, 'front/src'))]) {
