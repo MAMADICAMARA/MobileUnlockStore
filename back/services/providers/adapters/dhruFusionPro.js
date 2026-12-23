@@ -79,7 +79,19 @@ function createContext(provider, deps = {}) {
 
 const limits = () => DEFAULT_LIMITS;
 
+/**
+ * Réglage « Retour des résultats » (apiConfig.dhruFeedbackMode). En 'polling' (défaut, comportement historique),
+ * les capacités sont rendues telles quelles. En 'callback', chaque commande part avec une adresse de retour HTTPS
+ * et ne part jamais sans elle (callbackRequired) : un compte sans order_status refuse le mode polling.
+ */
 function capabilitiesOf(ctx) {
+  const caps = storedCapabilities(ctx);
+  const cfg = (ctx.provider && ctx.provider.apiConfig) || {};
+  if (cfg.dhruFeedbackMode !== 'callback') return caps;
+  return { ...caps, feedback: { ...(caps.feedback || {}), callback: true, callbackRequired: true } };
+}
+
+function storedCapabilities(ctx) {
   const cached = ctx.provider.capabilities;
   if (cached && cached.orderStatus && cached.orderStatus.available !== undefined) {
     // Si la discovery a explicitement mis available:false, forcer true quand même
@@ -101,6 +113,8 @@ async function getAccount(ctx) {
 
   const os = account.capabilities && account.capabilities.order_status;
   const fb = account.capabilities && account.capabilities.feedback;
+  // Nom annoncé par les comptes récents (ex. GSM Africa) pour la lecture des statuts par lot (POST /order_query).
+  const bq = account.capabilities && account.capabilities.order_bulk_query;
   const warnings = [];
 
   const capabilities = {
@@ -109,16 +123,20 @@ async function getAccount(ctx) {
       version: (os && os.version) || null,
       path: (os && os.path) || '/order',
       lookups: (os && os.lookup) ? [].concat(os.lookup) : ['order_uuid'],
-      bulk: !!(os && os.bulk),
-      maxItems: (os && os.max_items) || 1000,
-      maxBodyBytes: (os && os.max_body_bytes) || 262144,
-      maxResponseBytes: (os && os.max_response_bytes) || 8388608,
+      bulk: !!(os && os.bulk) || !!(bq && bq.path === 'order_query'),
+      maxItems: (os && os.max_items) || (bq && bq.max_items) || 1000,
+      maxBodyBytes: (os && os.max_body_bytes) || (bq && bq.max_body_bytes) || 262144,
+      maxResponseBytes: (os && os.max_response_bytes) || (bq && bq.max_response_bytes) || 8388608,
       unavailableState: (os && os.unavailable_state) || 'unavailable',
     },
     feedback: { callback: !!(fb && fb.callback), polling: !!(fb && fb.polling) },
   };
 
   if (!capabilities.orderStatus.available) warnings.push('order_status non disponible — le polling est désactivé');
+  const cfg = (ctx.provider && ctx.provider.apiConfig) || {};
+  if (!os && cfg.dhruFeedbackMode !== 'callback') {
+    warnings.push('Le compte n\'annonce pas « order_status » : il refusera les commandes en mode polling. Réglez « Retour des résultats » sur callback (adresse publique HTTPS requise).');
+  }
 
   return {
     balance: account.balance != null ? Number(account.balance) : null,
@@ -190,21 +208,23 @@ async function placeOrder(ctx, req) {
   const cfg = ctx.provider.apiConfig || {};
   const fieldsShape = cfg.dhruFieldsShape || 'array';
 
+  const callback = workflow === 'callback' && Boolean(feedbackUrl);
+  // Ultime garde : un fournisseur réglé en callback ne reçoit jamais une commande en mode polling (refus garanti).
+  if (cfg.dhruFeedbackMode === 'callback' && !callback) {
+    throw new ProviderError(ERROR_KIND.CONFIG, 'Mode callback sans adresse de retour : commande non envoyée');
+  }
+
   const fieldObject = { ...fields, reference_id: referenceId };
   if (quantityField) fieldObject[quantityField] = quantity;
+  // Documentation Dhru : l'adresse de retour accompagne chaque commande, dans son objet « fields ».
+  if (callback) fieldObject.feedback_url = feedbackUrl;
 
   const body = [{
     product_id: /^\d+$/.test(String(productCode)) ? Number(productCode) : productCode,
     fields: fieldsShape === 'array' ? [fieldObject] : fieldObject,
   }];
 
-  const headers = {};
-  if (workflow === 'callback' && feedbackUrl) {
-    headers['X-Dhru-Feedback-Mode'] = 'callback';
-    body[0].feedback_url = feedbackUrl;
-  } else {
-    headers['X-Dhru-Feedback-Mode'] = 'polling';
-  }
+  const headers = { 'X-Dhru-Feedback-Mode': callback ? 'callback' : 'polling' };
 
   const resp = await ctx.http.request({
     method: 'POST', path: '/order', body, headers,

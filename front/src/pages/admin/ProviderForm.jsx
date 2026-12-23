@@ -27,6 +27,7 @@ const emptyProvider = {
   apiConfig: {
     baseUrl: '', authType: 'api_key', apiKey: '', authHeader: 'Authorization',
     requestFormat: 'json', httpMethod: 'POST', orderEndpoint: '', statusEndpoint: '', environment: 'sandbox',
+    dhruFeedbackMode: 'polling',
   },
   trackingConfig: {
     mode: 'polling', webhookSecret: '', pollingIntervalMinutes: 15,
@@ -304,6 +305,20 @@ const ProviderForm = () => {
                 <div className="p-3 rounded-lg bg-indigo-50 dark:bg-indigo-900/20 text-indigo-700 dark:text-indigo-300 text-xs">
                   Les endpoints sont gérés automatiquement par l'adaptateur {provider.integrationType === 'unlockrapide_pro' ? 'UnlockRapide Pro' : 'Dhru Fusion Pro'}.
                 </div>
+              )}
+              {!isGeneric && (
+                <Field label="Retour des résultats de commande">
+                  <select value={provider.apiConfig.dhruFeedbackMode || 'polling'}
+                    onChange={e => update('apiConfig.dhruFeedbackMode', e.target.value)} className="input">
+                    <option value="polling">Polling : le site lit le statut chez le fournisseur</option>
+                    <option value="callback">Callback : le fournisseur prévient le site (adresse HTTPS)</option>
+                  </select>
+                  <p className="text-xs text-gray-400 mt-1">
+                    Choisissez « Callback » si le test de connexion indique que le compte n'annonce pas « order_status » :
+                    il refuserait alors les commandes en polling. Le serveur doit avoir PROVIDER_CALLBACK_BASE_URL
+                    (adresse publique https). Dans les deux cas, le résultat est toujours relu chez le fournisseur avant livraison.
+                  </p>
+                </Field>
               )}
               {isGeneric && <Field label="Endpoint vérification de statut">
                 <input value={provider.apiConfig.statusEndpoint} onChange={e => update('apiConfig.statusEndpoint', e.target.value)}
