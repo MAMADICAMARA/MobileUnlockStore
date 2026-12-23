@@ -22,6 +22,7 @@ const { markNotPlaced, transitionEngineState, recordEvent } = require('./settlem
 const { HOLD, holdFor, pauseProvider, remindWaiting, coolDown } = require('./health');
 const { TRACKED_FIELDS, short, contextOf, openAdapter, findAtProvider, applyStatus, markUnavailable, readFailed } = require('./tracking');
 const { alertOnce, day } = require('./alerts');
+const { httpsCallbackBase } = require('./callbackUrl');
 const { recordActualCost } = require('../finance/actualCost');
 
 const MINUTE = 60_000;
@@ -198,7 +199,12 @@ async function prepare(order, { provider, adapter, ctx }) {
   const caps = adapter.capabilitiesOf(ctx);
   const callbackBase = (process.env.PROVIDER_CALLBACK_BASE_URL || '').replace(/\/+$/, '');
   const feedback = caps.feedback || {};
-  const feedbackUrl = feedback.callback && callbackBase ? `${callbackBase}/api/provider-feedback/${provider.slug}` : null;
+  // Fournisseur réglé en callback (Dhru sans order_status) : sans adresse HTTPS, rien ne part, jamais de repli en polling.
+  if (feedback.callbackRequired && !httpsCallbackBase()) {
+    return { problem: `${provider.name} attend une adresse de retour HTTPS (mode callback) : renseignez PROVIDER_CALLBACK_BASE_URL avec l'adresse publique https du serveur`, refund: false };
+  }
+  const base = feedback.callbackRequired ? httpsCallbackBase() : callbackBase;
+  const feedbackUrl = feedback.callback && base ? `${base}/api/provider-feedback/${provider.slug}` : null;
   const workflow = feedbackUrl || feedback.configuredAtSupplier ? 'callback' : 'polling';
   if (workflow === 'polling' && !caps.orderStatus.available) {
     return { problem: `aucun moyen de suivre une commande chez ${provider.name} (ni adresse de statut, ni webhook signé)`, refund: false };

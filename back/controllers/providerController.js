@@ -40,6 +40,7 @@ const providerRegistry = require('../services/providers');
 const { isProviderError } = require('../services/providers/core/errors');
 const { assertSafeBaseUrl } = require('../services/providers/core/http');
 const { redact, maskIdentifier } = require('../services/providers/core/redact');
+const { httpsCallbackBase } = require('../services/providerEngine/callbackUrl');
 const {
   ENGINE_STATES,
   LOCAL_ACTIVE_STATUSES,
@@ -59,7 +60,7 @@ const MAX_SEARCH_LENGTH = 100;
 const WRITABLE_TOP_LEVEL = Object.freeze(['name', 'slug', 'description', 'logoUrl', 'isActive', 'integrationType']);
 const WRITABLE_NESTED = Object.freeze({
   apiConfig: Object.freeze(['baseUrl', 'authType', 'apiKey', 'authHeader', 'requestFormat', 'httpMethod',
-    'orderEndpoint', 'statusEndpoint', 'environment', 'readTimeoutMs', 'placementTimeoutMs', 'dhruFieldsShape']),
+    'orderEndpoint', 'statusEndpoint', 'environment', 'readTimeoutMs', 'placementTimeoutMs', 'dhruFieldsShape', 'dhruFeedbackMode']),
   trackingConfig: Object.freeze(['mode', 'webhookSecret', 'pollingIntervalMinutes', 'statusField', 'orderIdField',
     'resultField', 'initialPollSeconds', 'pollSeconds', 'maxPollSeconds', 'unavailableBackoffSeconds']),
   retryConfig: Object.freeze(['maxRetries', 'retryDelays', 'autoRefundOnFailure']),
@@ -975,6 +976,9 @@ function trackingGaps(provider) {
   const mode = (provider.trackingConfig && provider.trackingConfig.mode) || 'polling';
   const polling = mode === 'polling' || mode === 'both';
   const callback = mode === 'webhook' || mode === 'both';
+  if (NATIVE_POLLING_TYPES.has(type) && provider.apiConfig && provider.apiConfig.dhruFeedbackMode === 'callback' && !httpsCallbackBase()) {
+    return ['Une adresse de retour HTTPS pour le mode callback : renseignez PROVIDER_CALLBACK_BASE_URL (adresse publique https du serveur), sinon aucune commande ne partira vers ce fournisseur.'];
+  }
   if (type !== 'generic_rest') {
     // Les adaptateurs natifs gèrent le polling via leur propre implémentation.
     if (NATIVE_POLLING_TYPES.has(type)) return [];

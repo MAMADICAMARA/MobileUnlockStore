@@ -14,10 +14,12 @@ beforeAll(() => new Promise((resolve) => {
     let body = '';
     req.on('data', (d) => { body += d; });
     req.on('end', () => {
-      requests.push({ method: req.method, url: req.url, body: body ? JSON.parse(body) : null });
+      requests.push({ method: req.method, url: req.url, headers: req.headers, body: body ? JSON.parse(body) : null });
       res.setHeader('content-type', 'application/json');
       const { url, method } = req;
 
+      // Compte réel de GSM Africa (2026-12-23) : aucune capacité order_status, noms récents des capacités.
+      if (url === '/gsm/account') return res.end(JSON.stringify({ status: 'success', code: 200, data: { currency: 'USD', capabilities: { order_reference_lookup: { version: 1, max_items: 50 }, order_bulk_query: { version: 1, path: 'order_query', max_items: 1000, max_body_bytes: 262144, max_response_bytes: 8388608 } } } }));
       if (url === '/account') return res.end(JSON.stringify({ status: 'success', data: { balance: 100, currency_code: 'EUR', capabilities: { order_status: { available: true, path: '/order', lookup: ['order_uuid', 'reference_id'], bulk: true, max_items: 500, max_body_bytes: 262144, max_response_bytes: 8388608, unavailable_state: 'unavailable' }, feedback: { callback: true, polling: true } } } }));
       if (url === '/products') return res.end(JSON.stringify({ status: 'success', data: [{ product_id: 42, product_uuid: 'uuid-prod', name: 'Unlock iPhone', category: 'Apple', price: 2.5, currency_code: 'EUR', fields: [{ name: 'IMEI', label: 'IMEI', required: true, regex: '^\\d{15}$' }] }] }));
       if (url === '/order' && method === 'POST') return res.end(JSON.stringify({ status: 'success', data: [[{ order_uuid: 'ord-uuid-1', amount: 2.5, currency_code: 'EUR', reference_id: 'MUS-aaa-A1' }]] }));
@@ -77,11 +79,52 @@ test('placeOrder envoie le bon payload et retourne order_uuid', async () => {
   expect(sentReq.body[0].fields[0].IMEI).toBe('490154203237518');
 });
 
-test('placeOrder inclut feedback_url pour le workflow callback', async () => {
+// Documentation officielle (dhru-com/reseller-api) : feedback_url dans chaque objet de « fields », pas au niveau du produit.
+test('placeOrder callback : feedback_url dans la commande (fields) et en-tête callback', async () => {
   const ctx = dhru.createContext(makeProvider());
   await dhru.placeOrder(ctx, { orderId: 'aaa', referenceId: 'MUS-aaa-A1', productCode: '42', fields: {}, quantityField: null, quantity: 1, workflow: 'callback', feedbackUrl: 'https://example.com/cb' });
   const sentReq = requests.find(r => r.url === '/order' && r.method === 'POST');
-  expect(sentReq.body[0].feedback_url).toBe('https://example.com/cb');
+  expect(sentReq.body[0].fields[0].feedback_url).toBe('https://example.com/cb');
+  expect(sentReq.body[0]).not.toHaveProperty('feedback_url');
+  expect(sentReq.headers['x-dhru-feedback-mode']).toBe('callback');
+});
+
+test('placeOrder polling (comportement historique) : en-tête polling, aucune adresse de retour', async () => {
+  const ctx = dhru.createContext(makeProvider());
+  await dhru.placeOrder(ctx, { orderId: 'aaa', referenceId: 'MUS-aaa-A1', productCode: '42', fields: { IMEI: '490154203237518' }, quantityField: null, quantity: 1, workflow: 'polling', feedbackUrl: null });
+  const sentReq = requests.find(r => r.url === '/order' && r.method === 'POST');
+  expect(sentReq.headers['x-dhru-feedback-mode']).toBe('polling');
+  expect(JSON.stringify(sentReq.body)).not.toContain('feedback_url');
+});
+
+test('fournisseur réglé en callback : jamais de commande sans adresse de retour (rien n\'est envoyé)', async () => {
+  const provider = makeProvider();
+  provider.apiConfig.dhruFeedbackMode = 'callback';
+  const ctx = dhru.createContext(provider);
+  for (const req of [{ workflow: 'polling', feedbackUrl: null }, { workflow: 'callback', feedbackUrl: null }]) {
+    await expect(dhru.placeOrder(ctx, { orderId: 'aaa', referenceId: 'MUS-aaa-A1', productCode: '42', fields: {}, quantityField: null, quantity: 1, ...req }))
+      .rejects.toMatchObject({ kind: 'config' });
+  }
+  expect(requests.filter(r => r.url === '/order')).toHaveLength(0);
+});
+
+test('capabilitiesOf : polling inchangé ; callback impose l\'adresse de retour', () => {
+  const stored = { orderStatus: { available: true, bulk: false, lookups: ['order_uuid'] }, feedback: { callback: false, polling: true } };
+  expect(dhru.capabilitiesOf({ provider: makeProvider({ capabilities: stored }) })).toBe(stored);
+  expect(dhru.capabilitiesOf({ provider: makeProvider({ capabilities: stored, apiConfig: { dhruFeedbackMode: 'polling' } }) })).toBe(stored);
+  const callback = dhru.capabilitiesOf({ provider: makeProvider({ capabilities: stored, apiConfig: { dhruFeedbackMode: 'callback' } }) });
+  expect(callback.feedback).toEqual({ callback: true, polling: true, callbackRequired: true });
+  expect(callback.orderStatus).toBe(stored.orderStatus);
+});
+
+test('getAccount (compte GSM Africa réel) : lecture par lot reconnue, recherche par référence non activée, avertissement', async () => {
+  const provider = makeProvider();
+  provider.apiConfig.baseUrl += '/gsm';
+  const acc = await dhru.getAccount(dhru.createContext(provider));
+  expect(acc.capabilities.orderStatus).toMatchObject({ bulk: true, maxItems: 1000, maxBodyBytes: 262144, maxResponseBytes: 8388608, lookups: ['order_uuid'] });
+  expect(acc.warnings.join(' ')).toMatch(/order_status.*callback/);
+  provider.apiConfig.dhruFeedbackMode = 'callback';
+  expect((await dhru.getAccount(dhru.createContext(provider))).warnings).toEqual([]);
 });
 
 test('getOrderStatus mappe in-process → processing', async () => {

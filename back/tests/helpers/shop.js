@@ -56,7 +56,7 @@ module.exports = function openShop() {
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const raw = Buffer.concat(chunks).toString();
-      supplier.calls.push({ method: req.method, url: req.url, body: raw ? JSON.parse(raw) : null });
+      supplier.calls.push({ method: req.method, url: req.url, headers: req.headers, body: raw ? JSON.parse(raw) : null });
       const [status, body] = supplierRoute(req.url, req.method);
       res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(body));
     });

@@ -61,6 +61,11 @@ const ProviderSchema = new mongoose.Schema({
     // 'array' = [{ IMEI, reference_id, Quantity }] (documentation Dhru Fusion Pro) ;
     // 'object' = { IMEI, reference_id } (variante relevée dans RAPPORT_INTEGRATION_UNLOCKRAPIDE).
     dhruFieldsShape: { type: String, enum: ['array', 'object'], default: 'array' },
+    // Dhru / UnlockRapide Pro : retour des résultats de commande.
+    // 'polling' = aucune adresse de retour, le statut est lu chez le fournisseur (comportement historique) ;
+    // 'callback' = adresse HTTPS jointe à chaque commande, obligatoire quand le compte n'annonce pas
+    // capabilities.order_status (ex. GSM Africa). Un callback n'est jamais une preuve : le statut est relu.
+    dhruFeedbackMode: { type: String, enum: ['polling', 'callback'], default: 'polling' },
   },
 
   trackingConfig: {
