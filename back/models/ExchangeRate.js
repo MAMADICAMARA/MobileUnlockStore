@@ -2,6 +2,7 @@
 // Historique des taux de conversion vers le GNF. Une ligne par changement, JAMAIS modifiée :
 // le taux en vigueur est la ligne la plus récente. Les calculs passés gardent le taux qu'ils ont utilisé.
 const mongoose = require('mongoose');
+const { writeOnce } = require('../utils/writeOnce');
 
 const RATE_CURRENCIES = ['USD', 'USDT'];
 
@@ -23,10 +24,7 @@ ExchangeRateSchema.index({ previousRateId: 1 }, { unique: true, partialFilterExp
 ExchangeRateSchema.index({ currency: 1 }, { unique: true, partialFilterExpression: { seed: true } });
 
 // L'historique ne se réécrit pas : toute modification ou suppression est refusée.
-const immutable = function refuse() { throw new Error('Un taux enregistré ne se modifie pas : ajoutez un nouveau taux.'); };
-for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace', 'deleteOne', 'deleteMany', 'findOneAndDelete']) {
-  ExchangeRateSchema.pre(op, immutable);
-}
+writeOnce(ExchangeRateSchema, 'Un taux enregistré ne se modifie pas : ajoutez un nouveau taux.');
 
 ExchangeRateSchema.statics.RATE_CURRENCIES = RATE_CURRENCIES;
 

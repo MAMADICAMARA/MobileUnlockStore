@@ -1,6 +1,7 @@
 // back/models/PriceChange.js
 // Piste d'audit des prix de vente : avant / après, origine, auteur, horodatage. Ajout seul.
 const mongoose = require('mongoose');
+const { writeOnce } = require('../utils/writeOnce');
 
 const SnapshotSchema = new mongoose.Schema({
   price:          { type: Number, default: null },   // prix fournisseur source
@@ -26,8 +27,6 @@ const PriceChangeSchema = new mongoose.Schema({
 
 PriceChangeSchema.index({ createdAt: -1 });
 
-for (const op of ['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'deleteOne', 'deleteMany', 'findOneAndDelete']) {
-  PriceChangeSchema.pre(op, function refuse() { throw new Error('Le journal des prix ne se modifie pas.'); });
-}
+writeOnce(PriceChangeSchema, 'Le journal des prix ne se modifie pas.');
 
 module.exports = mongoose.model('PriceChange', PriceChangeSchema);

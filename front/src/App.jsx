@@ -67,6 +67,7 @@ import AdminActivityPage from './pages/admin/AdminActivityPage';
 import AdminAnalyticsPage from './pages/admin/AdminAnalyticsPage';
 import AdminRecapPage from './pages/admin/AdminRecapPage';
 import AdminFinanceSettingsPage from './pages/admin/AdminFinanceSettingsPage';
+import AdminSecuritySettingsPage from './pages/admin/AdminSecuritySettingsPage';
 import AdminProfilePage from './pages/admin/AdminProfilePage';
 import AdminSystemLogsPage from './pages/admin/AdminSystemLogsPage';
 import PaymentProviderConfig from './pages/admin/PaymentProviderConfig';
@@ -253,6 +254,7 @@ function App() {
           <Route path="analytics" element={<AdminAnalyticsPage />} />
           <Route path="recapitulatif" element={<AdminRecapPage />} />
           <Route path="parametres-financiers" element={<AdminFinanceSettingsPage />} />
+          <Route path="securite-comptes" element={<AdminSecuritySettingsPage />} />
           <Route path="profile" element={<AdminProfilePage />} />
         </Route>
 

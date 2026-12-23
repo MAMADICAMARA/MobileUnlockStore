@@ -28,9 +28,34 @@ const { startCatalogScheduler } = require('./services/providerEngine/catalogSche
 const { startWalletRecovery } = require('./services/walletRecovery');
 const { startPaymentCatchUp } = require('./services/payment/catchUp');
 const { seedPaymentProviders } = require('./controllers/paymentProviderController');
+const { bootstrapAccountSecurity } = require('./services/accountSecurity');
+
+/**
+ * Seuils de sécurité des comptes en base AVANT la première requête (la connexion en dépend). Premier démarrage :
+ * lus dans les variables SECURITY_* puis enregistrés ; ensuite la base fait foi. Sinon, arrêt avec la marche à suivre.
+ */
+async function prepareAccountSecurity() {
+  let result;
+  try {
+    result = await bootstrapAccountSecurity();
+  } catch (err) {
+    if (err.name !== 'SecurityRefused') throw err;
+    console.error(`❌ Démarrage impossible : ${err.message}\n  - ${(err.extra.problems || []).join('\n  - ')}`);
+    process.exit(1);
+  }
+  const { settings, created, ignoredEnv } = result;
+  if (created) {
+    console.log(`✅ Seuils de sécurité des comptes enregistrés en base (version ${settings.version}) depuis les variables SECURITY_* : `
+      + 'elles ne servent plus, les seuils se modifient dans Admin → Sécurité des comptes.');
+    logSystem('SECURITY_SETTINGS_BOOTSTRAP', 'info', { version: settings.version, values: settings.values, reason: settings.reason });
+  } else if (ignoredEnv.length) {
+    console.warn(`ℹ️ ${ignoredEnv.join(', ')} ignorée(s) : la base fait foi (seuils de sécurité, version ${settings.version}).`);
+  }
+}
 
 async function start() {
   await connectDB();
+  await prepareAccountSecurity();
   const port = process.env.PORT || 5000;
   app.listen(port, () => {
     console.log(`Server running on port ${port}`);

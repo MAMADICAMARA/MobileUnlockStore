@@ -89,6 +89,9 @@ const adminService = {
   getExchangeRates:        ()                      => api.get('/api/admin/finance/rates'),
   addExchangeRate:         (data)                  => api.post('/api/admin/finance/rates', data, { timeout: 60000 }),
   repriceCatalog:          ()                      => api.post('/api/admin/finance/reprice', {}, { timeout: 60000 }),
+  getSecuritySettings:     ()                      => api.get('/api/admin/security/settings'),
+  previewSecuritySettings: (values)                => api.post('/api/admin/security/settings/preview', { values }),
+  saveSecuritySettings:    (data)                  => api.post('/api/admin/security/settings', data),
   // Récapitulatif : indicateurs, charges, retraits LengoPay
   getRecap:                (params)                => api.get('/api/admin/recap', { params, timeout: 30000 }),
   getExpenses:             ()                      => api.get('/api/admin/expenses'),

@@ -23,8 +23,17 @@ Créez un fichier `.env` à la racine de `back` avec :
 ```
 MONGO_URI=mongodb://localhost:27017/soutenance-project
 JWT_SECRET=une_chaine_secrete_complexe
+ENCRYPTION_KEY=<exactement 32 caractères>
 PORT=5000
+SECURITY_MAX_FAILED_ATTEMPTS=<échecs avant blocage du compte, de 1 à 100>
+SECURITY_LOCK_MINUTES=<durée du blocage en minutes, au moins 1>
+SECURITY_TOTP_TOLERANCE_SECONDS=<tolérance d'horloge des codes de l'application, de 0 à 30 secondes>
 ```
+
+Les trois variables `SECURITY_*` ne servent qu'une fois. Au démarrage, si la base ne contient encore aucune version
+valide des seuils de sécurité des comptes, le serveur crée la version 1 avec ces valeurs ; si l'une d'elles manque ou
+est invalide à ce moment-là, il refuse de démarrer et liste les problèmes. Ensuite la base fait foi : ces variables
+sont ignorées (un avertissement le signale au démarrage) et les seuils se modifient dans Admin → Sécurité des comptes.
 
 ## 4. Lancement du serveur
 

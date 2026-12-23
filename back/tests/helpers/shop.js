@@ -10,6 +10,7 @@ const { signSession } = require('../../utils/session');
 const { encrypt } = require('../../utils/encryption');
 const { outbox } = require('../../utils/mailer');
 const { configureFinance } = require('./finance');
+const { configureSecurity } = require('./security');
 
 const M = (name) => require(`../../models/${name}`);
 const SIGNING_KEY = 'secret-webhook-de-test';
@@ -79,6 +80,7 @@ module.exports = function openShop() {
     await db.clearAll();
     // Paramètres financiers et taux de TEST (l'application n'a aucune valeur par défaut, ADR-002).
     await configureFinance();
+    await configureSecurity(); // seuils de sécurité des comptes de TEST (aucun par défaut non plus)
     Object.assign(supplier, { order: 'ok', tracking: 'in-process', calls: [] });
     Object.assign(gsm, { state: 'pending', amount: undefined, calls: [], down: false });
     outbox.length = 0;

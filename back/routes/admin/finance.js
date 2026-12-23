@@ -12,11 +12,10 @@ const { readBenefit } = require('../../services/finance/pricing');
 const { currentRates, rateHistory, checkRate, addRate, RATE_CURRENCIES } = require('../../services/finance/rates');
 const { planReprice, repriceAll } = require('../../services/finance/repricing');
 const settingsService = require('../../services/finance/settings');
-const { refuseSensitiveCode } = require('../../utils/totp');
 const { logAdmin } = require('../../utils/activityLogger');
+const { refuse, refusedSecondFactor } = require('./confirm');
 
 const router = express.Router();
-const refuse = (res, status, code, message, extra = {}) => res.status(status).json({ success: false, code, message, ...extra });
 
 const KNOWN_REFUSALS = new Set(['SettingsRefused', 'RateRefused', 'PricingError']);
 /** Erreur métier connue → réponse claire ; toute autre erreur remonte au gestionnaire global. */
@@ -24,20 +23,6 @@ function sendRefusal(res, err) {
   if (!KNOWN_REFUSALS.has(err.name)) throw err;
   const status = err.httpStatus || (err.code === 'NO_SETTINGS' ? 409 : 400);
   return refuse(res, status, err.code || 'INVALID_INPUT', err.message, err.extra || {});
-}
-
-/**
- * Action sensible : code de l'application d'authentification, vérifié et consommé (utils/totp.js : code à
- * usage unique, codes faux comptés et blocage). Appelé APRÈS les contrôles métier : un refus métier ne
- * consomme pas le code. Chaque refus est journalisé.
- * @returns {Promise<boolean>} vrai si la réponse de refus a été envoyée
- */
-async function refusedSecondFactor(req, res, code, action) {
-  const refusal = await refuseSensitiveCode(req.user._id, code, { action });
-  if (!refusal) return false;
-  await logAdmin(req, 'SENSITIVE_CODE_REFUSED', { action, code: refusal.code });
-  refuse(res, refusal.status, refusal.code, refusal.message);
-  return true;
 }
 
 /** Recalcul après un changement (taux, paramètres) : un échec est signalé, jamais masqué ni transformé en 500. */
