@@ -84,6 +84,7 @@ app.use('/api/faq', require('./routes/faqRoutes'));
 app.use('/api/activity', require('./routes/activityRoutes'));
 app.use('/api/forum', require('./routes/forumRoutes'));
 app.use('/api/tutorials', require('./routes/tutorialRoutes'));
+app.use('/api/announcements', require('./routes/announcementRoutes'));
 // Réponses des fournisseurs de déblocage : publiques, signature contrôlée par l'adaptateur.
 // /api/webhook est l'ancienne adresse, encore enregistrée chez certains fournisseurs : même traitement.
 app.use(['/api/provider-feedback', '/api/webhook'], require('./routes/providerFeedbackRoutes'));

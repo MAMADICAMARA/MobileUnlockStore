@@ -36,6 +36,7 @@ import {
   Terminal,
   MessageSquare,
   CirclePlay,
+  Megaphone,
   BarChart3,
   Calculator,
   SlidersHorizontal,
@@ -121,6 +122,7 @@ const AdminLayout = () => {
     { to: "/admin/licenses", icon: Key, label: "Licences", color: "from-amber-400 to-orange-400" },
     { to: "/admin/content", icon: FileText, label: "Contenu du site", color: "from-violet-400 to-purple-400" },
     { to: "/admin/tutorials", icon: CirclePlay, label: "Tutoriels", color: "from-red-400 to-orange-400" },
+    { to: "/admin/announcements", icon: Megaphone, label: "Annonces", color: "from-fuchsia-400 to-violet-400" },
     { to: "/admin/support", icon: Headphones, label: "Support", color: "from-red-400 to-pink-400" },
     
     { to: "/admin/change-role", icon: UserCog, label: "Gestion des rôles", color: "from-fuchsia-400 to-pink-400" },

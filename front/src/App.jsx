@@ -61,6 +61,7 @@ import ForumNewThreadPage from './pages/forum/ForumNewThreadPage';
 import AdminForumPage from './pages/admin/AdminForumPage';
 import TutorialsPage from './pages/TutorialsPage';
 import AdminTutorialsPage from './pages/admin/AdminTutorialsPage';
+import AdminAnnouncementsPage from './pages/admin/AdminAnnouncementsPage';
 import ForumGate from './components/ForumGate';
 import SectionGate from './components/SectionGate';
 import AdminActivityPage from './pages/admin/AdminActivityPage';
@@ -77,6 +78,7 @@ import PaymentFailedPage from './pages/payment/PaymentFailedPage';
 import { NotificationProvider } from './context/NotificationContext';
 import { OrderTrackingProvider } from './context/OrderTrackingContext';
 import OrderProgressModal from './components/OrderProgressModal';
+import AnnouncementModal from './components/announcements/AnnouncementModal';
 import OrderProgressBubble from './components/OrderProgressBubble';
 import { useAuth } from "./context/AuthContext";
 import OfflineBlocker from './components/OfflineBlocker'; // 👈 Import de notre bloqueur plein écran
@@ -141,6 +143,7 @@ function App() {
         <LanguageSync />
         <ToastContainer position="top-right" autoClose={3000} />
         <OrderProgressModal />
+        <AnnouncementModal />
         <OrderProgressBubble />
         {/* Par-dessus la page : une coupure ne doit pas effacer un formulaire en cours */}
         {!isOnline && <OfflineBlocker />}
@@ -232,6 +235,7 @@ function App() {
           <Route path="licenses" element={<AdminLicensesPage />} />
           <Route path="content" element={<AdminContentPage />} />
           <Route path="tutorials" element={<AdminTutorialsPage />} />
+          <Route path="announcements" element={<AdminAnnouncementsPage />} />
           <Route path="support" element={<AdminSupportPage />} />
           <Route path="admins" element={<AdminAdminsPage />} />
           <Route path="recharge" element={<AdminRechargeUserPage />} />
